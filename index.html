@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Bead Board</title>
+<meta name="description" content="Log workouts, habits and tasks on a bead board.">
+<meta name="theme-color" content="#0a5279">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Bead Board">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <h1>Bead Board</h1>
+  <button id="add-row" class="btn" type="button" hidden>Add row</button>
+</header>
+
+<main id="main">
+  <p id="boot" class="muted">Opening your board…</p>
+
+  <section id="setup" class="card" hidden aria-labelledby="setup-title">
+    <h2 id="setup-title">Your first row</h2>
+    <p class="muted">Start with one row. You can change it now or later, and add more any time.</p>
+    <div id="setup-form"></div>
+  </section>
+
+  <div id="board"></div>
+
+  <section id="archived" hidden>
+    <button id="archived-toggle" class="group-toggle" type="button" aria-expanded="false">Archived rows</button>
+    <div id="archived-list" hidden></div>
+  </section>
+</main>
+
+<div id="undo-bar" class="undo-bar" hidden>
+  <p id="undo-text"></p>
+  <button id="undo" class="btn btn-light" type="button">Undo</button>
+</div>
+<p id="status" class="sr-status" role="status" aria-atomic="true"></p>
+
+<dialog id="editor" aria-labelledby="editor-title">
+  <form method="dialog" id="editor-form" novalidate>
+    <h2 id="editor-title">Edit row</h2>
+    <div id="editor-fields"></div>
+    <p id="editor-error" class="error" role="alert"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-light" id="editor-cancel">Cancel</button>
+      <button type="submit" class="btn" id="editor-save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="picker" aria-labelledby="picker-title">
+  <h2 id="picker-title">Add a row</h2>
+  <div id="picker-list"></div>
+  <div class="dialog-actions">
+    <button type="button" class="btn btn-light" id="picker-cancel">Close</button>
+  </div>
+</dialog>
+
+<dialog id="history" aria-labelledby="history-title">
+  <h2 id="history-title">History</h2>
+  <div id="history-list"></div>
+  <div class="dialog-actions">
+    <button type="button" class="btn btn-light" id="history-close">Close</button>
+  </div>
+</dialog>
+
+<footer class="foot"><small id="version" class="muted"></small> <small id="offline" class="muted"></small></footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

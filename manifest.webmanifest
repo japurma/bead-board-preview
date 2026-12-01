@@ -1,0 +1,14 @@
+{
+  "name": "Bead Board",
+  "short_name": "Bead Board",
+  "description": "Log workouts, habits and tasks on a bead board.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f1e8",
+  "theme_color": "#0a5279",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

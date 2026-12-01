@@ -1,0 +1,27 @@
+'use strict';
+// Bead Board service worker: cache the app shell so the board opens offline.
+// Bump CACHE with every release so phones pick up the new files.
+const CACHE = 'bead-board-m1-2026-12-01.3';
+const SHELL = [
+  './', './index.html', './styles.css', './app.js', './model.js', './store.js', './templates.js',
+  './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
+];
+
+self.addEventListener('install', event => event.waitUntil(
+  caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting())));
+
+self.addEventListener('activate', event => event.waitUntil(
+  caches.keys()
+    .then(keys => Promise.all(keys.filter(k => k.startsWith('bead-board-') && k !== CACHE).map(k => caches.delete(k))))
+    .then(() => self.clients.claim())));
+
+self.addEventListener('fetch', event => {
+  const request = event.request;
+  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+  if (request.mode === 'navigate') {
+    event.respondWith(caches.open(CACHE).then(async cache =>
+      (await cache.match('./index.html')) || fetch(request)));
+    return;
+  }
+  event.respondWith(caches.match(request, { ignoreSearch: true }).then(hit => hit || fetch(request)));
+});
