@@ -1,0 +1,174 @@
+// Bead Board M3.5: fun and follow-through (pure). Every reward is computed from the saved,
+// dated logs, so it rebuilds itself after an update, a restore or an Undo, and it never
+// changes a logged count or history. The only stored reward input is the daily "today's
+// three" picks (kv 'picks'), which is included in backups.
+import { normalizeRule, goalOf, undoneIds, rowWeekReview, weekStartOf, revisionAt, boardOrder } from './model.js';
+import { addDays, localDate, daysBetween } from './calendar.js';
+
+export const JAR_SIZE = 50;
+export const WELCOME_GAP_DAYS = 3;
+
+export const FUN_FEATURES = {
+  celebrate: 'Bead bounce and celebrations',
+  jar: 'Bead jar and shelf',
+  styles: 'Bead styles',
+  badges: 'Milestone badges',
+  weeks: 'Weeks on track',
+  three: 'Today’s three',
+  welcome: 'Welcome-back bonus',
+  recap: 'Weekly recap card',
+};
+export function funOn(settings, key) {
+  const f = (settings && settings.fun) || {};
+  return f[key] !== false; // every fun feature is on unless turned off
+}
+
+export const BEAD_STYLES = [
+  { key: 'classic', name: 'Classic', need: 0 },
+  { key: 'sunrise', name: 'Sunrise', need: 25 },
+  { key: 'ocean', name: 'Ocean', need: 100 },
+  { key: 'forest', name: 'Forest', need: 250 },
+  { key: 'galaxy', name: 'Galaxy', need: 500 },
+];
+
+const BADGES = [
+  { key: 'first-log', name: 'First bead', desc: 'Logged your first action', test: m => m.logs >= 1 },
+  { key: 'logs-10', name: 'Ten taps', desc: '10 logs', test: m => m.logs >= 10 },
+  { key: 'logs-100', name: 'Hundred taps', desc: '100 logs', test: m => m.logs >= 100 },
+  { key: 'beads-50', name: 'Handful', desc: '50 beads earned', test: m => m.beads >= 50 },
+  { key: 'beads-250', name: 'Bowlful', desc: '250 beads earned', test: m => m.beads >= 250 },
+  { key: 'goal-1', name: 'Goal!', desc: 'Reached a goal', test: m => m.goals >= 1 },
+  { key: 'goal-10', name: 'Ten goals', desc: 'Reached 10 goals', test: m => m.goals >= 10 },
+  { key: 'goal-50', name: 'Fifty goals', desc: 'Reached 50 goals', test: m => m.goals >= 50 },
+  { key: 'days-7', name: 'Seven days', desc: 'Logged on 7 different days', test: m => m.days >= 7 },
+  { key: 'days-30', name: 'Thirty days', desc: 'Logged on 30 different days', test: m => m.days >= 30 },
+  { key: 'week-1', name: 'On track', desc: 'A week on track', test: m => m.weeksOnTrack >= 1 },
+  { key: 'week-4', name: 'Four good weeks', desc: '4 weeks on track', test: m => m.weeksOnTrack >= 4 },
+  { key: 'jar-1', name: 'Full jar', desc: 'Filled a bead jar', test: m => m.beads >= JAR_SIZE },
+  { key: 'comeback', name: 'Welcome back', desc: 'Came back after a break', test: m => m.welcomeBonus >= 1 },
+];
+
+/** Surviving logs with their bead value (amount ÷ amount per bead, under the log's own rule). */
+function liveWithBeads(rows, events, undone) {
+  const byId = new Map(rows.map(r => [r.id, r]));
+  const out = [];
+  for (const e of events) {
+    if (e.type !== 'log' || undone.has(e.id)) continue;
+    const row = byId.get(e.rowId);
+    const rev = row && row.revisions.find(r => r.revision === e.revision);
+    const rule = normalizeRule(e.rule || (rev && rev.rule) || { beads: 1, perBead: 1, unit: 'times' });
+    out.push({ e, row, rule, beads: e.amount / rule.perBead, date: e.boardDate });
+  }
+  return out;
+}
+
+/** Days on which a welcome-back bonus was earned: first log after 3+ days without one. */
+export function welcomeBonusDates(dates) {
+  const sorted = [...new Set(dates)].sort();
+  const out = [];
+  for (let i = 1; i < sorted.length; i++) if (daysBetween(sorted[i - 1], sorted[i]) >= WELCOME_GAP_DAYS) out.push(sorted[i]);
+  return out;
+}
+
+/** Today's three for a date: stored picks, or new suggestions from Ready now (quick wins first). */
+export function suggestThree(states) {
+  const ready = states.filter(s => s.ready && !s.row.archived);
+  const order = new Map(boardOrder(states.map(s => s.row)).map((r, i) => [r.id, i]));
+  return ready
+    .sort((a, b) => (b.row.pinned ? 1 : 0) - (a.row.pinned ? 1 : 0) || a.beadsLeft - b.beadsLeft || order.get(a.row.id) - order.get(b.row.id))
+    .slice(0, 3).map(s => s.row.id);
+}
+
+export function threeStatus(picks, date, live) {
+  const ids = (picks && picks[date]) || [];
+  const done = ids.filter(id => live.some(x => x.e.rowId === id && x.date === date));
+  return { date, ids, done, complete: ids.length > 0 && done.length === ids.length };
+}
+
+/** Bonus beads from today's three: one for each date whose picks (up to three) were all logged. */
+function threeBonusDates(picks, live) {
+  return Object.keys(picks || {}).filter(d => threeStatus(picks, d, live).complete);
+}
+
+/**
+ * Forgiving weeks on track. A finished week counts when more than half of its weekly-measurable
+ * goals were hit: weekly-style rows reach their goal; daily rows reach it on at least 4 of 7
+ * days (rest is allowed). A week with no logs is a rest week and a missed week doesn't count;
+ * neither resets the total.
+ */
+export function weeksOnTrack(rows, events, today, zone) {
+  const undone = undoneIds(events);
+  const live = events.filter(e => e.type === 'log' && !undone.has(e.id));
+  const result = { total: 0, weeks: [], thisWeek: null };
+  if (!live.length) return result;
+  const first = weekStartOf(live.reduce((m, e) => (e.boardDate < m ? e.boardDate : m), live[0].boardDate));
+  const thisWeek = weekStartOf(today);
+  for (let w = first; w <= thisWeek; w = addDays(w, 7)) {
+    const end = addDays(w, 7);
+    const hasLogs = live.some(e => e.boardDate >= w && e.boardDate < end);
+    let n = 0, hits = 0;
+    for (const row of rows) {
+      const firstStart = localDate(Math.max(0, Math.min(...row.revisions.map(r => r.effectiveFrom))), zone);
+      if (firstStart >= end) continue;
+      const pausedAll = (row.pauses || []).some(p => p.from <= Date.parse(w + 'T00:00:00Z') - 14 * 3600000 && (p.to === null || p.to >= Date.parse(end + 'T00:00:00Z') + 14 * 3600000));
+      if (pausedAll) continue;
+      const ref = revisionAt(row, Date.parse(addDays(end, -1) + 'T12:00:00Z'));
+      if (!ref) continue;
+      const rule = normalizeRule(ref.rule);
+      if (rule.period !== 'day' && rule.period !== 'week') continue;
+      if (row.archived && !live.some(e => e.rowId === row.id && e.boardDate >= w && e.boardDate < end)) continue;
+      const rv = rowWeekReview(row, events, w, w === thisWeek ? today : addDays(w, 6), zone, undone);
+      n++;
+      if (rule.period === 'week' ? rv.state === 'complete' : rv.strip.filter(c => c.reached).length >= 4) hits++;
+    }
+    const onTrack = hasLogs && n > 0 && hits * 2 > n;
+    const entry = { week: w, n, hits, onTrack, rest: !hasLogs };
+    if (w === thisWeek) result.thisWeek = entry;
+    else { result.weeks.push(entry); if (onTrack) result.total++; }
+  }
+  return result;
+}
+
+/**
+ * All rewards at once. Light enough for every render except `weeks`, which callers pass in
+ * (from weeksOnTrack) when they need badges that depend on it.
+ */
+export function computeRewards({ rows, events, kv }, today, zone, weeks = null) {
+  const undone = undoneIds(events);
+  const live = liveWithBeads(rows, events, undone);
+  const logBeads = live.reduce((s, x) => s + x.beads, 0);
+  const welcome = welcomeBonusDates(live.map(x => x.date));
+  const threeDates = threeBonusDates(kv.picks, live);
+  const s = kv.settings || {};
+  const bonus = (funOn(s, 'welcome') ? welcome.length : 0) + (funOn(s, 'three') ? threeDates.length : 0);
+  const beads = Math.floor(logBeads + 1e-9) + bonus;
+  // Goals reached: each (row, goal revision, period) whose surviving total met the goal.
+  const groups = new Map();
+  for (const x of live) {
+    const k = `${x.e.rowId}|${x.e.revision}|${x.e.periodKey || 'once:' + x.e.revision}`;
+    const g = groups.get(k) || { total: 0, rule: x.rule };
+    g.total += x.e.amount;
+    groups.set(k, g);
+  }
+  let goals = 0;
+  for (const g of groups.values()) if (g.total >= goalOf(g.rule)) goals++;
+  const metrics = {
+    logs: live.length, beads, goals, days: new Set(live.map(x => x.date)).size,
+    weeksOnTrack: weeks ? weeks.total : 0, welcomeBonus: welcome.length,
+  };
+  return {
+    beads, logBeads: Math.floor(logBeads + 1e-9), bonus, welcomeDates: welcome, threeDates,
+    jars: Math.floor(beads / JAR_SIZE), inJar: beads % JAR_SIZE,
+    styles: BEAD_STYLES.map(st => ({ ...st, unlocked: beads >= st.need })),
+    badges: BADGES.filter(b => weeks || !b.key.startsWith('week')).map(b => ({ key: b.key, name: b.name, desc: b.desc, earned: b.test(metrics) })),
+    three: threeStatus(kv.picks, today, live),
+    metrics,
+  };
+}
+
+/** The bead style to show: the chosen one if unlocked, otherwise Classic. */
+export function activeStyle(settings, rewards) {
+  const want = (settings && settings.beadStyle) || 'classic';
+  const st = rewards.styles.find(x => x.key === want);
+  return st && st.unlocked ? want : 'classic';
+}

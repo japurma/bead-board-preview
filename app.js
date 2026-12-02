@@ -10,8 +10,11 @@ import { openStore, newId, undoStillValid } from './store.js';
 import { deviceZone, localDate, addDays, startOfDate, dateLabel, instantLabel } from './calendar.js';
 import { STARTERS, FIRST_STARTER } from './templates.js';
 import { makeBackup, readBackup, backupFileName } from './backup.js';
+import {
+  FUN_FEATURES, funOn, computeRewards, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE,
+} from './rewards.js';
 
-export const APP_VERSION = 'm3-2026-12-02.2';
+export const APP_VERSION = 'm3.5-2026-12-02.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -63,7 +66,27 @@ async function guarded(rowId, fn) {
 
 async function reload() {
   state = await store.loadAll();
+  await ensurePicks();
   render();
+}
+
+const settingsOf = () => state.kv.settings || {};
+const fun = key => funOn(settingsOf(), key);
+let rewards = null;
+
+/** Today's three: chosen once per board date from Ready now, then kept (kv 'picks'). */
+async function ensurePicks() {
+  if (!fun('three') || !state.rows.length) return;
+  const today = localDate(now(), state.zone);
+  const picks = state.kv.picks || {};
+  if (picks[today]) return;
+  const t = now();
+  const undone = undoneIds(state.events);
+  const ids = suggestThree(state.rows.map(r => rowState(r, state.events, t, state.zone, undone)));
+  if (!ids.length) return;
+  const keep = Object.fromEntries(Object.entries(picks).filter(([d]) => d >= addDays(today, -400)));
+  keep[today] = ids;
+  try { await store.setKv('picks', keep); state.kv.picks = keep; } catch { /* not essential */ }
 }
 
 const rowById = id => state.rows.find(r => r.id === id);
@@ -87,11 +110,19 @@ function periodTitle(key, zone) {
 }
 
 // ---------- rendering ----------
-function render() {
-  $('boot').hidden = true;
+/** Row states and rewards for the current data and time (no drawing). */
+function derive() {
   const t = now();
   const undone = undoneIds(state.events);
   states = state.rows.map(r => rowState(r, state.events, t, state.zone, undone));
+  rewards = computeRewards(state, localDate(t, state.zone), state.zone);
+}
+
+function render() {
+  $('boot').hidden = true;
+  derive();
+  const t = now();
+  document.documentElement.dataset.beads = fun('styles') ? activeStyle(settingsOf(), rewards) : 'classic';
   const hasRows = state.rows.length > 0;
   const showSetup = !hasRows && !state.kv.setupDone;
   $('setup').hidden = !showSetup;
@@ -106,7 +137,7 @@ function render() {
   $('notice').textContent = ui.notice;
   if (!$('focus').hidden) renderFocus(); else $('focus-list').replaceChildren();
   if (!$('board-view').hidden) { renderBoard(); renderArchived(); } else { $('board').replaceChildren(); $('archived-list').replaceChildren(); }
-  if (!$('review').hidden) renderReview(); else $('review-list').replaceChildren();
+  if (!$('review').hidden) { renderReview(); renderRewards(); } else { $('review-list').replaceChildren(); $('rewards').replaceChildren(); }
   renderUndo();
   renderZone();
   // When the next day, reset or waiting row comes due, refresh by itself.
@@ -141,6 +172,7 @@ function renderFocus() {
   $('f-subgroup').value = o.subgroup;
   $('f-period').value = o.period;
   $('f-sort').value = o.sort;
+  renderThree();
   const list = focusList(states, o);
   const box = $('focus-list');
   box.replaceChildren();
@@ -154,6 +186,164 @@ function renderFocus() {
     }
   }
   for (const s of list) box.append(rowCard(s, null));
+}
+
+function renderThree() {
+  const box = $('three');
+  const th = rewards && rewards.three;
+  if (!fun('three') || !th || !th.ids.length) { box.hidden = true; box.replaceChildren(); return; }
+  const names = th.ids.map(id => rowById(id)).filter(Boolean);
+  if (!names.length) { box.hidden = true; return; }
+  box.hidden = false;
+  box.replaceChildren(
+    h('h2', { text: 'Today’s three' }),
+    h('ul', {}, names.map(r => {
+      const done = th.done.includes(r.id);
+      return h('li', { class: done ? 'done' : '', 'data-pick': r.id, 'data-done': String(done), text: `${done ? '✓' : '○'} ${r.name}` });
+    })),
+    h('p', { class: 'muted small', id: 'three-status', text: th.complete ? 'All done today. Bonus bead added to your jar ✓' : `Log each of these today for a bonus bead (${th.done.length} of ${names.length} done).` }));
+}
+
+function jarSvg(count, size = 1) {
+  const w = 70 * size, hgt = 90 * size;
+  const fillH = Math.round((count / JAR_SIZE) * 62 * size);
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', w); svg.setAttribute('height', hgt); svg.setAttribute('viewBox', `0 0 ${w} ${hgt}`);
+  svg.setAttribute('aria-hidden', 'true');
+  const el = (tag, attrs) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+  svg.append(
+    el('rect', { x: 18 * size, y: 4 * size, width: 34 * size, height: 10 * size, rx: 3 * size, fill: 'var(--muted)' }),
+    el('rect', { x: 8 * size, y: 14 * size, width: 54 * size, height: 72 * size, rx: 12 * size, fill: 'var(--bead-empty)', stroke: 'var(--bead-color)', 'stroke-width': 3 }),
+    el('rect', { x: 12 * size, y: (82 * size) - fillH, width: 46 * size, height: fillH, rx: 8 * size, fill: 'var(--bead-color)', 'data-fill': String(count) }));
+  return svg;
+}
+
+function renderRewards() {
+  const box = $('rewards');
+  box.replaceChildren();
+  const today = localDate(now(), state.zone);
+  const weeks = (fun('weeks') || fun('badges') || fun('recap')) ? weeksOnTrack(state.rows, state.events, today, state.zone) : null;
+  const full = computeRewards(state, today, state.zone, weeks);
+  if (fun('recap')) {
+    box.append(h('div', { class: 'reward-block' },
+      h('button', { class: 'btn', type: 'button', id: 'recap-share', text: 'Share this week’s recap', onclick: () => shareRecap(weeks, full) })));
+  }
+  if (fun('jar')) {
+    const shelf = h('div', { class: 'shelf', id: 'shelf' });
+    for (let i = 0; i < Math.min(full.jars, 12); i++) shelf.append(jarSvg(JAR_SIZE, 0.35));
+    if (full.jars > 12) shelf.append(h('span', { class: 'muted', text: `+${full.jars - 12}` }));
+    box.append(h('section', { class: 'reward-block', id: 'jar', 'data-beads': String(full.beads) },
+      h('h3', { text: 'Bead jar' }),
+      h('div', { class: 'jar-row' }, h('div', { class: 'jar' }, jarSvg(full.inJar)),
+        h('div', {},
+          h('p', { id: 'jar-text', text: `${full.inJar} of ${JAR_SIZE} beads in this jar` }),
+          h('p', { class: 'muted small', id: 'jar-total', text: `${full.beads} beads in all · ${full.jars} full ${full.jars === 1 ? 'jar' : 'jars'} on the shelf` + (full.bonus ? ` · ${full.bonus} bonus` : '') }))),
+      full.jars ? shelf : null));
+  }
+  if (fun('weeks') && weeks) {
+    const tw = weeks.thisWeek;
+    box.append(h('section', { class: 'reward-block', id: 'weeks', 'data-total': String(weeks.total) },
+      h('h3', { text: `Weeks on track: ${weeks.total}` }),
+      tw && tw.n ? h('p', { id: 'weeks-now', text: `This week so far: ${tw.hits} of ${tw.n} weekly goals on track.` }) : null,
+      h('p', { class: 'muted small', text: 'A week counts when most goals are hit. Daily goals need 4 good days, so rest days are fine. Rest weeks and missed weeks never reset the count.' })));
+  }
+  if (fun('styles')) {
+    const cur = activeStyle(settingsOf(), full);
+    box.append(h('section', { class: 'reward-block', id: 'styles' },
+      h('h3', { text: 'Bead styles' }),
+      h('div', { class: 'styles' }, full.styles.map(s => h('button', {
+        class: 'style-btn', type: 'button', 'data-style': s.key, disabled: !s.unlocked, 'aria-pressed': String(cur === s.key),
+        onclick: () => chooseStyle(s.key),
+      }, h('span', { class: 'style-dot', style: `background:${({ classic: 'var(--accent)', sunrise: '#d4622a', ocean: '#127a88', forest: '#2f6e2d', galaxy: '#6a46b8' })[s.key]}` }),
+        h('span', { text: s.unlocked ? s.name : `${s.name} · at ${s.need} beads` }))))));
+  }
+  if (fun('badges')) {
+    box.append(h('section', { class: 'reward-block', id: 'badges' },
+      h('h3', { text: `Badges · ${full.badges.filter(b => b.earned).length} of ${full.badges.length}` }),
+      h('div', { class: 'badges' }, full.badges.map(b => h('div', { class: 'badge ' + (b.earned ? 'earned' : 'locked'), 'data-badge': b.key, 'data-earned': String(b.earned) },
+        h('strong', { text: (b.earned ? '★ ' : '☆ ') + b.name }), h('small', { text: b.desc }))))));
+  }
+}
+
+async function chooseStyle(key) {
+  const settings = { ...settingsOf(), beadStyle: key };
+  if ((await guarded(null, () => store.setKv('settings', settings).then(() => true))) === undefined) return;
+  await reload();
+}
+
+// ---------- weekly recap card (drawn on a canvas) ----------
+function drawRecap(weeks, full) {
+  const c = document.createElement('canvas');
+  c.width = 1080; c.height = 1350;
+  const g = c.getContext('2d');
+  const today = localDate(now(), state.zone);
+  const week = ui.reviewWeek || weekStartOf(today);
+  const items = weekReview(state.rows, state.events, week, today, state.zone).slice(0, 8);
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--bead-color').trim() || '#0a5279';
+  g.fillStyle = '#f6f1e8'; g.fillRect(0, 0, 1080, 1350);
+  g.fillStyle = accent; g.fillRect(0, 0, 1080, 190);
+  g.fillStyle = '#ffffff'; g.font = 'bold 72px system-ui, sans-serif'; g.fillText('Bead Board', 60, 110);
+  g.font = '38px system-ui, sans-serif'; g.fillText(`Week of ${dateLabel(week, state.zone)}`, 60, 165);
+  let y = 270;
+  g.textBaseline = 'alphabetic';
+  for (const it of items) {
+    g.fillStyle = '#1d1d1b'; g.font = 'bold 40px system-ui, sans-serif'; g.fillText(it.row.name.slice(0, 28), 60, y);
+    g.fillStyle = '#5d5850'; g.font = '32px system-ui, sans-serif'; g.fillText(it.headline.slice(0, 56), 60, y + 44);
+    it.strip.forEach((d, i) => {
+      g.beginPath(); g.arc(700 + i * 48, y - 12, 17, 0, Math.PI * 2);
+      g.fillStyle = d.reached || (d.reached === null && d.amount > 0) ? accent : '#ffffff'; g.fill();
+      g.lineWidth = 3; g.strokeStyle = accent; g.stroke();
+    });
+    y += 120;
+  }
+  g.fillStyle = '#1d1d1b'; g.font = 'bold 40px system-ui, sans-serif';
+  const foot = [];
+  if (fun('jar')) foot.push(`${full.beads} beads in the jar`);
+  if (fun('weeks') && weeks) foot.push(`${weeks.total} weeks on track`);
+  g.fillText(foot.join(' · ') || 'Small steps add up.', 60, 1270);
+  return c;
+}
+
+async function shareRecap(weeks, full) {
+  const canvas = drawRecap(weeks, full);
+  const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+  const name = `bead-board-week-${ui.reviewWeek || weekStartOf(localDate(now(), state.zone))}.png`;
+  const file = new File([blob], name, { type: 'image/png' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] }) && !window.__bbNoShare) {
+      await navigator.share({ files: [file], title: 'My week on Bead Board' });
+      return;
+    }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const url = URL.createObjectURL(blob);
+  const a = h('a', { href: url, download: name, hidden: true });
+  document.body.append(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 4000);
+  ui.notice = 'Recap image saved.';
+  render();
+}
+
+// ---------- celebrations ----------
+function burst(container, count = 14) {
+  if (!fun('celebrate') || matchMedia('(prefers-reduced-motion: reduce)').matches || !container) return;
+  const colors = ['var(--bead-color)', '#e0a100', '#d4622a', '#127a88', '#6a46b8', '#2f6e2d'];
+  const b = h('span', { class: 'burst', 'aria-hidden': 'true' });
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2, r = 50 + (i % 3) * 25;
+    b.append(h('i', { style: `--c:${colors[i % colors.length]};--dx:${Math.round(Math.cos(a) * r)}px;--dy:${Math.round(Math.sin(a) * r)}px` }));
+  }
+  container.append(b);
+  setTimeout(() => b.remove(), 1500);
+}
+
+function bigCelebration(text) {
+  if (!fun('celebrate')) return;
+  $('celebrate-text').textContent = text;
+  $('celebrate').hidden = false;
+  burst($('celebrate').querySelector('.celebrate-box'), 28);
+  clearTimeout(bigCelebration.t);
+  bigCelebration.t = setTimeout(() => { $('celebrate').hidden = true; }, 2800);
 }
 
 function renderReview() {
@@ -320,16 +510,42 @@ async function logAmount(st, amount) {
   if (!result) return;
   if (result.status === 'committed') {
     ui.exactFor = null;
-    feedback();
-    const gap = daysSinceLastLog(state.events, result.event.boardDate, state.zone, result.event.id);
-    if (gap !== null && gap >= WELCOME_BACK_DAYS) ui.notice = `Welcome back! Your first log in ${gap} days. ${row.name}: ${progressText(result.total, st.rule)}.`;
-    const filledAfter = Math.ceil(result.total / st.rule.perBead) - 1;
-    ui.pop = { rowId: row.id, index: Math.max(0, filledAfter) };
-    setTimeout(() => {
-      ui.pop = null;
-      document.querySelectorAll('.bead.pop').forEach(b => b.classList.remove('pop'));
-    }, 280);
+    const before = { ready: states.filter(s => s.ready).length, reached: st.reached, rewards };
+    const gap = daysSinceLastLog([...state.events, result.event], result.event.boardDate, state.zone, result.event.id);
+    const notes = [];
+    if (gap !== null && gap >= WELCOME_BACK_DAYS) {
+      notes.push(`Welcome back! Your first log in ${gap} days.` + (fun('welcome') ? ' A bonus bead went into your jar.' : '') + ` ${row.name}: ${progressText(result.total, st.rule)}.`);
+    }
     announce(`Logged ${amount}. ${row.name}: ${progressText(result.total, st.rule)}.`);
+    // Load and work out the rewards first, then draw once, so a quick next tap is never
+    // lost to a second redraw.
+    state = await store.loadAll();
+    await ensurePicks();
+    derive();
+    const after = stateOf(row.id);
+    const goalNow = after && !before.reached && after.reached;
+    const allDone = before.ready > 0 && states.filter(s => s.ready).length === 0;
+    if (goalNow) notes.push(`Goal reached: ${row.name}!`);
+    if (before.rewards && rewards) {
+      const newBadges = rewards.badges.filter(b => b.earned && !before.rewards.badges.find(x => x.key === b.key && x.earned));
+      const newStyles = rewards.styles.filter(s => s.unlocked && !before.rewards.styles.find(x => x.key === s.key && x.unlocked));
+      if (fun('three') && rewards.three.complete && !before.rewards.three.complete) notes.push('Today’s three are done! A bonus bead went into your jar.');
+      if (fun('jar') && rewards.jars > before.rewards.jars) notes.push('Your bead jar is full! It moved to the shelf and a new jar started.');
+      if (fun('styles')) for (const s of newStyles) notes.push(`New bead style unlocked: ${s.name}. Pick it in Review.`);
+      if (fun('badges')) for (const b of newBadges) notes.push(`New badge: ${b.name}!`);
+    }
+    ui.notice = notes.join(' ');
+    if (fun('celebrate')) {
+      // The newest bead bounces once; the bounce starts with this single redraw.
+      const filledAfter = Math.ceil(result.total / st.rule.perBead) - 1;
+      ui.pop = { rowId: row.id, index: Math.max(0, filledAfter) };
+      setTimeout(() => { ui.pop = null; document.querySelectorAll('.bead.pop').forEach(b => b.classList.remove('pop')); }, 380);
+    }
+    render();
+    feedback(allDone ? 'all' : goalNow ? 'goal' : 'drop');
+    if (allDone) bigCelebration('Everything ready is done for now!');
+    else if (goalNow) burst(document.querySelector(`[data-row="${row.id}"]`) || $('notice'));
+    return;
   } else if (result.status === 'rejected') {
     ui.rowMsg[row.id] = { text: result.reason, error: true };
     announce(result.reason);
@@ -381,23 +597,34 @@ async function pause(row, paused) {
 
 // ---------- sound and buzz (optional; fail quietly where unsupported) ----------
 let audio = null;
-function feedback() {
+/** Short sounds made in code: a bead drop, a goal chime, and a bigger all-done chime. */
+function tone(freqs, step = 0.09, len = 0.16, type = 'triangle') {
+  audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+  if (audio.state === 'suspended') audio.resume();
+  freqs.forEach((f, i) => {
+    const t0 = audio.currentTime + i * step;
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(Array.isArray(f) ? f[0] : f, t0);
+    if (Array.isArray(f)) o.frequency.exponentialRampToValueAtTime(f[1], t0 + len * 0.8);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.16, t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + len);
+    o.connect(g).connect(audio.destination);
+    o.start(t0); o.stop(t0 + len + 0.02);
+  });
+}
+function feedback(kind = 'drop') {
   const s = state.kv.settings || {};
   if (s.sound) {
     try {
-      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-      if (audio.state === 'suspended') audio.resume();
-      const o = audio.createOscillator(), g = audio.createGain();
-      o.type = 'sine'; o.frequency.value = 880;
-      g.gain.setValueAtTime(0.0001, audio.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.15, audio.currentTime + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.12);
-      o.connect(g).connect(audio.destination);
-      o.start(); o.stop(audio.currentTime + 0.13);
+      if (kind === 'all') tone([523, 659, 784, 1047, 1319], 0.08, 0.22);
+      else if (kind === 'goal') tone([659, 784, 1047], 0.09, 0.2);
+      else tone([[1400, 700]], 0, 0.12, 'sine');
     } catch { /* no sound available: stay quiet */ }
   }
   if (s.buzz) {
-    try { if (typeof navigator.vibrate === 'function') navigator.vibrate(25); } catch { /* not allowed: stay quiet */ }
+    try { if (typeof navigator.vibrate === 'function') navigator.vibrate(kind === 'drop' ? 25 : [30, 40, 30]); } catch { /* not allowed: stay quiet */ }
   }
 }
 const canBuzz = () => typeof navigator.vibrate === 'function';
@@ -408,6 +635,11 @@ function openSettings() {
   $('set-sound').checked = !!s.sound;
   $('set-buzz').checked = !!s.buzz;
   $('buzz-note').hidden = canBuzz();
+  $('fun-toggles').replaceChildren(...Object.entries(FUN_FEATURES).map(([key, label]) => {
+    const box = h('input', { type: 'checkbox', id: 'fun-' + key, checked: funOn(s, key) });
+    box.addEventListener('change', () => saveFun(key, box.checked));
+    return h('label', { class: 'check' }, box, ' ' + label);
+  }));
   $('export-msg').textContent = state.kv.lastExport
     ? `Last backup: ${instantLabel(Date.parse(state.kv.lastExport), state.zone)}.`
     : 'No backup saved from this board yet.';
@@ -451,6 +683,13 @@ async function saveSettings() {
   if ((await guarded(null, () => store.setKv('settings', settings).then(() => true))) === undefined) return;
   await reload();
   if (settings.sound || settings.buzz) feedback();
+}
+
+async function saveFun(key, on) {
+  const s = settingsOf();
+  const settings = { ...s, fun: { ...(s.fun || {}), [key]: on } };
+  if ((await guarded(null, () => store.setKv('settings', settings).then(() => true))) === undefined) return;
+  await reload();
 }
 
 function backupBlob() {
@@ -818,7 +1057,7 @@ async function main() {
   };
   $('set-zone').addEventListener('change', changeZone);
   await reload();
-  window.__bb = { store, reload, state: () => state, states: () => states, ui, version: APP_VERSION };
+  window.__bb = { store, reload, state: () => state, states: () => states, rewards: () => rewards, ui, version: APP_VERSION };
   document.documentElement.dataset.ready = 'true';
   registerWorker();
 }

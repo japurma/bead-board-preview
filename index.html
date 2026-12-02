@@ -44,9 +44,11 @@
       <button id="week-next" class="btn btn-light" type="button" aria-label="Next week">Later ›</button>
     </div>
     <div id="review-list"></div>
+    <div id="rewards"></div>
   </section>
 
   <section id="focus" hidden aria-label="Focus">
+    <div id="three" class="three" hidden></div>
     <div class="focus-controls">
       <div><label for="f-filter">Show</label>
         <select id="f-filter">
@@ -81,6 +83,7 @@
   <p id="undo-text"></p>
   <button id="undo" class="btn btn-light" type="button">Undo</button>
 </div>
+<div id="celebrate" class="celebrate" hidden aria-hidden="true"><div class="celebrate-box"><p id="celebrate-text"></p></div></div>
 <p id="status" class="sr-status" role="status" aria-atomic="true"></p>
 
 <dialog id="editor" aria-labelledby="editor-title">
@@ -117,6 +120,9 @@
   <label class="check"><input type="checkbox" id="set-sound"> Play a short sound when I log</label>
   <label class="check"><input type="checkbox" id="set-buzz"> Buzz when I log</label>
   <p id="buzz-note" class="muted small" hidden>This phone’s browser doesn’t allow buzzing (iPhone Safari doesn’t), so nothing will buzz here.</p>
+  <h3>Fun extras</h3>
+  <p class="muted small">Rewards are just for fun. They never change your counts or history.</p>
+  <div id="fun-toggles"></div>
   <h3>Backup</h3>
   <p class="muted small">A backup file holds every row and every log. Keep one somewhere safe, like Files or iCloud Drive.</p>
   <div class="row-actions">

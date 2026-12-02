@@ -326,14 +326,14 @@ class Store {
       const [rows, events, keys, values] = await Promise.all([
         req(rowsStore.getAll()), req(evStore.getAll()), req(kv.getAllKeys()), req(kv.getAll()),
       ]);
-      const cur = Object.fromEntries(keys.map((k, i) => [k, values[i]]).filter(([k]) => ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone', 'zoneHistory', 'lastExport'].includes(k)));
+      const cur = Object.fromEntries(keys.map((k, i) => [k, values[i]]).filter(([k]) => ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone', 'zoneHistory', 'lastExport', 'picks'].includes(k)));
       kv.put({ savedAt: new Date(this.now()).toISOString(), data: { rows, events, kv: cur } }, 'preRestore');
     }
     rowsStore.clear();
     evStore.clear();
     for (const r of data.rows) rowsStore.put(r);
     for (const e of data.events) evStore.put(e);
-    for (const k of ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'zoneHistory']) {
+    for (const k of ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'zoneHistory', 'picks']) {
       if (data.kv[k] !== undefined) kv.put(data.kv[k], k); else if (k !== 'zone' && k !== 'weekStart') kv.delete(k);
     }
     const maxSeq = data.events.reduce((m, e) => Math.max(m, e.seq || 0), 0);
