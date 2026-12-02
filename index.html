@@ -62,6 +62,7 @@
         <button id="coming-toggle" class="group-toggle" type="button" aria-expanded="true" aria-controls="coming-list"><span id="coming-title">Coming up</span></button>
         <div id="coming-list"></div>
       </section>
+      <div id="done-box"></div>
     </section>
     <div id="quick" class="quick" hidden></div>
     <div id="routine-panel" hidden></div>
@@ -115,6 +116,18 @@
       <button type="submit" class="btn" id="note-save">Save note</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="packs" aria-labelledby="packs-title">
+  <h2 id="packs-title">Starter packs</h2>
+  <p id="packs-about" class="muted small"></p>
+  <div id="packs-body"></div>
+  <p id="packs-error" class="error" role="alert"></p>
+  <div class="dialog-actions">
+    <button type="button" class="btn btn-light" id="packs-back" hidden>Back</button>
+    <button type="button" class="btn btn-light" id="packs-cancel">Close</button>
+    <button type="button" class="btn" id="packs-add" hidden>Add</button>
+  </div>
 </dialog>
 
 <dialog id="incoming" aria-labelledby="incoming-title">

@@ -6,6 +6,7 @@
 //   repeat   {every: 1–365, unit:'days'|'weeks'}: finishing it schedules the next one
 //   moves    [{id, at, to, fromDue, fromShow, undone?}]: the "Tomorrow" taps, kept as history
 //   spawnedBy the ID of the log that scheduled this occurrence (repeat-after-done)
+//   doneHidden true once a finished to-do was removed from the Done list (its log and bead stay)
 // Everything about days uses board dates, so daylight saving and midnight are handled by
 // calendar.js: a day is a calendar date, never 24 hours.
 import { validateDue, TODO_RULE, TODO_CATEGORY, MAX_TODO_TITLE } from './model.js';
@@ -43,6 +44,7 @@ export function validateTodoFields(row) {
   if (validateRepeat(row.repeat).length) p.push('damaged repeat setting');
   if (validateMoves(row.moves).length) p.push('damaged moved-to-tomorrow history');
   if (row.spawnedBy !== undefined && (typeof row.spawnedBy !== 'string' || !row.spawnedBy)) p.push('damaged repeat link');
+  if (row.doneHidden !== undefined && typeof row.doneHidden !== 'boolean') p.push('damaged Done-list mark');
   return p;
 }
 

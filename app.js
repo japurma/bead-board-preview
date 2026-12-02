@@ -2,7 +2,7 @@
 // reloads and re-renders. Times and dates use the board time zone saved on this device.
 import {
   UNITS, AMOUNT_UNITS, PERIODS, COUNTING, CATEGORIES, WORKOUT_GROUPS, MAX_BEADS, goalOf, presetLabel,
-  explainRule, progressText, checkLogAmount, groupRows, moveRow, unitWord, undoneIds, validateRule, validateRowMeta,
+  explainRule, progressText, checkLogAmount, groupRows, moveRow, unitWord, undoneIds, liveLogs, validateRule, validateRowMeta,
   rowState, focusList, normalizeRule, revisionAt, pendingRevision, MAX_PINS, weekReview, weekStartOf, boardOrder,
   daysSinceLastLog, WELCOME_BACK_DAYS, isWelcomeBack,
   TODOS_LABEL, MAX_TODO_TITLE, validateDue, dueInstant, dueLabel, doneTodos,
@@ -10,6 +10,7 @@ import {
 import { openStore, newId, undoStillValid, safetyStack, boardSummary, SAFETY_COPIES } from './store.js';
 import { deviceZone, localDate, addDays, startOfDate, dateLabel, instantLabel, isDateKey, isClockTime, zonedTime } from './calendar.js';
 import { buildIcs, icsFileName } from './ics.js';
+import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, packSelection } from './packs.js';
 import {
   readyTodos, comingUp, todoReady, showDate, whenText, repeatText, validateRepeat, taskMessage, readTaskLink,
   DEFAULT_SHOW_DAYS, SHOW_CHOICES, REPEAT_UNITS, MAX_REPEAT,
@@ -21,7 +22,7 @@ import {
   FUN_FEATURES, funOn, computeRewards, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff,
 } from './rewards.js';
 
-export const APP_VERSION = 'm3.7-2026-12-02.3';
+export const APP_VERSION = 'm3.8-2026-12-02.3';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -147,7 +148,8 @@ function render() {
   $('review').hidden = showSetup || ui.view !== 'review';
   $('notice').hidden = !ui.notice;
   $('notice').textContent = ui.notice;
-  if (!$('focus').hidden) renderFocus(); else $('focus-list').replaceChildren();
+  if (!$('focus').hidden) renderFocus();
+  else for (const id of ['focus-list', 'todo-list', 'coming-list', 'done-box']) $(id).replaceChildren(); // nothing stale (or doubled) while another tab shows
   if (!$('board-view').hidden) { renderBoard(); renderArchived(); } else { $('board').replaceChildren(); $('archived-list').replaceChildren(); }
   if (!$('review').hidden) { renderReview(); renderRewards(); } else { $('review-list').replaceChildren(); $('rewards').replaceChildren(); }
   renderUndo();
@@ -172,7 +174,9 @@ function renderSetup() {
     try { await store.addRow(data); } catch { err.textContent = 'Not saved. Try again.'; return; }
     announce(`${data.name} added. ${explainRule(data.rule)}`);
     await reload();
-  } }, form, err, h('div', { class: 'dialog-actions' }, other, start));
+  } }, form, err, h('div', { class: 'dialog-actions' }, other, start),
+    h('p', { class: 'muted small' }, 'Or start with a ready-made set: ',
+      h('button', { class: 'link-btn', type: 'button', id: 'setup-packs', text: 'Browse starter packs', onclick: () => openPacks() })));
   $('setup-form').append(f);
 }
 
@@ -230,6 +234,7 @@ function renderTodos() {
   $('coming-list').hidden = !open;
   $('coming-list').dataset.count = String(coming.length);
   $('coming-list').replaceChildren(...(open ? coming.map(s => todoCard(s, true)) : []));
+  $('done-box').replaceChildren(...doneSection());
 }
 
 function todoCard(st, coming) {
@@ -269,8 +274,11 @@ function todoCard(st, coming) {
   return card;
 }
 
-const REMIND_HONEST = 'Bead Board can’t alert you by itself. “Get Calendar file” makes a file for the date and time above: open it and tap “Add to Calendar”. iPhone Calendar may not keep the alert, so after adding it, tap the event in Calendar and check “Alert”. The reminder then lives in Calendar, so change or delete it there.';
+const REMIND_HONEST = 'Bead Board can’t alert you by itself. “Get Calendar file” makes a file for the date and time above: open it and tap “Add to Calendar”. After adding it, check the “Alert” line on the event in Calendar. The reminder then lives in Calendar, so change or delete it there.';
 const ALERTS = [[0, 'At that time'], [15, '15 minutes before'], [60, '1 hour before'], [1440, '1 day before']];
+// On an iPhone, a "15 minutes before" alert from this file was kept; an at-the-time alert was
+// not seen to be (it may have been missed by hand), so "before" is the default.
+const DEFAULT_ALERT = 15;
 const canShareIcs = () => {
   try { return !!(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.ics', { type: 'text/calendar' })] })); } catch { return false; }
 };
@@ -281,7 +289,7 @@ function whenPanel(row, due) {
   const draft = ui.remindDraft || (ui.remindDraft = {
     date: due ? due.date : '', time: (due && due.time) || '',
     showDays: Number.isInteger(row.showDays) ? row.showDays : DEFAULT_SHOW_DAYS,
-    every: row.repeat ? String(row.repeat.every) : '', unit: row.repeat ? row.repeat.unit : 'days', alert: 0,
+    every: row.repeat ? String(row.repeat.every) : '', unit: row.repeat ? row.repeat.unit : 'days', alert: DEFAULT_ALERT,
   });
   const bind = (el, key, num) => { el.addEventListener('input', () => { draft[key] = num ? Number(el.value) : el.value; }); el.addEventListener('change', () => { draft[key] = num ? Number(el.value) : el.value; }); return el; };
   const date = bind(h('input', { type: 'date', id: 'remind-date', value: draft.date }), 'date');
@@ -366,9 +374,8 @@ async function saveReminder(row, how) {
   const ics = buildIcs({ uid: `${row.id}@bead-board`, title: row.name, date: next.date, time: next.time, zone: state.zone, now: now(), sequence, alertMinutes });
   const name = icsFileName(row.name);
   const blob = new Blob([ics.text], { type: 'text/calendar;charset=utf-8' });
-  // An iPhone has been seen to add the event at the right time but without its alert, so
-  // the wording never promises one: it asks the user to check it in Calendar.
-  const checkAlert = ' Then tap the event in Calendar and check “Alert”: iPhone may not keep it.';
+  // The wording never promises an alert: it asks the user to check the event in Calendar.
+  const checkAlert = ' Then check the “Alert” line on the event in Calendar.';
   let handed = `Open ${name} and tap “Add to Calendar”.` + checkAlert;
   if (how === 'share') {
     try { await navigator.share({ files: [new File([blob], name, { type: 'text/calendar' })], title: row.name }); handed = 'Choose Calendar, or open the file and tap “Add to Calendar”.' + checkAlert; }
@@ -518,6 +525,85 @@ async function addTodo(e) {
   await reload();
 }
 
+const BEADS_STAY = 'Your beads and history stay. Only this list gets shorter.';
+
+/**
+ * The Done list: finished to-dos, newest first, collapsed until opened. "Remove" and "Clear
+ * all done" only take entries off this list (a mark on the to-do); logs, beads, badges and
+ * history are not touched. "Bring back" puts a fresh copy on the to-do list.
+ */
+function doneSection(done = doneTodos(states, state.events)) {
+  if (!done.length) return [];
+  const shown = done.slice(0, 30);
+  const hide = async (ids, question, said) => {
+    if (!confirm(`${question}\n\n${BEADS_STAY}`)) return;
+    if ((await guarded(null, () => store.hideDone(ids))) === undefined) return;
+    ui.notice = said;
+    announce(said);
+    await reload();
+  };
+  const back = async row => {
+    const res = await guarded(null, () => store.bringBack(row.id));
+    if (!res) return;
+    ui.notice = res.already ? `${row.name} is already on your to-dos.` : `${row.name} is back on your to-dos. The finished one stays done, and your beads stay.`;
+    announce(ui.notice);
+    await reload();
+  };
+  return [
+    h('button', { class: 'group-toggle', type: 'button', id: 'todos-done-toggle', 'aria-expanded': String(!!ui.todosDoneOpen), 'aria-controls': 'todos-done-list',
+      onclick: () => { ui.todosDoneOpen = !ui.todosDoneOpen; render(); } }, h('span', { text: `Done to-dos (${done.length})` })),
+    h('div', { id: 'todos-done-list', hidden: !ui.todosDoneOpen }, shown.map(({ state: s, log }) =>
+      h('article', { class: 'row-card todo-done-row', 'data-todo-done': s.row.id, 'data-name': s.row.name },
+        h('p', { class: 'row-name', text: s.row.name }),
+        h('p', { class: 'row-progress done', text: log ? `Done ${instantLabel(log.atMs ?? Date.parse(log.at), state.zone)}` : 'Done' }),
+        h('div', { class: 'row-actions' },
+          // A repeating to-do has already scheduled its next one, so there is nothing to bring back.
+          s.row.repeat ? null : h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'bring-back', 'aria-label': `Bring back ${s.row.name}`, text: 'Bring back', onclick: () => back(s.row) }),
+          h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'history', text: 'History', onclick: () => openHistory(s.row) }),
+          h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'done-remove', 'aria-label': `Remove ${s.row.name} from the Done list`, text: 'Remove',
+            onclick: () => hide([s.row.id], `Remove “${s.row.name}” from the Done list?`, `${s.row.name} removed from the Done list. Your beads stay.`) })))),
+      done.length > shown.length ? h('p', { class: 'muted small', text: `Showing the newest ${shown.length} of ${done.length}.` }) : null,
+      h('div', { class: 'row-actions' }, h('button', { class: 'btn btn-light', type: 'button', id: 'todos-done-clear', text: 'Clear all done',
+        onclick: () => hide(done.map(d => d.state.row.id), `Clear all ${done.length} done ${done.length === 1 ? 'to-do' : 'to-dos'} from this list?`, 'Done list cleared. Your beads stay.') }))),
+  ];
+}
+
+// ---------- corrections on a row ----------
+const PERIOD_NOW = { day: ' today', week: ' this week', month: ' this month', quarter: ' this quarter', once: '' };
+
+/**
+ * "Remove last log" and "Reset to zero" for the row's current period. The confirm states the
+ * change ("Push-ups today: 35 → 30 reps"). Nothing is deleted: the store records a reversal
+ * for each log, so History shows it and the rewards follow.
+ */
+async function correctRow(st, kind) {
+  const row = st.row, rule = st.rule;
+  if (!st.started) return;
+  const logs = liveLogs(state.events, row.id, st.rev.revision, st.period.key).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+  if (!logs.length) return;
+  const last = logs[logs.length - 1];
+  const after = kind === 'reset' ? 0 : st.total - last.amount;
+  const what = `${row.name}${PERIOD_NOW[rule.period]}: ${st.total} → ${after} ${unitWord(rule.unit, after)}`;
+  const lastText = last.unit === 'days' ? 'the day counted' : `+${last.amount} ${unitWord(last.unit, last.amount)}`;
+  const text = kind === 'reset'
+    ? `Reset to zero?\n\n${what}\n\nThis takes back ${logs.length} ${logs.length === 1 ? 'log' : 'logs'} from this period only. Earlier periods are not touched, and History keeps a record.`
+    : `Remove the last log?\n\n${what}\n\nThis takes back ${lastText} from ${instantLabel(last.atMs ?? Date.parse(last.at), state.zone)}. History keeps a record.`;
+  if (!confirm(text)) return;
+  const res = await guarded(row.id, () => store.correct(row.id, { actionId: newId(), kind, expectedTotal: st.total }));
+  if (!res) return;
+  ui.moreFor = null;
+  ui.notice = '';
+  if (res.status === 'committed') {
+    const said = `${kind === 'reset' ? 'Reset' : 'Removed'}. ${row.name}${PERIOD_NOW[rule.period]}: ${progressText(res.after, rule)}.`;
+    ui.rowMsg[row.id] = { text: said };
+    announce(said);
+  } else {
+    ui.rowMsg[row.id] = { text: res.reason || 'Nothing was changed.', error: true };
+    announce(ui.rowMsg[row.id].text);
+  }
+  await reload();
+}
+
 /** The To-dos group on the Board: open to-dos, Coming up, then the finished ones (kept for their history). */
 function boardTodos() {
   const today = todayKey();
@@ -530,22 +616,135 @@ function boardTodos() {
     !open.length && !coming.length ? h('p', { class: 'muted', text: 'No open to-dos. Add one from Focus.' }) : null,
     coming.length ? h('h3', { id: 'board-coming-title', text: `${COMING_LABEL} (${coming.length})` }) : null,
     coming.map(s => todoCard(s, true)));
-  if (done.length) {
-    const shown = done.slice(0, 30);
-    body.append(
-      h('button', { class: 'group-toggle', type: 'button', id: 'todos-done-toggle', 'aria-expanded': String(!!ui.todosDoneOpen),
-        onclick: () => { ui.todosDoneOpen = !ui.todosDoneOpen; render(); } }, h('span', { text: `Done to-dos (${done.length})` })),
-      h('div', { id: 'todos-done-list', hidden: !ui.todosDoneOpen }, shown.map(({ state: s, log }) =>
-        h('article', { class: 'row-card todo-done-row', 'data-todo-done': s.row.id, 'data-name': s.row.name },
-          h('div', {}, h('p', { class: 'row-name', text: s.row.name }),
-            h('p', { class: 'row-progress done', text: log ? `Done ${instantLabel(log.atMs ?? Date.parse(log.at), state.zone)}` : 'Done' })),
-          h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'history', text: 'History', onclick: () => openHistory(s.row) }))),
-        done.length > shown.length ? h('p', { class: 'muted small', text: `Showing the newest ${shown.length}. The rest are in the weekly review.` }) : null));
-  }
+  body.append(...doneSection(done));
   return h('section', { class: 'category', 'data-category': TODOS_LABEL },
     h('button', { class: 'group-toggle', type: 'button', 'aria-expanded': String(isOpen), 'aria-controls': 'cat-todos', 'data-category': TODOS_LABEL,
       onclick: () => toggleCategory(TODOS_LABEL) }, h('span', { text: `${TODOS_LABEL} (${open.length + coming.length})` })),
     body);
+}
+
+// ---------- starter packs ----------
+// A pack is a list of suggestions. The preview shows every row, to-do and routine with a
+// tick box; nothing is added until "Add" is tapped, and names already on the board are
+// flagged and left alone. What is added is ordinary rows, to-dos and routines.
+let packView = null; // null = the list of packs; else {pack, level, ticked:Set, dates:{}}
+const itemKey = it => `${it.kind}:${it.name}`;
+
+function openPacks() {
+  packView = null;
+  renderPacks();
+  if (!$('packs').open) $('packs').showModal();
+}
+
+function choosePack(pack) {
+  const have = onBoard(state.rows, state.events, state.kv.routines);
+  packView = { pack, level: DEFAULT_LEVEL, dates: {}, ticked: new Set(pack.items.filter(it => it.on && !isOnBoard(it, have)).map(itemKey)) };
+  renderPacks();
+}
+
+/** What "Add" would add right now: {sel, counts, have}. */
+function packPlan() {
+  const v = packView;
+  const have = onBoard(state.rows, state.events, state.kv.routines);
+  const sel = packSelection(v.pack, v.level, v.ticked, v.dates, have);
+  // A routine needs at least one of its rows on the board (already there, or ticked now).
+  const coming = new Set([...have.rows.keys(), ...sel.rows.map(r => r.name.toLowerCase())]);
+  const steps = it => it.rowNames.filter(n => coming.has(n.toLowerCase())).length;
+  sel.routines = sel.routines.filter(r => steps(r) > 0);
+  return { sel, have, steps };
+}
+
+const countWords = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+function planWords(sel) {
+  const parts = [];
+  if (sel.rows.length) parts.push(countWords(sel.rows.length, 'row', 'rows'));
+  if (sel.todos.length) parts.push(countWords(sel.todos.length, 'to-do', 'to-dos'));
+  if (sel.routines.length) parts.push(countWords(sel.routines.length, 'routine', 'routines'));
+  return parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0] || '';
+}
+
+function renderPacks() {
+  const body = $('packs-body');
+  $('packs-error').textContent = '';
+  if (!packView) {
+    $('packs-title').textContent = 'Starter packs';
+    $('packs-about').textContent = 'Pick a pack to see what’s in it. Nothing is added until you choose and tap Add.';
+    $('packs-back').hidden = true;
+    $('packs-add').hidden = true;
+    body.replaceChildren(...PACKS.map(p => h('button', { class: 'pick', type: 'button', 'data-pack': p.key, onclick: () => choosePack(p) },
+      h('span', { text: p.name }), h('small', { text: p.about }))));
+    return;
+  }
+  const v = packView;
+  const { sel, have, steps } = packPlan();
+  const today = todayKey();
+  $('packs-title').textContent = v.pack.name;
+  $('packs-about').textContent = `${v.pack.about} Tick what you want. You can change or remove anything afterwards.`;
+  $('packs-back').hidden = false;
+  const kids = [];
+  if (v.pack.levels) {
+    const level = h('select', { id: 'pack-level' }, LEVELS.map(([k, t]) => h('option', { value: k, text: t, selected: k === v.level })));
+    level.addEventListener('change', () => { v.level = level.value; renderPacks(); });
+    kids.push(h('label', { for: 'pack-level', text: 'Level (sets the starting numbers)' }), level);
+  }
+  const kinds = new Set(v.pack.items.map(it => it.kind));
+  const heading = { row: 'Rows', todo: 'To-dos (each comes back after it’s done)', routine: 'Routines' };
+  let lastKind = null;
+  for (const it of v.pack.items) {
+    if (kinds.size > 1 && it.kind !== lastKind) kids.push(h('h3', { text: heading[it.kind] }));
+    lastKind = it.kind;
+    const k = itemKey(it);
+    const exists = isOnBoard(it, have);
+    const nSteps = it.kind === 'routine' ? steps(it) : 0;
+    const blocked = it.kind === 'routine' && !exists && nSteps === 0;
+    const box = h('input', { type: 'checkbox', 'data-tick': k, checked: v.ticked.has(k) && !exists && !blocked, disabled: exists || blocked });
+    box.addEventListener('change', () => { if (box.checked) v.ticked.add(k); else v.ticked.delete(k); renderPacks(); });
+    const line = exists ? 'Already on your board' : blocked ? 'Tick at least one of its rows first' : itemLine(it, v.level, nSteps);
+    const item = h('div', { class: 'pack-item', 'data-item': k, 'data-have': exists ? 'true' : null },
+      h('label', { class: 'check' }, box, h('span', { class: 'pack-text' }, h('strong', { text: it.name }), h('small', { 'data-line': '', text: line }))));
+    if (it.kind === 'todo' && it.askDate && v.ticked.has(k) && !exists) {
+      const id = 'pack-date-' + v.pack.items.indexOf(it);
+      const date = h('input', { type: 'date', id, 'data-date': it.name, value: v.dates[it.name] || '', min: today });
+      const set = () => { v.dates[it.name] = date.value; };
+      date.addEventListener('input', set); date.addEventListener('change', set);
+      item.append(h('div', { class: 'pack-date' }, h('label', { for: id, text: 'Next date (optional)' }), date));
+    }
+    kids.push(item);
+  }
+  if (kinds.has('todo')) kids.push(h('p', { class: 'muted small', text: 'With a date, a to-do waits in Coming up. Without one, it goes straight into To-dos.' }));
+  body.replaceChildren(...kids);
+  const words = planWords(sel);
+  $('packs-add').hidden = false;
+  $('packs-add').disabled = !words;
+  $('packs-add').textContent = words ? `Add ${words}` : 'Nothing to add';
+}
+
+let packSaving = false;
+async function addPackNow() {
+  const v = packView;
+  // One save per tap: a second tap while the first is saving does nothing (review L2).
+  if (!v || packSaving) return;
+  const { sel } = packPlan();
+  for (const t of sel.todos) if (t.due && !isDateKey(t.due.date)) { $('packs-error').textContent = `Pick a date for ${t.name}, or clear it.`; return; }
+  if (!planWords(sel)) return;
+  let res;
+  packSaving = true;
+  $('packs-add').disabled = true;
+  try { res = await store.addPack(sel); }
+  catch (err) { $('packs-add').disabled = false; $('packs-error').textContent = store.closed ? 'A newer version is ready. Reloading…' : err.code === 'invalid' ? err.message : 'Not saved. Try again.'; return; }
+  finally { packSaving = false; }
+  $('packs').close();
+  packView = null;
+  const added = planWords({ rows: res.rows, todos: res.todos, routines: res.routines });
+  ui.notice = (added ? `Added from ${v.pack.name}: ${added}.` : 'Nothing was added.')
+    + (res.skipped.length ? ` Left alone, already on your board: ${res.skipped.join(', ')}.` : '')
+    // A routine whose rows aren't on the board, and routines added while the Routines
+    // feature is switched off, each get their own plain line (review N1).
+    + ((res.noRows || []).length ? ` Not added, because none of its rows are on your board: ${res.noRows.join(', ')}.` : '')
+    + (res.routines.length && !fun('routines') ? ' Routines are switched off in Settings, so the new routine stays hidden until you switch them on.' : '')
+    + (added ? ' Change or remove any of them whenever you like.' : '');
+  announce(ui.notice);
+  await reload();
 }
 
 // ---------- M3.6: look, quick log, routines ----------
@@ -985,6 +1184,9 @@ function rowCard(st, peers) {
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'pin', text: row.pinned ? 'Unpin' : 'Pin', onclick: () => pin(row, !row.pinned) }),
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'pause', text: row.paused ? 'Resume' : 'Pause', onclick: () => pause(row, !row.paused) }),
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'history', text: 'History', onclick: () => openHistory(row) }),
+      // Corrections for this period only (a tap by mistake, or starting the count again).
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remove-last', text: 'Remove last log', disabled: !st.started || total === 0, onclick: () => correctRow(st, 'last') }),
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'reset-period', text: 'Reset to zero', disabled: !st.started || total === 0, onclick: () => correctRow(st, 'reset') }),
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'archive', text: 'Archive', onclick: () => archive(row, true) })));
   }
   return card;
@@ -1495,7 +1697,9 @@ function openPicker() {
   const used = new Set(state.rows.filter(r => !r.archived).map(r => r.name.toLowerCase()));
   const list = $('picker-list');
   const items = [h('button', { class: 'pick', type: 'button', 'data-starter': 'custom', onclick: () => { $('picker').close(); openEditor(null); } },
-    h('span', { text: 'Custom row' }), h('small', { text: 'Start from blank' }))];
+    h('span', { text: 'Custom row' }), h('small', { text: 'Start from blank' })),
+    h('button', { class: 'pick', type: 'button', 'data-starter': 'packs', onclick: () => { $('picker').close(); openPacks(); } },
+      h('span', { text: 'Starter packs' }), h('small', { text: 'Ready-made sets: strength, skincare, home, appointments and more' }))];
   for (const cat of CATEGORIES) {
     items.push(h('h3', { text: cat }));
     for (const s of STARTERS.filter(s => s.category === cat)) {
@@ -1509,6 +1713,8 @@ function openPicker() {
 
 function openHistory(row) {
   const undone = undoneIds(state.events);
+  // Why each reversed log was reversed: an Undo, a removed last log, or a reset.
+  const whyUndone = new Map(state.events.filter(e => e.type === 'undo').map(e => [e.target, e.why || 'undone']));
   const zone = state.zone;
   const t = now();
   const cur = revisionAt(row, t);
@@ -1533,7 +1739,8 @@ function openHistory(row) {
         const isUndone = undone.has(e.id);
         items.push(h('div', { class: 'history-item' + (isUndone ? ' undone' : ''), 'data-event': e.id },
           h('span', { class: 'amt', text: e.unit === 'days' ? 'Counted a day' : `+${e.amount} ${unitWord(e.unit, e.amount)}` }), ' ',
-          h('small', { class: 'muted', text: instantLabel(e.atMs ?? Date.parse(e.at), zone) + (isUndone ? ' · undone' : '') }),
+          h('small', { class: 'muted', 'data-why': isUndone ? (whyUndone.get(e.id) || 'undone') : null,
+            text: instantLabel(e.atMs ?? Date.parse(e.at), zone) + (isUndone ? ({ removed: ' · Removed', reset: ' · Reset' })[whyUndone.get(e.id)] || ' · undone' : '') }),
           isUndone ? null : h('button', { class: 'link-btn note-btn', type: 'button', 'data-action': 'note', 'aria-label': e.note ? 'Edit note' : 'Add note', text: e.note ? '✎ Edit note' : '✎ Note', onclick: () => openNote(e.id) }),
           e.note ? h('span', { class: 'note-text', 'data-note': '', text: e.note }) : null));
       }
@@ -1654,6 +1861,9 @@ async function main() {
   $('add-row').addEventListener('click', openPicker);
   $('todo-add').addEventListener('submit', addTodo);
   $('todo-moved-undo').addEventListener('click', undoTomorrow);
+  $('packs-add').addEventListener('click', addPackNow);
+  $('packs-back').addEventListener('click', () => { packView = null; renderPacks(); });
+  $('packs-cancel').addEventListener('click', () => { packView = null; $('packs').close(); });
   $('coming-toggle').addEventListener('click', () => toggleCategory(COMING_LABEL));
   $('incoming-add').addEventListener('click', addIncoming);
   $('incoming-cancel').addEventListener('click', () => { incomingTask = null; $('incoming').close(); ui.notice = 'Not added.'; render(); });

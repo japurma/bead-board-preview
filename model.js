@@ -292,12 +292,12 @@ export function openTodos(states) {
   });
 }
 
-/** Finished to-dos, newest first, each with the log that finished it. */
+/** Finished to-dos, newest first, each with the log that finished it. Ones removed from the Done list (`doneHidden`) are left out; their logs and beads stay. */
 export function doneTodos(states, events) {
   const undone = undoneIds(events);
   const last = new Map();
   for (const e of events) if (e.type === 'log' && !undone.has(e.id)) last.set(e.rowId, e);
-  return states.filter(s => s.row.todo && !s.row.archived && s.reached)
+  return states.filter(s => s.row.todo && !s.row.archived && s.reached && !s.row.doneHidden)
     .map(s => ({ state: s, log: last.get(s.row.id) || null }))
     .sort((a, b) => ((b.log && b.log.seq) || 0) - ((a.log && a.log.seq) || 0));
 }

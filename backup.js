@@ -127,7 +127,9 @@ export function readBackup(text) {
       if (!isPosInt(e.amount)) problems.push(`${where} has an invalid amount.`);
       if (e.note !== undefined && (typeof e.note !== 'string' || e.note.length > MAX_NOTE)) problems.push(`${where} has a damaged note.`);
       logIds.add(e.id);
-    } else if (e.type !== 'undo') problems.push(`${where} has an unknown kind.`);
+    } else if (e.type === 'undo') {
+      if (e.why !== undefined && !['removed', 'reset'].includes(e.why)) problems.push(`${where} has an unknown kind of correction.`);
+    } else problems.push(`${where} has an unknown kind.`);
   });
   raw.events.forEach((e, i) => {
     if (e && e.type === 'undo' && !logIds.has(e.target)) problems.push(`Log ${i + 1} undoes a log that is not in the backup.`);

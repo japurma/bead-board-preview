@@ -249,10 +249,23 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .todo-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .todo-panel { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 4px; }
 .todo-panel p { margin: 8px 0; }
-.todo-done-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }.todo-moved { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.todo-done-row .row-actions { margin-top: 8px; }
+#done-box .group-toggle { font-size: 1rem; margin-top: 6px; }
+#todos-done-list > .row-actions { margin: 8px 0; }.todo-moved { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .todo-panel select, .todo-panel input { width: 100%; }
 .todo-panel h3 { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
 .todo-panel .row-actions { margin-top: 10px; }
 #coming { margin-top: 6px; }
 #coming .group-toggle { font-size: 1rem; }
 #incoming .row-name { font-size: 1.15rem; }
+
+/* Starter packs */
+.pack-item { border-bottom: 1px solid var(--line); padding: 2px 0 6px; }
+.pack-item .check { align-items: flex-start; padding-top: 10px; }
+.pack-text { display: flex; flex-direction: column; min-width: 0; }
+.pack-text small { color: var(--muted); font-weight: 400; }
+.pack-item[data-have] .pack-text { opacity: .7; }
+.pack-date { margin: 0 0 6px 36px; }
+.pack-date label { margin: 2px 0 4px; font-weight: 500; font-size: .95rem; }
+.pack-date input { width: 100%; }
+#packs-body select { width: 100%; }

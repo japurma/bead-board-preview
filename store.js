@@ -6,6 +6,7 @@ import {
   rowState, revisionAt, ruleStart, unitWord, TODO_RULE, TODO_CATEGORY, MAX_TODO_TITLE, validateDue,
 } from './model.js';
 import { stampFunOff } from './rewards.js';
+import { onBoard } from './packs.js';
 import { moveToTomorrow, undoMove, nextOccurrence, nextOccurrenceId, validateShowDays, validateRepeat } from './todos.js';
 import { deviceZone, isValidZone, localDate, periodAt, dateLabel, WEEK_START } from './calendar.js';
 import { validateRoutines, MAX_NOTE } from './extras.js';
@@ -203,6 +204,165 @@ class Store {
     kv.put(true, 'setupDone');
     await finished(t);
     return row;
+  }
+
+  /**
+   * Adds what the user ticked in a starter pack, in one write: ordinary rows, repeating
+   * to-dos, and routines over rows by name. Names already on the board are skipped here too
+   * (checked inside the write), so adding the same pack twice, even from two tabs, never
+   * makes a duplicate. Returns {rows, todos, routines, skipped}.
+   */
+  async addPack({ rows: wantRows = [], todos: wantTodos = [], routines: wantRoutines = [] }) {
+    const t = this.db.transaction(['rows', 'events', 'kv'], 'readwrite');
+    const rowsStore = t.objectStore('rows');
+    const kv = t.objectStore('kv');
+    const abort = err => { t.abort(); return finished(t).catch(() => {}).then(() => { throw err; }); };
+    const zone = await this.#zone(kv);
+    const [all, events, routinesNow] = await Promise.all([req(rowsStore.getAll()), req(t.objectStore('events').getAll()), req(kv.get('routines'))]);
+    const have = onBoard(all, events, routinesNow);
+    const now = this.now();
+    const iso = new Date(now).toISOString();
+    let order = all.reduce((m, r) => Math.max(m, r.order), 0);
+    const key = n => String(n).trim().toLowerCase();
+    const out = { rows: [], todos: [], routines: [], skipped: [], noRows: [] };
+    for (const w of wantRows) {
+      const rule = normalizeRule(w.rule);
+      const meta = { name: (w.name || '').trim(), category: w.category, subgroup: w.category === 'Workouts' ? (w.subgroup || null) : null };
+      const problems = [...validateRowMeta(meta), ...validateRule(rule)];
+      if (problems.length) return abort(fail('invalid', problems.join(' ')));
+      if (have.rows.has(key(meta.name))) { out.skipped.push(meta.name); continue; }
+      const row = { id: newId(), ...meta, order: ++order, archived: false,
+        revisions: [{ revision: 1, rule, startedAt: iso, effectiveFrom: ruleStart(rule, now, zone) }], createdAt: iso, updatedAt: iso };
+      rowsStore.put(row);
+      have.rows.set(key(meta.name), row.id);
+      out.rows.push(row);
+    }
+    for (const w of wantTodos) {
+      const name = (w.name || '').trim();
+      const due = w.due ? { date: w.due.date, time: w.due.time || null, seq: 0 } : null;
+      if (!name || name.length > MAX_TODO_TITLE || validateDue(due).length || validateRepeat(w.repeat).length) return abort(fail('invalid', 'That pack has a to-do this app can’t save.'));
+      if (have.todos.has(key(name))) { out.skipped.push(name); continue; }
+      const row = { id: newId(), name, category: TODO_CATEGORY, subgroup: null, todo: true, order: ++order, archived: false,
+        revisions: [{ revision: 1, rule: { ...TODO_RULE }, startedAt: iso, effectiveFrom: now }], createdAt: iso, updatedAt: iso };
+      if (due) row.due = due;
+      if (w.repeat) row.repeat = { every: w.repeat.every, unit: w.repeat.unit };
+      rowsStore.put(row);
+      have.todos.add(key(name));
+      out.todos.push(row);
+    }
+    const list = Array.isArray(routinesNow) ? [...routinesNow] : [];
+    for (const w of wantRoutines) {
+      const name = (w.name || '').trim();
+      if (have.routines.has(key(name))) { out.skipped.push(name); continue; }
+      // Steps are the named rows that are on the board now (already there or just added).
+      const rowIds = (w.rowNames || []).map(n => have.rows.get(key(n))).filter(Boolean);
+      // A routine none of whose rows are on the board is not added, and is reported as that,
+      // not as "already on your board" (review N1).
+      if (!name || name.length > 40 || !rowIds.length) { out.noRows.push(name); continue; }
+      const routine = { id: newId(), name, rowIds };
+      list.push(routine);
+      have.routines.add(key(name));
+      out.routines.push(routine);
+    }
+    if (out.routines.length) {
+      const ids = new Set([...all.map(r => r.id), ...out.rows.map(r => r.id)]);
+      const problems = validateRoutines(list, ids);
+      if (problems.length) return abort(fail('invalid', problems.join(' ')));
+      kv.put(list, 'routines');
+    }
+    if (out.rows.length || out.todos.length) kv.put(true, 'setupDone');
+    await finished(t);
+    return out;
+  }
+
+  /**
+   * A correction on a row's current period: 'last' takes back its latest log, 'reset' takes
+   * back every log in the period. Nothing is deleted: each log gets a recorded reversal (the
+   * same kind of entry as Undo, marked 'removed' or 'reset'), so History shows what happened
+   * and rewards, which are worked out from the logs, follow. Past periods are never touched.
+   * actionId is made once per tap, so a replay changes nothing; `expectedTotal` is the total
+   * the user was shown, so a change made in another tab since then is refused.
+   */
+  async correct(rowId, { actionId, kind, expectedTotal }) {
+    const t = this.db.transaction(['rows', 'events', 'kv'], 'readwrite');
+    const evStore = t.objectStore('events');
+    const kv = t.objectStore('kv');
+    const stop = result => { t.abort(); return finished(t).catch(() => {}).then(() => result); };
+    const existing = await req(evStore.get(actionId));
+    if (existing) return stop({ status: existing.type === 'undo' && existing.rowId === rowId ? 'replay' : 'rejected', reason: 'That action was already used.' });
+    const row = await req(t.objectStore('rows').get(rowId));
+    if (!row || row.archived) return stop({ status: 'rejected', reason: 'That row is no longer on the board.' });
+    if (kind !== 'last' && kind !== 'reset') return stop({ status: 'rejected', reason: 'Unknown correction.' });
+    const events = await req(evStore.index('rowId').getAll(rowId));
+    const zone = await this.#zone(kv);
+    const now = this.now();
+    const st = rowState(row, events, now, zone);
+    if (!st.started) return stop({ status: 'rejected', reason: 'This row hasn’t started yet.' });
+    const logs = liveLogs(events, rowId, st.rev.revision, st.period.key).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+    if (!logs.length) return stop({ status: 'rejected', reason: 'There is nothing logged in this period.' });
+    if (expectedTotal !== undefined && st.total !== expectedTotal) return stop({ status: 'rejected', reason: 'The board changed. Check the numbers and try again.' });
+    const targets = kind === 'reset' ? logs : [logs[logs.length - 1]];
+    const iso = new Date(now).toISOString();
+    let i = 0;
+    for (const target of targets) {
+      const seq = await this.#nextSeq(kv);
+      evStore.add({
+        id: i === 0 ? actionId : `${actionId}-${i}`, type: 'undo', seq, rowId, revision: target.revision, target: target.id,
+        amount: target.amount, at: iso, atMs: now, periodKey: target.periodKey, why: kind === 'reset' ? 'reset' : 'removed', batch: actionId,
+      });
+      i++;
+    }
+    // The Undo bar must not offer to undo a log that was just taken back.
+    const undo = await req(kv.get('undo'));
+    if (undo && targets.some(x => x.id === undo.eventId)) kv.delete('undo');
+    await finished(t);
+    const removed = targets.reduce((s, x) => s + x.amount, 0);
+    return { status: 'committed', kind, logs: targets.length, before: st.total, after: st.total - removed };
+  }
+
+  /**
+   * Removes finished to-dos from the Done list. This only sets a mark on the to-do: its log,
+   * its bead and its history stay, and it stays in backups. Marking again changes nothing.
+   */
+  async hideDone(rowIds) {
+    const t = this.db.transaction('rows', 'readwrite');
+    const s = t.objectStore('rows');
+    let n = 0;
+    for (const id of rowIds) {
+      const row = await req(s.get(id));
+      if (row && row.todo && !row.doneHidden) { row.doneHidden = true; s.put(row); n++; }
+    }
+    await finished(t);
+    return n;
+  }
+
+  /**
+   * "Bring back": puts a fresh copy of a finished to-do on the list. The finished one, its log
+   * and its bead stay as they are. If an open to-do with that name is already there, nothing
+   * is added (so a double tap can't make two). Returns {row, already}.
+   */
+  async bringBack(rowId) {
+    const t = this.db.transaction(['rows', 'events', 'kv'], 'readwrite');
+    const s = t.objectStore('rows');
+    const kv = t.objectStore('kv');
+    const [all, events, undo] = await Promise.all([req(s.getAll()), req(t.objectStore('events').getAll()), req(kv.get('undo'))]);
+    const src = all.find(r => r.id === rowId);
+    if (!src || !src.todo) { t.abort(); await finished(t).catch(() => {}); throw new Error('That to-do no longer exists.'); }
+    const have = onBoard(all, events, []);
+    if (have.todos.has(src.name.trim().toLowerCase())) { await finished(t); return { row: null, already: true }; }
+    const now = this.now();
+    const iso = new Date(now).toISOString();
+    const row = {
+      id: newId(), name: src.name, category: TODO_CATEGORY, subgroup: null, todo: true,
+      order: all.reduce((m, r) => Math.max(m, r.order), 0) + 1, archived: false,
+      revisions: [{ revision: 1, rule: { ...TODO_RULE }, startedAt: iso, effectiveFrom: now }], createdAt: iso, updatedAt: iso,
+    };
+    s.put(row);
+    // The Undo bar must not still offer to un-finish the original: that would leave two
+    // identical open to-dos (review L1).
+    if (undo && undo.rowId === src.id) kv.delete('undo');
+    await finished(t);
+    return { row, already: false };
   }
 
   /** Adds a to-do: a one-time row worth one bead, from just a title. Returns the saved row. */
@@ -598,6 +758,9 @@ class Store {
     };
     evStore.add(event);
     kv.put({ eventId: event.id, rowId, revision, periodKey: st.period.key }, 'undo');
+    // A to-do finished again shows in the Done list again, even if an earlier finish of it
+    // was removed from that list (review L3).
+    if (row.todo && row.doneHidden) { delete row.doneHidden; t.objectStore('rows').put(row); }
     // Repeat after it's done: the next occurrence is saved with the log, in the same write.
     // Its ID comes from this log, so a replayed tap (stopped above) can never make a second.
     let next = null;
@@ -641,6 +804,8 @@ class Store {
     };
     evStore.add(event);
     kv.delete('undo');
+    // An un-finished to-do is open again, so its "removed from the Done list" mark goes (review L3).
+    if (row.todo && row.doneHidden) { delete row.doneHidden; t.objectStore('rows').put(row); }
     // Undoing the finish of a repeating to-do removes the next occurrence it scheduled, but
     // only an untouched one: never one that was renamed, re-dated, moved with Tomorrow,
     // removed or logged. A changed one is kept, and the caller says so (review K1).
