@@ -95,6 +95,8 @@ const fail = (code, message) => { const e = new Error(message); e.code = code; r
 // Board settings that travel with a board (backups and safety copies).
 const BOARD_KV = ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone', 'zoneHistory', 'lastExport', 'picks', 'routines'];
 export const SAFETY_COPIES = 3;
+// kv entries holding whole-board copies: never part of the everyday load (review H3).
+const HEAVY_KV = ['safetyCopies', 'preRestore', 'm1Backup'];
 
 export function boardSummary(rows, events) {
   const logs = events.filter(e => e.type === 'log');
@@ -116,17 +118,46 @@ export function safetyStack(kv) {
 class Store {
   constructor(db) { this.db = db; this.now = () => Date.now(); }
 
+  /**
+   * The board for every redraw. Whole-board copies kept for safety (safety copies, the M3
+   * pre-restore copy, the M1 upgrade backup) are skipped here and read only by Settings
+   * through loadSafety(), so taps stay quick however many copies are kept (review H3).
+   */
   async loadAll() {
     const t = this.db.transaction(['rows', 'events', 'kv'], 'readonly');
-    const [rows, events, keys, values] = await Promise.all([
+    const kvStore = t.objectStore('kv');
+    const [rows, events, keys] = await Promise.all([
       req(t.objectStore('rows').getAll()),
       req(t.objectStore('events').getAll()),
-      req(t.objectStore('kv').getAllKeys()),
-      req(t.objectStore('kv').getAll()),
+      req(kvStore.getAllKeys()),
     ]);
-    const kv = Object.fromEntries(keys.map((k, i) => [k, values[i]]));
+    const wanted = keys.filter(k => !HEAVY_KV.includes(k));
+    const values = await Promise.all(wanted.map(k => req(kvStore.get(k))));
+    const kv = Object.fromEntries(wanted.map((k, i) => [k, values[i]]));
     events.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
     return { rows, events, kv, zone: isValidZone(kv.zone) ? kv.zone : deviceZone() };
+  }
+
+  /** The saved boards (safety copies), newest first. Only Settings needs these. */
+  async loadSafety() {
+    const t = this.db.transaction('kv', 'readonly');
+    const kv = t.objectStore('kv');
+    const [safetyCopies, preRestore] = await Promise.all([req(kv.get('safetyCopies')), req(kv.get('preRestore'))]);
+    return safetyStack({ safetyCopies, preRestore });
+  }
+
+  /**
+   * Saves today's three for a date unless another tab already did, merging inside one write
+   * so a stale tab can't overwrite newer picks (review H6). Picks are never pruned, so bonus
+   * beads earned from them stay (review H2; about 40 KB a year). Returns the stored picks.
+   */
+  async savePicks(date, ids) {
+    const t = this.db.transaction('kv', 'readwrite');
+    const kv = t.objectStore('kv');
+    const picks = (await req(kv.get('picks'))) || {};
+    if (!picks[date]) { picks[date] = ids; kv.put(picks, 'picks'); }
+    await finished(t);
+    return picks;
   }
 
   async setKv(key, value) {

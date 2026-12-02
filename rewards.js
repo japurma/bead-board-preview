@@ -155,7 +155,11 @@ export function computeRewards({ rows, events, kv }, today, zone, weeks = null) 
   const welcome = welcomeBonusDates(live.map(x => x.date));
   const threeDates = threeBonusDates(kv.picks, live);
   const s = kv.settings || {};
-  const bonus = (funOn(s, 'welcome') ? welcome.length : 0) + (funOn(s, 'three') ? threeDates.length : 0);
+  // A switched-off bonus earns nothing new, but beads earned before it was switched off stay
+  // (review H4). Older boards switched off before this rule have no date and simply keep all.
+  const off = s.funOff || {};
+  const kept = (key, dates) => (funOn(s, key) ? dates : off[key] ? dates.filter(d => d <= off[key]) : dates);
+  const bonus = kept('welcome', welcome).length + kept('three', threeDates).length;
   const beads = Math.floor(logBeads + 1e-9) + bonus;
   // Goals reached: each (row, goal revision, period) whose surviving total met the goal.
   const groups = new Map();
