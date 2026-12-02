@@ -29,11 +29,39 @@
     <div id="setup-form"></div>
   </section>
 
-  <div id="board"></div>
+  <nav id="tabs" class="tabs" hidden aria-label="Views">
+    <button id="tab-focus" class="tab" type="button" aria-pressed="true">Focus</button>
+    <button id="tab-board" class="tab" type="button" aria-pressed="false">Board</button>
+  </nav>
 
-  <section id="archived" hidden>
-    <button id="archived-toggle" class="group-toggle" type="button" aria-expanded="false">Archived rows</button>
-    <div id="archived-list" hidden></div>
+  <section id="focus" hidden aria-label="Focus">
+    <div class="focus-controls">
+      <div><label for="f-filter">Show</label>
+        <select id="f-filter">
+          <option value="ready">Ready now</option>
+          <option value="unfinished">All unfinished</option>
+          <option value="today">Counted today</option>
+          <option value="reached">Goal reached</option>
+        </select></div>
+      <div><label for="f-sort">Sort</label>
+        <select id="f-sort">
+          <option value="board">Board order</option>
+          <option value="reset">Soonest reset</option>
+          <option value="beads">Fewest beads left</option>
+        </select></div>
+      <div><label for="f-category">Category</label><select id="f-category"></select></div>
+      <div id="f-subgroup-wrap" hidden><label for="f-subgroup">Workout group</label><select id="f-subgroup"></select></div>
+      <div><label for="f-period">Resets</label><select id="f-period"></select></div>
+    </div>
+    <div id="focus-list"></div>
+  </section>
+
+  <section id="board-view" hidden aria-label="Board">
+    <div id="board"></div>
+    <section id="archived" hidden>
+      <button id="archived-toggle" class="group-toggle" type="button" aria-expanded="false">Archived rows</button>
+      <div id="archived-list" hidden></div>
+    </section>
   </section>
 </main>
 
@@ -71,7 +99,7 @@
   </div>
 </dialog>
 
-<footer class="foot"><small id="version" class="muted"></small> <small id="offline" class="muted"></small></footer>
+<footer class="foot"><small id="zone" class="muted"></small><br><small id="version" class="muted"></small> <small id="offline" class="muted"></small></footer>
 <script type="module" src="app.js"></script>
 </body>
 </html>

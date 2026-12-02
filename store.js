@@ -1,10 +1,15 @@
-// Bead Board M1: on-device storage (IndexedDB). Each write is one transaction, so
-// the duplicate check, goal check and commit happen together, even across tabs.
-import { goalOf, totalFor, validateRule, validateRowMeta, sameRule, checkLogAmount } from './model.js';
+// Bead Board M2: on-device storage (IndexedDB). Each write is one transaction, so the
+// duplicate check, period/eligibility check, goal check and commit happen together, even
+// across tabs. Version 2 adds schedules; an M1 board is upgraded in place with nothing lost.
+import {
+  goalOf, normalizeRule, validateRule, validateRowMeta, sameRule, checkLogAmount, undoneIds, liveLogs,
+  rowState, revisionAt, ruleStart, unitWord,
+} from './model.js';
+import { deviceZone, isValidZone, localDate, periodAt, dateLabel, WEEK_START } from './calendar.js';
 
 const DB_NAME = 'bead-board';
-const DB_VERSION = 1;
-export const SCHEMA = 1;
+const DB_VERSION = 2;
+export const SCHEMA = 2;
 
 const req = r => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
 const finished = t => new Promise((resolve, reject) => {
@@ -18,22 +23,73 @@ export function newId() {
   return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
 }
 
+/**
+ * M1 → M2: every existing row becomes a one-time row (its rule and logs keep their meaning),
+ * each revision gets the instant it started, and each log gets its board date and period.
+ * The original M1 rows are kept in kv 'm1Backup'. Runs inside the version-change transaction,
+ * so it either completes fully or leaves the M1 board untouched.
+ */
+function migrateFromV1(tx) {
+  const kv = tx.objectStore('kv');
+  const zoneReq = kv.get('zone');
+  zoneReq.onsuccess = () => {
+    const zone = isValidZone(zoneReq.result) ? zoneReq.result : deviceZone();
+    kv.put(zone, 'zone');
+    kv.put(WEEK_START, 'weekStart');
+    const backup = [];
+    tx.objectStore('rows').openCursor().onsuccess = e => {
+      const cur = e.target.result;
+      if (!cur) { kv.put({ rows: backup, migratedAt: new Date().toISOString(), from: 1, to: 2 }, 'm1Backup'); return; }
+      const row = cur.value;
+      backup.push(JSON.parse(JSON.stringify(row)));
+      const revisions = (row.revisions && row.revisions.length ? row.revisions : [{ revision: row.revision || 1, rule: row.rule, startedAt: row.createdAt }])
+        .map(r => ({ revision: r.revision, rule: normalizeRule(r.rule), startedAt: r.startedAt, effectiveFrom: Date.parse(r.startedAt) || 0 }));
+      // Make sure the revision M1 treated as current is the one in force now.
+      const current = revisions.find(r => r.revision === row.revision);
+      if (current) for (const r of revisions) if (r !== current && r.effectiveFrom > current.effectiveFrom) r.effectiveFrom = current.effectiveFrom - 1;
+      const { rule, revision, ...rest } = row;
+      cur.update({ ...rest, revisions, migratedFrom: 1 });
+      cur.continue();
+    };
+    tx.objectStore('events').openCursor().onsuccess = e => {
+      const cur = e.target.result;
+      if (!cur) return;
+      const ev = cur.value;
+      const atMs = Date.parse(ev.at) || 0;
+      const add = { atMs, boardDate: localDate(atMs, zone), periodKey: 'once:' + ev.revision };
+      if (ev.type === 'log' && ev.rule) add.rule = normalizeRule(ev.rule);
+      cur.update({ ...ev, ...add });
+      cur.continue();
+    };
+  };
+}
+
 export async function openStore(name = DB_NAME) {
   const open = indexedDB.open(name, DB_VERSION);
-  open.onupgradeneeded = () => {
+  open.onupgradeneeded = e => {
     const db = open.result;
-    db.createObjectStore('rows', { keyPath: 'id' });
-    const ev = db.createObjectStore('events', { keyPath: 'id' });
-    ev.createIndex('rowId', 'rowId');
-    db.createObjectStore('kv');
+    if (e.oldVersion < 1) {
+      db.createObjectStore('rows', { keyPath: 'id' });
+      const ev = db.createObjectStore('events', { keyPath: 'id' });
+      ev.createIndex('rowId', 'rowId');
+      db.createObjectStore('kv');
+      const kv = open.transaction.objectStore('kv');
+      kv.put(deviceZone(), 'zone');
+      kv.put(WEEK_START, 'weekStart');
+    } else if (e.oldVersion === 1) {
+      migrateFromV1(open.transaction);
+    }
+    open.transaction.objectStore('kv').put(SCHEMA, 'schema');
   };
   const db = await req(open);
   db.onversionchange = () => db.close();
   return new Store(db);
 }
 
+const fail = (code, message) => { const e = new Error(message); e.code = code; return e; };
+
 class Store {
-  constructor(db) { this.db = db; }
+  constructor(db) { this.db = db; this.now = () => Date.now(); }
 
   async loadAll() {
     const t = this.db.transaction(['rows', 'events', 'kv'], 'readonly');
@@ -45,13 +101,21 @@ class Store {
     ]);
     const kv = Object.fromEntries(keys.map((k, i) => [k, values[i]]));
     events.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
-    return { rows, events, kv };
+    return { rows, events, kv, zone: isValidZone(kv.zone) ? kv.zone : deviceZone() };
   }
 
   async setKv(key, value) {
     const t = this.db.transaction('kv', 'readwrite');
     t.objectStore('kv').put(value, key);
     await finished(t);
+  }
+
+  async #zone(kvStore) {
+    const z = await req(kvStore.get('zone'));
+    if (isValidZone(z)) return z;
+    const d = deviceZone();
+    kvStore.put(d, 'zone');
+    return d;
   }
 
   async #nextSeq(kvStore) {
@@ -61,59 +125,102 @@ class Store {
   }
 
   /** Adds a new row. Returns the saved row. */
-  async addRow({ name, category, subgroup, rule }) {
+  async addRow({ name, category, subgroup, rule: input }) {
+    const rule = normalizeRule(input);
     const meta = { name: (name || '').trim(), category, subgroup: category === 'Workouts' ? (subgroup || null) : null };
     const problems = [...validateRowMeta(meta), ...validateRule(rule)];
     if (problems.length) throw new Error(problems.join(' '));
     const t = this.db.transaction(['rows', 'kv'], 'readwrite');
+    const kv = t.objectStore('kv');
+    const zone = await this.#zone(kv);
     const rows = await req(t.objectStore('rows').getAll());
-    const now = new Date().toISOString();
+    const now = this.now();
+    const iso = new Date(now).toISOString();
     const row = {
-      id: newId(), ...meta, order: rows.reduce((m, r) => Math.max(m, r.order), 0) + 1,
-      archived: false, revision: 1, rule: { ...rule },
-      revisions: [{ revision: 1, rule: { ...rule }, startedAt: now }], createdAt: now, updatedAt: now,
+      id: newId(), ...meta, order: rows.reduce((m, r) => Math.max(m, r.order), 0) + 1, archived: false,
+      revisions: [{ revision: 1, rule, startedAt: iso, effectiveFrom: ruleStart(rule, now, zone) }],
+      createdAt: iso, updatedAt: iso,
     };
     t.objectStore('rows').put(row);
-    t.objectStore('kv').put(true, 'setupDone');
+    kv.put(true, 'setupDone');
     await finished(t);
     return row;
   }
 
   /**
-   * Edits a row. Name and grouping change in place. A changed goal or unit on a row that
-   * already has logs in its current revision starts a new revision (only with startFresh);
-   * earlier logs keep their original rule in history.
+   * Edits a row. Name and grouping change in place, keeping the row ID.
+   * A rule change (goal, unit, repeat or counting) applies going forward:
+   *  - no logs yet under the current rule: it is replaced now;
+   *  - a recurring row with logs in the current period: the new rule waits for the next
+   *    reset (outcome 'pending'), so this period keeps its meaning;
+   *  - a recurring row with no logs this period: a new revision starts now;
+   *  - a one-time row with logs: needs startFresh (closes the old attempt, history kept).
+   * Earlier logs always keep the rule they were made under.
    */
-  async editRow(rowId, { name, category, subgroup, rule }, { startFresh = false } = {}) {
+  async editRow(rowId, { name, category, subgroup, rule: input }, { startFresh = false } = {}) {
+    const rule = normalizeRule(input);
     const t = this.db.transaction(['rows', 'events', 'kv'], 'readwrite');
     const rowsStore = t.objectStore('rows');
     const row = await req(rowsStore.get(rowId));
-    if (!row) { t.abort(); throw new Error('That row no longer exists.'); }
+    const abort = err => { t.abort(); return finished(t).catch(() => {}).then(() => { throw err; }); };
+    if (!row) return abort(new Error('That row no longer exists.'));
     const meta = { name: (name || '').trim(), category, subgroup: category === 'Workouts' ? (subgroup || null) : null };
     const problems = [...validateRowMeta(meta), ...validateRule(rule)];
-    if (problems.length) { t.abort(); throw new Error(problems.join(' ')); }
-    const now = new Date().toISOString();
+    if (problems.length) return abort(new Error(problems.join(' ')));
+    const zone = await this.#zone(t.objectStore('kv'));
+    const now = this.now();
+    const iso = new Date(now).toISOString();
+    const cur = revisionAt(row, now);
+    const pending = row.revisions.find(r => r.effectiveFrom > now);
+    const latest = pending || cur;
     let outcome = 'updated';
-    if (!sameRule(row.rule, rule)) {
+    let effectiveFrom = null;
+    if (!sameRule(latest.rule, rule)) {
       const events = await req(t.objectStore('events').index('rowId').getAll(rowId));
-      const hasLogs = totalFor(events, row.id, row.revision) > 0;
-      if (hasLogs && !startFresh) { t.abort(); const e = new Error('needs-fresh-start'); e.code = 'needs-fresh-start'; throw e; }
-      if (hasLogs) {
-        row.revision += 1;
-        row.revisions.push({ revision: row.revision, rule: { ...rule }, startedAt: now });
-        outcome = 'new-revision';
-        const kv = t.objectStore('kv');
-        const undo = await req(kv.get('undo'));
-        if (undo && undo.rowId === row.id) kv.delete('undo');
+      const undone = undoneIds(events);
+      const nextRevision = Math.max(...row.revisions.map(r => r.revision)) + 1;
+      const keepStarted = () => row.revisions.filter(r => r.effectiveFrom <= now);
+      if (!cur) {
+        // Nothing has started yet (a separate-days row waiting for its first full period).
+        pending.rule = rule; pending.effectiveFrom = ruleStart(rule, now, zone); pending.startedAt = iso;
+        effectiveFrom = pending.effectiveFrom;
+        outcome = effectiveFrom > now ? 'pending' : 'updated';
       } else {
-        row.revisions[row.revisions.length - 1].rule = { ...rule };
+        const curRule = normalizeRule(cur.rule);
+        const everLogged = events.some(e => e.type === 'log' && e.revision === cur.revision);
+        const period = periodAt(curRule.period, now, zone, cur.revision);
+        const liveThisPeriod = liveLogs(events, rowId, cur.revision, period.key, undone).length > 0;
+        if (!everLogged) {
+          row.revisions = keepStarted();
+          // Nothing was ever logged under this rule, so it is simply replaced.
+          const start = ruleStart(rule, now, zone);
+          cur.rule = rule; cur.startedAt = iso;
+          if (start > now) { cur.effectiveFrom = start; outcome = 'pending'; }
+          effectiveFrom = cur.effectiveFrom;
+        } else if (curRule.period === 'once') {
+          if (!startFresh && liveThisPeriod) return abort(fail('needs-fresh-start', 'needs-fresh-start'));
+          row.revisions = keepStarted();
+          effectiveFrom = ruleStart(rule, now, zone);
+          row.revisions.push({ revision: nextRevision, rule, startedAt: iso, effectiveFrom });
+          outcome = effectiveFrom > now ? 'pending' : 'new-revision';
+        } else if (!liveThisPeriod) {
+          row.revisions = keepStarted();
+          effectiveFrom = ruleStart(rule, now, zone);
+          row.revisions.push({ revision: nextRevision, rule, startedAt: iso, effectiveFrom });
+          outcome = effectiveFrom > now ? 'pending' : 'new-revision';
+        } else {
+          // Keep this period's meaning: the change starts at the current rule's next reset.
+          effectiveFrom = ruleStart(rule, period.end, zone);
+          row.revisions = keepStarted();
+          row.revisions.push({ revision: pending ? pending.revision : nextRevision, rule, startedAt: iso, effectiveFrom });
+          outcome = 'pending';
+        }
       }
-      row.rule = { ...rule };
     }
-    Object.assign(row, meta, { updatedAt: now });
+    Object.assign(row, meta, { updatedAt: iso });
     rowsStore.put(row);
     await finished(t);
-    return { row, outcome };
+    return { row, outcome, effectiveFrom, effectiveLabel: effectiveFrom > now ? dateLabel(localDate(effectiveFrom, zone), zone) : null };
   }
 
   async setOrders(updates) {
@@ -132,7 +239,7 @@ class Store {
     const row = await req(s.get(rowId));
     if (!row) { t.abort(); throw new Error('That row no longer exists.'); }
     row.archived = archived;
-    row.updatedAt = new Date().toISOString();
+    row.updatedAt = new Date(this.now()).toISOString();
     s.put(row);
     await finished(t);
     return row;
@@ -140,19 +247,26 @@ class Store {
 
   /**
    * Records one intentional log. actionId is created once per tap; replaying the same
-   * actionId with the same input returns the earlier result and changes nothing.
+   * actionId with the same input returns the earlier result and changes nothing. The tap
+   * carries the revision and period it was made for; if a reset or rule change happened in
+   * between, it is refused and the board refreshes.
    * Result: {status:'committed'|'replay'|'rejected', event?, reason?, total}
    */
-  async commitLog({ actionId, rowId, revision, amount }) {
+  async commitLog({ actionId, rowId, revision, periodKey, amount }) {
     const t = this.db.transaction(['rows', 'events', 'kv'], 'readwrite');
     const evStore = t.objectStore('events');
+    const kv = t.objectStore('kv');
     const existing = await req(evStore.get(actionId));
     const row = await req(t.objectStore('rows').get(rowId));
     const events = await req(evStore.index('rowId').getAll(rowId));
-    const totalNow = row ? totalFor(events, row.id, row.revision) : 0;
+    const zone = await this.#zone(kv);
+    const now = this.now();
+    const st = row ? rowState(row, events, now, zone) : null;
+    const totalNow = st ? st.total : 0;
     const reject = reason => { t.abort(); return finished(t).catch(() => {}).then(() => ({ status: 'rejected', reason, total: totalNow })); };
     if (existing) {
-      if (existing.type === 'log' && existing.rowId === rowId && existing.revision === revision && existing.amount === amount) {
+      if (existing.type === 'log' && existing.rowId === rowId && existing.revision === revision && existing.amount === amount
+        && (periodKey === undefined || existing.periodKey === periodKey)) {
         t.abort(); await finished(t).catch(() => {});
         return { status: 'replay', event: existing, total: totalNow };
       }
@@ -160,24 +274,26 @@ class Store {
     }
     if (!row) return reject('That row no longer exists.');
     if (row.archived) return reject('This row is archived. Restore it to log.');
-    if (row.revision !== revision) return reject('This row changed. The board has been refreshed.');
-    const problem = checkLogAmount(totalNow, row.rule, amount);
+    if (!st.started) return reject(`This row ${st.note.charAt(0).toLowerCase() + st.note.slice(1)}.`);
+    if (st.rev.revision !== revision) return reject('This row’s goal changed. The board has been refreshed.');
+    if (periodKey !== undefined && st.period.key !== periodKey) return reject('A new period has started. The board has been refreshed.');
+    if (st.dayUsed && !st.reached) return reject(`Already counted today. ${st.note.split(' · ').slice(-1)[0].replace(/^next/, 'Next')}.`);
+    const problem = checkLogAmount(st.total, st.rule, amount);
     if (problem) return reject(problem);
-    const kv = t.objectStore('kv');
     const seq = await this.#nextSeq(kv);
     const event = {
-      id: actionId, type: 'log', seq, rowId, revision, amount, unit: row.rule.unit,
-      rule: { ...row.rule }, at: new Date().toISOString(),
+      id: actionId, type: 'log', seq, rowId, revision, amount, unit: st.rule.unit, rule: { ...st.rule },
+      at: new Date(now).toISOString(), atMs: now, boardDate: localDate(now, zone), periodKey: st.period.key,
     };
     evStore.add(event);
-    kv.put({ eventId: event.id, rowId, revision }, 'undo');
+    kv.put({ eventId: event.id, rowId, revision, periodKey: st.period.key }, 'undo');
     await finished(t);
-    return { status: 'committed', event, total: totalNow + amount };
+    return { status: 'committed', event, total: st.total + amount };
   }
 
   /**
-   * Reverses the latest committed log, once. undoId is created once per Undo tap; a replay
-   * of the same undoId has no second effect.
+   * Reverses the latest committed log, once, while its period and rule are still in force.
+   * undoId is created once per Undo tap; a replay of the same undoId has no second effect.
    */
   async commitUndo({ undoId }) {
     const t = this.db.transaction(['events', 'kv', 'rows'], 'readwrite');
@@ -189,12 +305,16 @@ class Store {
     if (!undo) { t.abort(); await finished(t).catch(() => {}); return { status: 'rejected', reason: 'Nothing to undo.' }; }
     const target = await req(evStore.get(undo.eventId));
     const row = await req(t.objectStore('rows').get(undo.rowId));
-    if (!target || !row || row.revision !== undo.revision) {
+    const zone = await this.#zone(kv);
+    if (!undoStillValid(undo, target, row, this.now(), zone)) {
       kv.delete('undo'); await finished(t);
-      return { status: 'rejected', reason: 'That log can no longer be undone.' };
+      return { status: 'rejected', reason: 'That log’s period or goal has ended, so it can no longer be undone.' };
     }
     const seq = await this.#nextSeq(kv);
-    const event = { id: undoId, type: 'undo', seq, rowId: target.rowId, revision: target.revision, target: target.id, amount: target.amount, at: new Date().toISOString() };
+    const event = {
+      id: undoId, type: 'undo', seq, rowId: target.rowId, revision: target.revision, target: target.id,
+      amount: target.amount, at: new Date(this.now()).toISOString(), atMs: this.now(), periodKey: target.periodKey,
+    };
     evStore.add(event);
     kv.delete('undo');
     await finished(t);
@@ -202,4 +322,13 @@ class Store {
   }
 }
 
-export { goalOf };
+/** Global Undo lasts while the log's own period and rule revision are still in force. */
+export function undoStillValid(undo, target, row, now, zone) {
+  if (!undo || !target || !row) return false;
+  const rev = revisionAt(row, now);
+  if (!rev || rev.revision !== undo.revision) return false;
+  const period = periodAt(normalizeRule(rev.rule).period, now, zone, rev.revision);
+  return period.key === (target.periodKey || 'once:' + target.revision);
+}
+
+export { goalOf, unitWord };

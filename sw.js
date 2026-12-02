@@ -1,14 +1,16 @@
 'use strict';
 // Bead Board service worker: cache the app shell so the board opens offline.
 // Bump CACHE with every release so phones pick up the new files.
-const CACHE = 'bead-board-m1-2026-12-01.3';
+const CACHE = 'bead-board-m2-2026-12-01.1';
 const SHELL = [
-  './', './index.html', './styles.css', './app.js', './model.js', './store.js', './templates.js',
+  './', './index.html', './styles.css', './app.js', './model.js', './calendar.js', './store.js', './templates.js',
   './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
 ];
 
 self.addEventListener('install', event => event.waitUntil(
-  caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting())));
+  // cache: 'reload' skips the browser's HTTP cache, so a new version never stores old files.
+  caches.open(CACHE).then(cache => cache.addAll(SHELL.map(u => new Request(u, { cache: 'reload' }))))
+    .then(() => self.skipWaiting())));
 
 self.addEventListener('activate', event => event.waitUntil(
   caches.keys()

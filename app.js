@@ -1,17 +1,24 @@
-// Bead Board M1: board UI. Storage is the source of truth; every change reloads and re-renders.
+// Bead Board M2: board, Focus and editor UI. Storage is the source of truth; every change
+// reloads and re-renders. Times and dates use the board time zone saved on this device.
 import {
-  UNITS, CATEGORIES, WORKOUT_GROUPS, MAX_BEADS, goalOf, totalFor, beadFill, presetAmount, presetLabel,
+  UNITS, AMOUNT_UNITS, PERIODS, COUNTING, CATEGORIES, WORKOUT_GROUPS, MAX_BEADS, goalOf, presetLabel,
   explainRule, progressText, checkLogAmount, groupRows, moveRow, unitWord, undoneIds, validateRule, validateRowMeta,
+  rowState, focusList, normalizeRule, revisionAt, pendingRevision,
 } from './model.js';
-import { openStore, newId } from './store.js';
+import { openStore, newId, undoStillValid } from './store.js';
+import { deviceZone, localDate, addDays, startOfDate, dateLabel, instantLabel } from './calendar.js';
 import { STARTERS, FIRST_STARTER } from './templates.js';
 
-export const APP_VERSION = 'm1-2026-12-01.3';
+export const APP_VERSION = 'm2-2026-12-01.1';
 
 const $ = id => document.getElementById(id);
 let store;
-let state = { rows: [], events: [], kv: {} };
-const ui = { exactFor: null, moreFor: null, rowMsg: {}, pop: null, archivedOpen: false };
+let state = { rows: [], events: [], kv: {}, zone: 'UTC' };
+let states = [];
+const ui = {
+  view: 'focus', exactFor: null, moreFor: null, rowMsg: {}, pop: null, archivedOpen: false, nextChange: Infinity,
+  focus: { filter: 'ready', category: '', subgroup: '', period: '', sort: 'board' },
+};
 
 function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
@@ -34,25 +41,57 @@ function announce(text) {
   s.dataset.last = text;
 }
 
+const now = () => store.now();
+
 async function reload() {
   state = await store.loadAll();
   render();
 }
 
 const rowById = id => state.rows.find(r => r.id === id);
-const totalOf = row => totalFor(state.events, row.id, row.revision);
+const stateOf = id => states.find(s => s.row.id === id);
+
+function ruleSummary(rule) {
+  const r = normalizeRule(rule);
+  const goal = goalOf(r);
+  const amount = r.counting === 'distinct-day' ? `${goal} separate ${unitWord('days', goal)}` : `${goal} ${unitWord(r.unit, goal)}`;
+  return r.period === 'once' ? `${amount}, one time` : `${amount} ${PERIODS[r.period].every}`;
+}
+
+function periodTitle(key, zone) {
+  if (!key || key.startsWith('once')) return 'One-time';
+  const [kind, start] = [key[0], key.slice(2)];
+  const [y, m] = start.split('-').map(Number);
+  if (kind === 'd') return dateLabel(start, zone);
+  if (kind === 'w') return 'Week of ' + dateLabel(start, zone);
+  if (kind === 'm') return new Date(Date.UTC(y, m - 1, 15)).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  return `Q${Math.floor((m - 1) / 3) + 1} ${y}`;
+}
 
 // ---------- rendering ----------
 function render() {
   $('boot').hidden = true;
+  const t = now();
+  const undone = undoneIds(state.events);
+  states = state.rows.map(r => rowState(r, state.events, t, state.zone, undone));
   const hasRows = state.rows.length > 0;
   const showSetup = !hasRows && !state.kv.setupDone;
   $('setup').hidden = !showSetup;
   $('add-row').hidden = showSetup;
+  $('tabs').hidden = showSetup;
   if (showSetup && !$('setup-form').childElementCount) renderSetup();
-  renderBoard();
-  renderArchived();
+  $('tab-focus').setAttribute('aria-pressed', String(ui.view === 'focus'));
+  $('tab-board').setAttribute('aria-pressed', String(ui.view === 'board'));
+  $('focus').hidden = showSetup || ui.view !== 'focus';
+  $('board-view').hidden = showSetup || ui.view !== 'board';
+  if (!$('focus').hidden) renderFocus(); else $('focus-list').replaceChildren();
+  if (!$('board-view').hidden) { renderBoard(); renderArchived(); } else { $('board').replaceChildren(); $('archived-list').replaceChildren(); }
   renderUndo();
+  renderZone();
+  // When the next day, reset or waiting row comes due, refresh by itself.
+  const tomorrow = startOfDate(addDays(localDate(t, state.zone), 1), state.zone);
+  ui.nextChange = Math.min(tomorrow, ...states.flatMap(s => [s.waitUntil, s.nextReset, s.pending && s.pending.effectiveFrom]
+    .filter(x => typeof x === 'number' && isFinite(x) && x > t)));
 }
 
 function renderSetup() {
@@ -73,6 +112,35 @@ function renderSetup() {
   $('setup-form').append(f);
 }
 
+function renderFocus() {
+  const o = ui.focus;
+  $('f-filter').value = o.filter;
+  $('f-category').value = o.category;
+  $('f-subgroup-wrap').hidden = o.category !== 'Workouts';
+  $('f-subgroup').value = o.subgroup;
+  $('f-period').value = o.period;
+  $('f-sort').value = o.sort;
+  const list = focusList(states, o);
+  const box = $('focus-list');
+  box.replaceChildren();
+  box.dataset.count = String(list.length);
+  if (!list.length) {
+    const msg = { ready: 'Nothing is ready right now.', unfinished: 'Every row has reached its goal.', today: 'Nothing logged today yet.', reached: 'No goals reached yet in this period.' }[o.filter];
+    box.append(h('p', { class: 'muted empty', text: state.rows.some(r => !r.archived) ? msg : 'No active rows. Tap “Add row” to add one.' }));
+    if (o.filter === 'ready') {
+      const next = states.filter(s => !s.row.archived && !s.reached && s.waitUntil).sort((a, b) => a.waitUntil - b.waitUntil)[0];
+      if (next) box.append(h('p', { class: 'muted', id: 'focus-next', text: `Next up: ${next.row.name}, ${whenLabel(next.waitUntil)}.` }));
+    }
+  }
+  for (const s of list) box.append(rowCard(s, null));
+}
+
+function whenLabel(t) {
+  const today = localDate(now(), state.zone);
+  const d = localDate(t, state.zone);
+  return d === addDays(today, 1) ? 'tomorrow' : dateLabel(d, state.zone);
+}
+
 function renderBoard() {
   const board = $('board');
   board.replaceChildren();
@@ -91,65 +159,68 @@ function renderBoard() {
     const body = h('div', { id: listId, hidden: !isOpen });
     for (const sg of g.subgroups) {
       if (g.category === 'Workouts') body.append(h('h3', { text: sg.subgroup || 'Other' }));
-      for (const row of sg.rows) body.append(rowCard(row, sg.rows));
+      for (const row of sg.rows) body.append(rowCard(stateOf(row.id), sg.rows));
     }
     board.append(h('section', { class: 'category', 'data-category': g.category }, toggle, body));
   }
 }
 
-function rowCard(row, peers) {
-  const total = totalOf(row);
-  const rule = row.rule;
-  const goal = goalOf(rule);
-  const preset = presetAmount(total, rule);
-  const fills = beadFill(total, rule);
-  const done = total >= goal;
-  const filledNow = Math.floor(total / rule.perBead);
+function rowCard(st, peers) {
+  const { row, rule, total } = st;
+  const goal = st.goal;
+  const distinct = rule.counting === 'distinct-day';
   const beads = h('div', { class: 'beads', 'aria-hidden': 'true' },
-    fills.map((f, i) => h('span', {
+    st.fills.map((f, i) => h('span', {
       class: 'bead' + (ui.pop && ui.pop.rowId === row.id && ui.pop.index === i ? ' pop' : ''),
       style: `--fill:${f.toFixed(4)}`, 'data-fill': f.toFixed(4),
     })));
+  let label;
+  if (st.ready) label = presetLabel(st.preset, rule.unit);
+  else if (st.reached) label = 'Goal reached ✓';
+  else if (st.dayUsed) label = 'Counted today ✓';
+  else label = 'Not started yet';
   const presetBtn = h('button', {
-    class: 'btn btn-big', type: 'button', 'data-action': 'preset', disabled: done,
-    'aria-label': done ? `${row.name}: goal reached` : `${row.name}: ${presetLabel(preset, rule.unit)}`,
-    text: done ? 'Goal reached ✓' : presetLabel(preset, rule.unit),
-    onclick: () => logAmount(row, preset),
+    class: 'btn btn-big', type: 'button', 'data-action': 'preset', disabled: !st.ready,
+    'aria-label': `${row.name}: ${label}`, text: label, onclick: () => logAmount(st, st.preset),
   });
-  const exactToggle = h('button', {
-    class: 'btn btn-light', type: 'button', 'data-action': 'exact-toggle', disabled: done,
+  const exactToggle = distinct ? null : h('button', {
+    class: 'btn btn-light', type: 'button', 'data-action': 'exact-toggle', disabled: !st.ready,
     'aria-expanded': String(ui.exactFor === row.id), text: 'Other amount',
-    onclick: () => { ui.exactFor = ui.exactFor === row.id ? null : row.id; ui.rowMsg[row.id] = ''; render(); if (ui.exactFor) setTimeout(() => document.querySelector(`[data-row="${row.id}"] input[name=amount]`)?.focus(), 0); },
+    onclick: () => { ui.exactFor = ui.exactFor === row.id ? null : row.id; ui.rowMsg[row.id] = null; render(); if (ui.exactFor) setTimeout(() => document.querySelector(`[data-row="${row.id}"] input[name=amount]`)?.focus(), 0); },
   });
   const moreToggle = h('button', {
     class: 'btn btn-light', type: 'button', 'data-action': 'more', 'aria-expanded': String(ui.moreFor === row.id),
     'aria-label': `More for ${row.name}`, text: 'More',
     onclick: () => { ui.moreFor = ui.moreFor === row.id ? null : row.id; render(); },
   });
-  const card = h('article', { class: 'row-card', 'data-row': row.id, 'data-name': row.name },
-    h('div', { class: 'row-head' }, h('p', { class: 'row-name', text: row.name })),
-    h('p', { class: 'row-progress' + (done ? ' done' : ''), 'data-progress': String(total), text: progressText(total, rule) }),
+  const schedule = rule.period === 'once' ? 'One-time' : PERIODS[rule.period].label + (distinct ? ' · separate days' : '');
+  const card = h('article', { class: 'row-card', 'data-row': row.id, 'data-name': row.name, 'data-status': st.status },
+    h('div', { class: 'row-head' }, h('p', { class: 'row-name', text: row.name }), h('span', { class: 'row-sched', text: schedule })),
+    h('p', { class: 'row-progress' + (st.reached ? ' done' : ''), 'data-progress': String(total), text: progressText(total, rule) }),
+    st.note ? h('p', { class: 'row-status', 'data-status': st.status, text: st.note }) : null,
+    st.pending ? h('p', { class: 'row-pending', text: `New goal from ${dateLabel(localDate(st.pending.effectiveFrom, state.zone), state.zone)}: ${ruleSummary(st.pending.rule)}` }) : null,
     beads,
     h('div', { class: 'row-actions' }, presetBtn, exactToggle, moreToggle));
-  if (ui.exactFor === row.id && !done) {
+  if (ui.exactFor === row.id && st.ready && !distinct) {
     const input = h('input', { name: 'amount', type: 'number', inputmode: 'numeric', min: '1', max: String(goal - total), step: '1',
       'aria-label': `Exact amount for ${row.name} in ${UNITS[rule.unit].label}` });
     const form = h('form', { class: 'exact', novalidate: true, onsubmit: e => {
       e.preventDefault();
       const n = Number(input.value);
       const problem = checkLogAmount(total, rule, n);
-      if (problem) { ui.rowMsg[row.id] = problem; render(); return; }
-      logAmount(row, n);
+      if (problem) { ui.rowMsg[row.id] = { text: problem, error: true }; render(); return; }
+      logAmount(st, n);
     } }, input, h('span', { text: UNITS[rule.unit].label }), h('button', { class: 'btn', type: 'submit', 'data-action': 'exact-log', text: 'Log' }));
     card.append(form);
   }
-  if (ui.rowMsg[row.id]) card.append(h('p', { class: 'row-msg error', role: 'alert', text: ui.rowMsg[row.id] }));
+  const msg = ui.rowMsg[row.id];
+  if (msg) card.append(h('p', { class: 'row-msg' + (msg.error ? ' error' : ' note'), role: msg.error ? 'alert' : null, text: msg.text }));
   if (ui.moreFor === row.id) {
-    const idx = peers.findIndex(r => r.id === row.id);
+    const idx = peers ? peers.findIndex(r => r.id === row.id) : -1;
     card.append(h('div', { class: 'row-more' },
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'edit', text: 'Edit', onclick: () => openEditor(row) }),
-      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'up', text: 'Move up', disabled: idx <= 0, onclick: () => move(row, 'up') }),
-      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'down', text: 'Move down', disabled: idx >= peers.length - 1, onclick: () => move(row, 'down') }),
+      peers ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'up', text: 'Move up', disabled: idx <= 0, onclick: () => move(row, 'up') }) : null,
+      peers ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'down', text: 'Move down', disabled: idx >= peers.length - 1, onclick: () => move(row, 'down') }) : null,
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'history', text: 'History', onclick: () => openHistory(row) }),
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'archive', text: 'Archive', onclick: () => archive(row, true) })));
   }
@@ -163,12 +234,15 @@ function renderArchived() {
   $('archived-toggle').setAttribute('aria-expanded', String(ui.archivedOpen));
   const list = $('archived-list');
   list.hidden = !ui.archivedOpen;
-  list.replaceChildren(...archived.map(row => h('article', { class: 'row-card', 'data-row': row.id, 'data-archived': 'true', 'data-name': row.name },
-    h('p', { class: 'row-name', text: row.name }),
-    h('p', { class: 'row-progress', 'data-progress': String(totalOf(row)), text: progressText(totalOf(row), row.rule) }),
-    h('div', { class: 'row-actions' },
-      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'restore', text: 'Restore', onclick: () => archive(row, false) }),
-      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'history', text: 'History', onclick: () => openHistory(row) })))));
+  list.replaceChildren(...archived.map(row => {
+    const st = stateOf(row.id);
+    return h('article', { class: 'row-card', 'data-row': row.id, 'data-archived': 'true', 'data-name': row.name },
+      h('p', { class: 'row-name', text: row.name }),
+      h('p', { class: 'row-progress', 'data-progress': String(st.total), text: progressText(st.total, st.rule) }),
+      h('div', { class: 'row-actions' },
+        h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'restore', text: 'Restore', onclick: () => archive(row, false) }),
+        h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'history', text: 'History', onclick: () => openHistory(row) })));
+  }));
 }
 
 function renderUndo() {
@@ -176,27 +250,33 @@ function renderUndo() {
   const bar = $('undo-bar');
   const target = undo && state.events.find(e => e.id === undo.eventId);
   const row = undo && rowById(undo.rowId);
-  if (!target || !row) { bar.hidden = true; return; }
+  if (!undoStillValid(undo, target, row, now(), state.zone)) { bar.hidden = true; return; }
   bar.hidden = false;
   $('undo-text').textContent = `Logged ${target.amount} ${unitWord(target.unit, target.amount)} to ${row.name}.`;
 }
 
+function renderZone() {
+  const dz = deviceZone();
+  $('zone').textContent = `Days follow ${state.zone} · weeks start Monday` + (dz !== state.zone ? ` · this phone is set to ${dz}` : '');
+  $('zone').dataset.zone = state.zone;
+}
+
 // ---------- actions ----------
-async function logAmount(row, amount) {
-  const actionId = newId();
-  ui.rowMsg[row.id] = '';
-  const result = await store.commitLog({ actionId, rowId: row.id, revision: row.revision, amount });
+async function logAmount(st, amount) {
+  const row = st.row;
+  ui.rowMsg[row.id] = null;
+  const result = await store.commitLog({ actionId: newId(), rowId: row.id, revision: st.rev.revision, periodKey: st.period.key, amount });
   if (result.status === 'committed') {
     ui.exactFor = null;
-    const filledAfter = Math.ceil(result.total / row.rule.perBead) - 1;
+    const filledAfter = Math.ceil(result.total / st.rule.perBead) - 1;
     ui.pop = { rowId: row.id, index: Math.max(0, filledAfter) };
     setTimeout(() => {
       ui.pop = null;
       document.querySelectorAll('.bead.pop').forEach(b => b.classList.remove('pop'));
     }, 280);
-    announce(`Logged ${amount}. ${row.name}: ${progressText(result.total, row.rule)}.`);
+    announce(`Logged ${amount}. ${row.name}: ${progressText(result.total, st.rule)}.`);
   } else if (result.status === 'rejected') {
-    ui.rowMsg[row.id] = result.reason;
+    ui.rowMsg[row.id] = { text: result.reason, error: true };
     announce(result.reason);
   }
   await reload();
@@ -204,13 +284,12 @@ async function logAmount(row, amount) {
 
 async function undoLast() {
   const result = await store.commitUndo({ undoId: newId() });
+  await reload();
   if (result.status === 'committed') {
-    await reload();
-    const row = rowById(result.target.rowId);
-    announce(`Undone. ${row ? row.name + ': ' + progressText(totalOf(row), row.rule) : ''}`);
+    const st = stateOf(result.target.rowId);
+    announce(`Undone. ${st ? st.row.name + ': ' + progressText(st.total, st.rule) : ''}`);
   } else {
     announce(result.reason || 'Nothing to undo.');
-    await reload();
   }
 }
 
@@ -239,47 +318,71 @@ async function archive(row, archived) {
 // ---------- row form ----------
 function rowForm(values, prefix) {
   const id = n => `${prefix}-${n}`;
+  const rule = normalizeRule(values.rule);
   const name = h('input', { id: id('name'), name: 'name', type: 'text', maxlength: '60', value: values.name || '', autocomplete: 'off', class: 'full' });
   const category = h('select', { id: id('category'), name: 'category' }, CATEGORIES.map(c => h('option', { value: c, text: c, selected: c === values.category })));
   const subgroup = h('select', { id: id('subgroup'), name: 'subgroup' }, WORKOUT_GROUPS.map(g => h('option', { value: g, text: g, selected: g === values.subgroup })));
   const subWrap = h('div', {}, h('label', { for: id('subgroup'), text: 'Workout group' }), subgroup);
-  const beads = h('input', { id: id('beads'), name: 'beads', type: 'number', inputmode: 'numeric', min: '1', max: String(MAX_BEADS), step: '1', value: String(values.rule.beads) });
-  const perBead = h('input', { id: id('perBead'), name: 'perBead', type: 'number', inputmode: 'numeric', min: '1', step: '1', value: String(values.rule.perBead) });
-  const unit = h('select', { id: id('unit'), name: 'unit' }, Object.entries(UNITS).map(([k, u]) => h('option', { value: k, text: u.label, selected: k === values.rule.unit })));
+  const period = h('select', { id: id('period'), name: 'period' }, Object.entries(PERIODS).map(([k, p]) => h('option', { value: k, text: p.label, selected: k === rule.period })));
+  const counting = h('select', { id: id('counting'), name: 'counting' }, Object.entries(COUNTING).map(([k, t]) => h('option', { value: k, text: t, selected: k === rule.counting })));
+  const beads = h('input', { id: id('beads'), name: 'beads', type: 'number', inputmode: 'numeric', min: '1', max: String(MAX_BEADS), step: '1', value: String(rule.beads) });
+  const beadsLabel = h('label', { for: id('beads') });
+  const perBead = h('input', { id: id('perBead'), name: 'perBead', type: 'number', inputmode: 'numeric', min: '1', step: '1', value: String(rule.perBead) });
+  const unit = h('select', { id: id('unit'), name: 'unit' }, AMOUNT_UNITS.map(k => h('option', { value: k, text: UNITS[k].label, selected: k === rule.unit })));
+  const amountWrap = h('div', {}, h('label', { for: id('perBead'), text: 'Amount per bead' }), perBead);
+  const unitWrap = h('div', {}, h('label', { for: id('unit'), text: 'Unit' }), unit);
   const preview = h('p', { class: 'preview', 'data-preview': '' });
   const wrap = h('div', {},
     h('label', { for: id('name'), text: 'Name' }), name,
     h('div', { class: 'field-row' },
       h('div', {}, h('label', { for: id('category'), text: 'Category' }), category), subWrap),
     h('div', { class: 'field-row' },
-      h('div', {}, h('label', { for: id('beads'), text: `Beads (1–${MAX_BEADS})` }), beads),
-      h('div', {}, h('label', { for: id('perBead'), text: 'Amount per bead' }), perBead),
-      h('div', {}, h('label', { for: id('unit'), text: 'Unit' }), unit)),
+      h('div', {}, h('label', { for: id('period'), text: 'Repeats' }), period),
+      h('div', {}, h('label', { for: id('counting'), text: 'Counts' }), counting)),
+    h('div', { class: 'field-row' }, h('div', {}, beadsLabel, beads), amountWrap, unitWrap),
     preview);
+  if (rule.counting === 'distinct-day') { perBead.value = '1'; unit.value = 'times'; }
   const update = () => {
     subWrap.hidden = category.value !== 'Workouts';
-    const rule = { beads: Number(beads.value), perBead: Number(perBead.value), unit: unit.value };
-    const problems = validateRule(rule);
-    preview.textContent = problems.length ? problems.join(' ') : explainRule(rule);
+    const distinct = counting.value === 'distinct-day';
+    amountWrap.hidden = distinct;
+    unitWrap.hidden = distinct;
+    beadsLabel.textContent = distinct ? `Days (1–${MAX_BEADS}, one bead each)` : `Beads (1–${MAX_BEADS})`;
+    const r = readRule(wrap);
+    const problems = validateRule(r);
+    preview.textContent = problems.length ? problems.join(' ') : explainRule(r);
+    preview.classList.toggle('error', problems.length > 0);
   };
-  for (const el of [category, beads, perBead, unit]) { el.addEventListener('input', update); el.addEventListener('change', update); }
+  for (const el of [category, period, counting, beads, perBead, unit]) { el.addEventListener('input', update); el.addEventListener('change', update); }
   update();
   return wrap;
+}
+
+function readRule(root) {
+  const v = n => root.querySelector(`[name=${n}]`).value;
+  const counting = v('counting');
+  return counting === 'distinct-day'
+    ? { beads: Number(v('beads')), perBead: 1, unit: 'days', period: v('period'), counting }
+    : { beads: Number(v('beads')), perBead: Number(v('perBead')), unit: v('unit'), period: v('period'), counting };
 }
 
 function readForm(root) {
   const v = n => root.querySelector(`[name=${n}]`).value;
   const category = v('category');
-  return {
-    name: v('name').trim(), category, subgroup: category === 'Workouts' ? v('subgroup') : null,
-    rule: { beads: Number(v('beads')), perBead: Number(v('perBead')), unit: v('unit') },
-  };
+  return { name: v('name').trim(), category, subgroup: category === 'Workouts' ? v('subgroup') : null, rule: readRule(root) };
 }
 
 let editorTarget = null;
 function openEditor(row, starter) {
   editorTarget = row ? { mode: 'edit', rowId: row.id } : { mode: 'add' };
-  const values = row || starter || { name: '', category: 'Workouts', subgroup: 'Upper body', rule: { beads: 10, perBead: 5, unit: 'reps' } };
+  let values;
+  if (row) {
+    const t = now();
+    const latest = pendingRevision(row, t) || revisionAt(row, t);
+    values = { ...row, rule: latest.rule };
+  } else {
+    values = starter || { name: '', category: 'Workouts', subgroup: 'Upper body', rule: { beads: 10, perBead: 5, unit: 'reps', period: 'day', counting: 'any' } };
+  }
   $('editor-title').textContent = row ? `Edit ${row.name}` : 'New row';
   $('editor-save').textContent = row ? 'Save' : 'Add row';
   $('editor-error').textContent = '';
@@ -294,18 +397,25 @@ async function saveEditor(e) {
   if (problems.length) { $('editor-error').textContent = problems.join(' '); return; }
   try {
     if (editorTarget.mode === 'add') {
-      await store.addRow(data);
+      const row = await store.addRow(data);
+      const startsLater = row.revisions[0].effectiveFrom > now();
       announce(`${data.name} added. ${explainRule(data.rule)}`);
+      if (startsLater) ui.rowMsg[row.id] = { text: `There aren’t enough days left this ${PERIODS[data.rule.period].word} for this goal, so it starts with the next full ${PERIODS[data.rule.period].word}.` };
     } else {
+      let result;
       try {
-        await store.editRow(editorTarget.rowId, data);
+        result = await store.editRow(editorTarget.rowId, data);
       } catch (err) {
         if (err.code !== 'needs-fresh-start') throw err;
-        const ok = confirm('Changing the beads, amount or unit starts this row fresh at 0. Earlier logs stay in its history with their original goal. Continue?');
+        const ok = confirm('This one-time row already has logs. Changing its goal closes that attempt and starts again at 0. The earlier logs stay in its history with their original goal. Continue?');
         if (!ok) return;
-        await store.editRow(editorTarget.rowId, data, { startFresh: true });
+        result = await store.editRow(editorTarget.rowId, data, { startFresh: true });
       }
-      announce(`${data.name} saved.`);
+      const text = result.outcome === 'pending'
+        ? `Saved. The new goal starts ${result.effectiveLabel}. Until then the current goal stays.`
+        : result.outcome === 'new-revision' ? 'Saved. The new goal starts now; earlier logs keep their original goal in History.' : 'Saved.';
+      ui.rowMsg[editorTarget.rowId] = { text };
+      announce(`${data.name}: ${text}`);
     }
     $('editor').close();
     ui.moreFor = null;
@@ -324,7 +434,7 @@ function openPicker() {
     items.push(h('h3', { text: cat }));
     for (const s of STARTERS.filter(s => s.category === cat)) {
       items.push(h('button', { class: 'pick', type: 'button', 'data-starter': s.key, onclick: () => { $('picker').close(); openEditor(null, s); } },
-        h('span', { text: s.name + (used.has(s.name.toLowerCase()) ? ' (on board)' : '') }), h('small', { text: explainRule(s.rule) })));
+        h('span', { text: s.name + (used.has(s.name.toLowerCase()) ? ' (on board)' : '') }), h('small', { text: ruleSummary(s.rule) })));
     }
   }
   list.replaceChildren(...items);
@@ -333,31 +443,59 @@ function openPicker() {
 
 function openHistory(row) {
   const undone = undoneIds(state.events);
+  const zone = state.zone;
+  const t = now();
+  const cur = revisionAt(row, t);
   const logs = state.events.filter(e => e.type === 'log' && e.rowId === row.id).sort((a, b) => b.seq - a.seq);
   $('history-title').textContent = `History: ${row.name}`;
-  const fmt = iso => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   const items = [];
-  for (const rev of [...row.revisions].reverse()) {
+  const revs = [...row.revisions].sort((a, b) => b.effectiveFrom - a.effectiveFrom || b.revision - a.revision);
+  for (const rev of revs) {
     const revLogs = logs.filter(e => e.revision === rev.revision);
-    const live = revLogs.filter(e => !undone.has(e.id)).reduce((s, e) => s + e.amount, 0);
-    items.push(h('h3', { 'data-revision': String(rev.revision),
-      text: `${rev.revision === row.revision ? 'Current goal' : 'Earlier goal'}: ${goalOf(rev.rule)} ${unitWord(rev.rule.unit, goalOf(rev.rule))} (${live} logged, from ${fmt(rev.startedAt)})` }));
-    if (!revLogs.length) items.push(h('p', { class: 'muted', text: 'No logs yet.' }));
-    for (const e of revLogs) {
-      const isUndone = undone.has(e.id);
-      items.push(h('div', { class: 'history-item' + (isUndone ? ' undone' : ''), 'data-event': e.id },
-        h('span', { class: 'amt', text: `+${e.amount} ${unitWord(e.unit, e.amount)}` }), ' ',
-        h('small', { class: 'muted', text: fmt(e.at) + (isUndone ? ' · undone' : '') })));
+    const label = rev.effectiveFrom > t ? `Next goal (from ${dateLabel(localDate(rev.effectiveFrom, zone), zone)})`
+      : cur && rev.revision === cur.revision ? 'Current goal' : 'Earlier goal';
+    const from = rev.effectiveFrom > 0 ? ` · since ${instantLabel(Math.min(rev.effectiveFrom, Date.parse(rev.startedAt) || rev.effectiveFrom), zone)}` : '';
+    items.push(h('h3', { 'data-revision': String(rev.revision), text: `${label}: ${ruleSummary(rev.rule)}${rev.effectiveFrom > t ? '' : from}` }));
+    if (!revLogs.length) { items.push(h('p', { class: 'muted', text: 'No logs.' })); continue; }
+    const periods = [...new Set(revLogs.map(e => e.periodKey || 'once:' + e.revision))];
+    for (const pk of periods) {
+      const pLogs = revLogs.filter(e => (e.periodKey || 'once:' + e.revision) === pk);
+      const live = pLogs.filter(e => !undone.has(e.id)).reduce((s, e) => s + e.amount, 0);
+      const r = normalizeRule(rev.rule);
+      items.push(h('p', { class: 'history-period', 'data-period': pk, text: `${periodTitle(pk, zone)}: ${progressText(live, r).split(' · ')[0]}` }));
+      for (const e of pLogs) {
+        const isUndone = undone.has(e.id);
+        items.push(h('div', { class: 'history-item' + (isUndone ? ' undone' : ''), 'data-event': e.id },
+          h('span', { class: 'amt', text: e.unit === 'days' ? 'Counted a day' : `+${e.amount} ${unitWord(e.unit, e.amount)}` }), ' ',
+          h('small', { class: 'muted', text: instantLabel(e.atMs ?? Date.parse(e.at), zone) + (isUndone ? ' · undone' : '') })));
+      }
     }
   }
   $('history-list').replaceChildren(...items);
   $('history').showModal();
 }
 
+// ---------- Focus controls ----------
+function setupFocusControls() {
+  const opt = (v, t) => h('option', { value: v, text: t });
+  $('f-category').replaceChildren(opt('', 'All categories'), ...CATEGORIES.map(c => opt(c, c)));
+  $('f-subgroup').replaceChildren(opt('', 'All groups'), ...WORKOUT_GROUPS.map(g => opt(g, g)));
+  $('f-period').replaceChildren(opt('', 'Any reset'), ...Object.entries(PERIODS).map(([k, p]) => opt(k, p.label)));
+  const bind = (id, key) => $(id).addEventListener('change', () => {
+    ui.focus[key] = $(id).value;
+    if (key === 'category' && ui.focus.category !== 'Workouts') ui.focus.subgroup = '';
+    render();
+  });
+  bind('f-filter', 'filter'); bind('f-category', 'category'); bind('f-subgroup', 'subgroup'); bind('f-period', 'period'); bind('f-sort', 'sort');
+  $('tab-focus').addEventListener('click', () => { ui.view = 'focus'; ui.moreFor = null; ui.exactFor = null; render(); });
+  $('tab-board').addEventListener('click', () => { ui.view = 'board'; ui.moreFor = null; ui.exactFor = null; render(); });
+}
+
 // ---------- offline + start ----------
 async function registerWorker() {
   if (!('serviceWorker' in navigator)) { $('offline').textContent = '· Offline not supported here'; return; }
   try {
+    const hadController = !!navigator.serviceWorker.controller;
     await navigator.serviceWorker.register('sw.js', { scope: './' });
     await navigator.serviceWorker.ready;
     const ok = async () => {
@@ -365,7 +503,12 @@ async function registerWorker() {
       $('offline').textContent = navigator.serviceWorker.controller && cached ? '· Works offline ✓' : '· Getting ready for offline…';
       $('offline').dataset.ready = String(!!(navigator.serviceWorker.controller && cached));
     };
-    navigator.serviceWorker.addEventListener('controllerchange', ok);
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      // A newer version took over: reload once so the new files run (nothing open is lost;
+      // every log is already saved).
+      if (hadController && !document.querySelector('dialog[open]') && !ui.exactFor) location.reload();
+      else ok();
+    });
     await ok();
   } catch (e) {
     $('offline').textContent = '· Offline setup failed';
@@ -387,10 +530,13 @@ async function main() {
   $('picker-cancel').addEventListener('click', () => $('picker').close());
   $('history-close').addEventListener('click', () => $('history').close());
   $('archived-toggle').addEventListener('click', () => { ui.archivedOpen = !ui.archivedOpen; render(); });
-  // Another tab changed the board: refresh when this one comes back.
+  setupFocusControls();
+  // Another tab changed the board, or time passed while hidden: refresh when this one comes back.
   document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
+  // A day or period ended while the board was open: refresh by itself.
+  setInterval(() => { if (now() >= ui.nextChange && !document.querySelector('dialog[open]')) reload(); }, 10000);
   await reload();
-  window.__bb = { store, reload, state: () => state, version: APP_VERSION };
+  window.__bb = { store, reload, state: () => state, states: () => states, ui, version: APP_VERSION };
   document.documentElement.dataset.ready = 'true';
   registerWorker();
 }

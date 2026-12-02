@@ -1,11 +1,29 @@
-// Bead Board M1: pure logic (no DOM, no storage). Shared by the app and the unit tests.
+// Bead Board M2: pure logic (no DOM, no storage). Shared by the app, the store and the unit tests.
+import { periodAt, localDate, addDays, daysLeftIn, startOfDate, dateLabel, windowDates } from './calendar.js';
 
 export const UNITS = {
   'reps': { label: 'reps', one: 'rep', many: 'reps' },
   'reps-per-side': { label: 'reps per side', one: 'rep per side', many: 'reps per side' },
   'times': { label: 'times', one: 'time', many: 'times' },
   'minutes': { label: 'minutes', one: 'minute', many: 'minutes' },
+  'days': { label: 'days', one: 'day', many: 'days' },
 };
+// Units offered for "any time" rows; "days" belongs to separate-day rows only.
+export const AMOUNT_UNITS = ['reps', 'reps-per-side', 'times', 'minutes'];
+
+export const PERIODS = {
+  once: { label: 'One-time', every: '', word: '' },
+  day: { label: 'Every day', every: 'each day', word: 'day' },
+  week: { label: 'Every week', every: 'each week', word: 'week' },
+  month: { label: 'Every month', every: 'each month', word: 'month' },
+  quarter: { label: 'Every quarter', every: 'each quarter', word: 'quarter' },
+};
+export const COUNTING = {
+  any: 'Any time (several logs a day are fine)',
+  'distinct-day': 'Separate days (counts once a day)',
+};
+// Most separate days a complete period can hold (shortest month and quarter).
+export const MAX_DAYS = { day: 1, week: 7, month: 28, quarter: 90 };
 
 export const CATEGORIES = ['Workouts', 'Habits', 'Household'];
 export const WORKOUT_GROUPS = ['Upper body', 'Lower body', 'Core', 'Full body'];
@@ -21,13 +39,30 @@ export function unitWord(unit, n) {
   return n === 1 ? u.one : u.many;
 }
 
+/** Fills in schedule fields for rules saved before M2 (one-time, any time). */
+export function normalizeRule(rule) {
+  return { beads: rule.beads, perBead: rule.perBead, unit: rule.unit, period: rule.period || 'once', counting: rule.counting || 'any' };
+}
+
 /** Returns a list of problems with a row's rule; empty when valid. */
 export function validateRule(rule) {
   const problems = [];
   if (!rule || typeof rule !== 'object') return ['Missing rule'];
   if (!isPosInt(rule.beads) || rule.beads > MAX_BEADS) problems.push(`Beads must be a whole number from 1 to ${MAX_BEADS}.`);
-  if (!isPosInt(rule.perBead) || rule.perBead > MAX_PER_BEAD) problems.push(`Amount per bead must be a whole number from 1 to ${MAX_PER_BEAD}.`);
-  if (!UNITS[rule.unit]) problems.push('Choose a unit.');
+  if (!PERIODS[rule.period]) problems.push('Choose how often it repeats.');
+  if (!COUNTING[rule.counting]) problems.push('Choose how it counts.');
+  if (rule.counting === 'distinct-day') {
+    if (rule.unit !== 'days' || rule.perBead !== 1) problems.push('A separate-days row counts one day per bead.');
+    const max = MAX_DAYS[rule.period];
+    if (max && isPosInt(rule.beads) && rule.beads > max) {
+      problems.push(rule.period === 'day'
+        ? 'A daily row can count only 1 separate day. Use 1 bead, or choose “Any time”.'
+        : `A ${PERIODS[rule.period].word} has at most ${max} separate days. Use ${max} beads or fewer.`);
+    }
+  } else {
+    if (!isPosInt(rule.perBead) || rule.perBead > MAX_PER_BEAD) problems.push(`Amount per bead must be a whole number from 1 to ${MAX_PER_BEAD}.`);
+    if (!AMOUNT_UNITS.includes(rule.unit)) problems.push('Choose a unit.');
+  }
   return problems;
 }
 
@@ -43,7 +78,8 @@ export function validateRowMeta(meta) {
 }
 
 export function sameRule(a, b) {
-  return a.beads === b.beads && a.perBead === b.perBead && a.unit === b.unit;
+  const x = normalizeRule(a), y = normalizeRule(b);
+  return x.beads === y.beads && x.perBead === y.perBead && x.unit === y.unit && x.period === y.period && x.counting === y.counting;
 }
 
 /** Set of log event ids that were reversed by an undo event. */
@@ -53,14 +89,14 @@ export function undoneIds(events) {
   return s;
 }
 
-/** Live (not undone) log events for one row revision. */
-export function liveLogs(events, rowId, revision) {
-  const undone = undoneIds(events);
-  return events.filter(e => e.type === 'log' && e.rowId === rowId && e.revision === revision && !undone.has(e.id));
+/** Live (not undone) log events for one row revision, optionally one period. */
+export function liveLogs(events, rowId, revision, periodKey, undone = undoneIds(events)) {
+  return events.filter(e => e.type === 'log' && e.rowId === rowId && e.revision === revision
+    && (periodKey === undefined || (e.periodKey || 'once:' + e.revision) === periodKey) && !undone.has(e.id));
 }
 
-export function totalFor(events, rowId, revision) {
-  return liveLogs(events, rowId, revision).reduce((sum, e) => sum + e.amount, 0);
+export function totalFor(events, rowId, revision, periodKey) {
+  return liveLogs(events, rowId, revision, periodKey).reduce((sum, e) => sum + e.amount, 0);
 }
 
 /** Fill fraction (0..1) for each bead from the exact total. */
@@ -79,6 +115,7 @@ export function presetAmount(total, rule) {
 }
 
 export function presetLabel(amount, unit) {
+  if (unit === 'days') return 'Count today';
   if (unit === 'reps') return `+${amount} ${amount === 1 ? 'rep' : 'reps'}`;
   if (unit === 'reps-per-side') return `+${amount} per side`;
   if (unit === 'minutes') return `+${amount} min`;
@@ -86,12 +123,19 @@ export function presetLabel(amount, unit) {
 }
 
 /** Plain-language explanation of what a tap does. */
-export function explainRule(rule) {
+export function explainRule(input) {
+  const rule = normalizeRule(input);
   const goal = goalOf(rule);
+  if (rule.counting === 'distinct-day') {
+    const when = rule.period === 'once' ? '' : ` ${PERIODS[rule.period].every}`;
+    return `Each tap counts today, once a day. Goal: ${goal} separate ${unitWord('days', goal)}${when}.`;
+  }
   const each = rule.unit === 'times'
     ? (rule.perBead === 1 ? 'Each tap logs one time' : `Each tap logs ${rule.perBead} times`)
     : `Each tap logs ${rule.perBead} ${unitWord(rule.unit, rule.perBead)}`;
-  return `${each}. Goal: ${goal} ${unitWord(rule.unit, goal)}.`;
+  if (rule.period === 'day') return `${each}. Today’s goal: ${goal} ${unitWord(rule.unit, goal)}, every day.`;
+  const when = rule.period === 'once' ? '' : ` ${PERIODS[rule.period].every}`;
+  return `${each}. Goal: ${goal} ${unitWord(rule.unit, goal)}${when}.`;
 }
 
 export function progressText(total, rule) {
@@ -106,16 +150,101 @@ export function checkLogAmount(total, rule, amount) {
   if (!isPosInt(amount)) return 'Enter a whole number above zero.';
   const left = goalOf(rule) - total;
   if (left <= 0) return 'This row has reached its goal.';
+  if (rule.counting === 'distinct-day' && amount !== 1) return 'A separate-days row counts one day at a time.';
   if (amount > left) return `Only ${left} ${unitWord(rule.unit, left)} left. Log ${left} or less.`;
   return null;
+}
+
+// ---------- schedules ----------
+
+/** The revision in force at instant t (latest effectiveFrom <= t), or null if none has started. */
+export function revisionAt(row, t) {
+  let cur = null;
+  for (const r of row.revisions) if (r.effectiveFrom <= t && (!cur || r.effectiveFrom >= cur.effectiveFrom)) cur = r;
+  return cur;
+}
+/** A revision saved to start later (a goal change waiting for the next reset). */
+export function pendingRevision(row, t) {
+  return row.revisions.filter(r => r.effectiveFrom > t).sort((a, b) => a.effectiveFrom - b.effectiveFrom)[0] || null;
+}
+
+/**
+ * When a new rule can start, from instant t. A separate-days goal that cannot fit the days
+ * left in its first (partial) period starts at the next full period instead.
+ */
+export function ruleStart(rule, t, zone) {
+  const r = normalizeRule(rule);
+  if (r.counting !== 'distinct-day' || r.period === 'once') return t;
+  const period = periodAt(r.period, t, zone);
+  const today = localDate(t, zone);
+  return daysLeftIn(period, today, zone) >= goalOf(r) ? t : period.end;
+}
+
+const periodNoun = kind => PERIODS[kind].word;
+
+/**
+ * Everything the board and Focus need to know about a row at instant `now`.
+ * Eligibility (can it be logged now?) is tracked apart from remaining progress.
+ */
+export function rowState(row, events, now, zone, undone = undoneIds(events)) {
+  const rev = revisionAt(row, now);
+  const pending = pendingRevision(row, now);
+  const today = localDate(now, zone);
+  const countedToday = events.some(e => e.type === 'log' && e.rowId === row.id && !undone.has(e.id)
+    && (e.boardDate || (e.at && localDate(Date.parse(e.at), zone))) === today);
+  if (!rev) {
+    const first = pending;
+    const rule = normalizeRule(first.rule);
+    const startDate = localDate(first.effectiveFrom, zone);
+    return {
+      row, rev: null, rule, pending: null, started: false, total: 0, goal: goalOf(rule), left: goalOf(rule),
+      fills: beadFill(0, rule), preset: 0, ready: false, reached: false, countedToday, dayUsed: false,
+      beadsLeft: rule.beads, nextReset: first.effectiveFrom, period: null, lastDay: false,
+      status: 'not-started', note: `Starts ${dateLabel(startDate, zone)}, with a full ${periodNoun(rule.period)}`,
+      waitUntil: first.effectiveFrom,
+    };
+  }
+  const rule = normalizeRule(rev.rule);
+  const period = periodAt(rule.period, now, zone, rev.revision);
+  const logs = liveLogs(events, row.id, rev.revision, period.key, undone);
+  const total = logs.reduce((s, e) => s + e.amount, 0);
+  const goal = goalOf(rule);
+  const left = Math.max(0, goal - total);
+  const distinct = rule.counting === 'distinct-day';
+  const dayUsed = distinct && logs.some(e => e.boardDate === today);
+  const reached = left <= 0;
+  const lastDay = rule.period !== 'once' && addDays(today, 1) >= period.endDate;
+  const ready = !row.archived && !reached && !dayUsed;
+  let status = ready ? 'ready' : reached ? 'reached' : 'waiting';
+  let note = '';
+  let waitUntil = null;
+  const nextPeriodNote = () => `next: ${dateLabel(period.endDate, zone)} (new ${periodNoun(rule.period)})`;
+  if (dayUsed && !reached) {
+    if (lastDay) { note = `Counted today · ${left} ${unitWord('days', left)} left · ${nextPeriodNote()}`; waitUntil = period.end; }
+    else { note = `Counted today · ${left} ${unitWord('days', left)} left · next: tomorrow`; waitUntil = startOfDate(addDays(today, 1), zone); }
+  } else if (reached) {
+    note = rule.period === 'once' ? 'Done' : `Done for this ${periodNoun(rule.period)} · ${nextPeriodNote()}`;
+    waitUntil = rule.period === 'once' ? null : period.end;
+  } else if (lastDay) {
+    note = rule.period === 'day' ? 'Resets tonight at midnight' : `Last day of this ${periodNoun(rule.period)}`;
+  } else if (rule.period !== 'once') {
+    const daysLeft = daysLeftIn(period, today, zone);
+    note = distinct && daysLeft < left
+      ? `Only ${daysLeft} ${unitWord('days', daysLeft)} left this ${periodNoun(rule.period)} · resets ${dateLabel(period.endDate, zone)}`
+      : `Resets ${dateLabel(period.endDate, zone)}`;
+  }
+  return {
+    row, rev, rule, pending, started: true, period, total, goal, left, fills: beadFill(total, rule),
+    preset: ready ? presetAmount(total, rule) : 0, ready, reached, countedToday, dayUsed, lastDay,
+    beadsLeft: rule.beads - Math.floor(total / rule.perBead), nextReset: period.end, status, note, waitUntil,
+  };
 }
 
 /** Rows in board order, grouped by category then workout subgroup. Archived rows excluded. */
 export function groupRows(rows) {
   const active = rows.filter(r => !r.archived).sort((a, b) => a.order - b.order);
   const groups = [];
-  const cats = [...CATEGORIES];
-  for (const cat of cats) {
+  for (const cat of CATEGORIES) {
     const inCat = active.filter(r => r.category === cat);
     if (!inCat.length) continue;
     if (cat === 'Workouts') {
@@ -130,6 +259,39 @@ export function groupRows(rows) {
     }
   }
   return groups;
+}
+
+/** Board order as a flat list (category, workout group, then the row's own order). */
+export function boardOrder(rows) {
+  return groupRows(rows).flatMap(g => g.subgroups.flatMap(s => s.rows));
+}
+
+export const FOCUS_FILTERS = {
+  ready: 'Ready now', unfinished: 'All unfinished', today: 'Counted today', reached: 'Goal reached',
+};
+export const FOCUS_SORTS = { board: 'Board order', reset: 'Soonest reset', beads: 'Fewest beads left' };
+
+/**
+ * Focus list: states filtered and sorted. opts = {filter, category, subgroup, period, sort}.
+ * Ties always keep board order.
+ */
+export function focusList(states, opts) {
+  const order = new Map(boardOrder(states.map(s => s.row)).map((r, i) => [r.id, i]));
+  let list = states.filter(s => !s.row.archived && order.has(s.row.id));
+  const f = opts.filter || 'ready';
+  if (f === 'ready') list = list.filter(s => s.ready);
+  else if (f === 'unfinished') list = list.filter(s => !s.reached);
+  else if (f === 'today') list = list.filter(s => s.countedToday);
+  else if (f === 'reached') list = list.filter(s => s.reached);
+  if (opts.category) list = list.filter(s => s.row.category === opts.category);
+  if (opts.category === 'Workouts' && opts.subgroup) list = list.filter(s => (s.row.subgroup || null) === opts.subgroup);
+  if (opts.period) list = list.filter(s => s.rule.period === opts.period);
+  const byBoard = (a, b) => order.get(a.row.id) - order.get(b.row.id);
+  const sort = opts.sort || 'board';
+  if (sort === 'reset') list.sort((a, b) => (a.nextReset === b.nextReset ? 0 : a.nextReset < b.nextReset ? -1 : 1) || byBoard(a, b));
+  else if (sort === 'beads') list.sort((a, b) => (a.beadsLeft - b.beadsLeft) || byBoard(a, b));
+  else list.sort(byBoard);
+  return list;
 }
 
 /**
@@ -147,3 +309,5 @@ export function moveRow(rows, rowId, direction) {
   if (j < 0 || j >= peers.length) return [];
   return [{ id: peers[i].id, order: peers[j].order }, { id: peers[j].id, order: peers[i].order }];
 }
+
+export { windowDates };
