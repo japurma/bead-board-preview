@@ -74,11 +74,11 @@ function liveWithBeads(rows, events, undone) {
   return out;
 }
 
-/** Days on which a welcome-back bonus was earned: first log after 3+ days without one. */
+/** Days on which a welcome-back bonus was earned: first log after 3+ quiet days (G8). */
 export function welcomeBonusDates(dates) {
   const sorted = [...new Set(dates)].sort();
   const out = [];
-  for (let i = 1; i < sorted.length; i++) if (daysBetween(sorted[i - 1], sorted[i]) >= WELCOME_GAP_DAYS) out.push(sorted[i]);
+  for (let i = 1; i < sorted.length; i++) if (daysBetween(sorted[i - 1], sorted[i]) - 1 >= WELCOME_GAP_DAYS) out.push(sorted[i]);
   return out;
 }
 
@@ -130,8 +130,11 @@ export function weeksOnTrack(rows, events, today, zone) {
       if (rule.period !== 'day' && rule.period !== 'week') continue;
       if (row.archived && !live.some(e => e.rowId === row.id && e.boardDate >= w && e.boardDate < end)) continue;
       const rv = rowWeekReview(row, events, w, w === thisWeek ? today : addDays(w, 6), zone, undone);
+      // Paused days are neutral (G4): a daily goal needs 4 good days, or every counted day if fewer.
+      const counted = rv.strip.filter(c => c.reached !== null).length;
+      if (rule.period === 'day' && counted === 0) continue;
       n++;
-      if (rule.period === 'week' ? rv.state === 'complete' : rv.strip.filter(c => c.reached).length >= 4) hits++;
+      if (rule.period === 'week' ? rv.state === 'complete' : rv.strip.filter(c => c.reached).length >= Math.min(4, counted)) hits++;
     }
     const onTrack = hasLogs && n > 0 && hits * 2 > n;
     const entry = { week: w, n, hits, onTrack, rest: !hasLogs };

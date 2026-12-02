@@ -1,7 +1,7 @@
 // Bead Board M3: backup file format and validation (pure). A backup is checked completely
 // before anything on the device changes; every problem is listed in plain words.
-import { normalizeRule, validateRule, validateRowMeta } from './model.js';
-import { isValidZone } from './calendar.js';
+import { normalizeRule, validateRule, validateRowMeta, goalOf } from './model.js';
+import { isValidZone, localDate, periodAt } from './calendar.js';
 import { validateRoutines, MAX_NOTE } from './extras.js';
 
 export const BACKUP_APP = 'bead-board';
@@ -23,6 +23,53 @@ export function backupFileName(dateKey) { return `bead-board-backup-${dateKey}.j
 const isStr = v => typeof v === 'string' && v.length > 0;
 const isNum = v => typeof v === 'number' && isFinite(v);
 const isPosInt = n => Number.isInteger(n) && n > 0;
+
+/**
+ * Board-rule checks on a structurally sound backup (review G3): every log's board date and
+ * period match its time (in the board zone, or a zone it used before), no period holds more
+ * than its goal, a separate-days row has at most one log per date, order numbers are numbers,
+ * and an undo belongs to the same row as the log it reverses. A file the app saved always
+ * passes; these catch hand-edited or damaged files.
+ */
+function ruleChecks(rows, events, kv) {
+  const problems = [];
+  const zones = [...new Set([kv.zone, ...(Array.isArray(kv.zoneHistory) ? kv.zoneHistory.flatMap(z => [z && z.from, z && z.to]) : [])])].filter(isValidZone);
+  const rowById = new Map(rows.map(r => [r.id, r]));
+  const evById = new Map(events.map(e => [e.id, e]));
+  if (kv.seq !== undefined && typeof kv.seq !== 'number') problems.push('The backup’s log counter is damaged.');
+  events.forEach((e, i) => {
+    const where = `Log ${i + 1}`;
+    if (e.seq !== undefined && typeof e.seq !== 'number') problems.push(`${where} has a damaged order number.`);
+    if (e.type === 'undo') {
+      const tg = evById.get(e.target);
+      if (tg && tg.rowId !== e.rowId) problems.push(`${where} undoes a log from a different row.`);
+      return;
+    }
+    const rev = rowById.get(e.rowId).revisions.find(r => r.revision === e.revision);
+    const rule = normalizeRule(rev.rule);
+    const t = typeof e.atMs === 'number' ? e.atMs : Date.parse(e.at);
+    if (!isStr(e.boardDate) || !isStr(e.periodKey)) { problems.push(`${where} is missing its date or period.`); return; }
+    if (!zones.some(z => localDate(t, z) === e.boardDate && periodAt(rule.period, t, z, e.revision).key === e.periodKey)) {
+      problems.push(`${where} has a date or period that doesn’t match its time.`);
+    }
+  });
+  const undone = new Set(events.filter(e => e.type === 'undo').map(e => e.target));
+  const groups = new Map();
+  for (const e of events) {
+    if (e.type !== 'log' || undone.has(e.id)) continue;
+    const k = `${e.rowId}|${e.revision}|${e.periodKey}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  }
+  for (const list of groups.values()) {
+    const row = rowById.get(list[0].rowId);
+    const rule = normalizeRule(row.revisions.find(r => r.revision === list[0].revision).rule);
+    const sum = list.reduce((s, e) => s + e.amount, 0);
+    if (sum > goalOf(rule)) problems.push(`${row.name}: the logs in one period add up to more than its goal.`);
+    if (rule.counting === 'distinct-day' && new Set(list.map(e => e.boardDate)).size !== list.length) problems.push(`${row.name}: a separate-days goal counts the same day twice.`);
+  }
+  return problems;
+}
 
 /**
  * Parses and checks a backup file's text. Returns {ok, problems, data, summary}.
@@ -82,6 +129,7 @@ export function readBackup(text) {
     if (e && e.type === 'undo' && !logIds.has(e.target)) problems.push(`Log ${i + 1} undoes a log that is not in the backup.`);
   });
   problems.push(...validateRoutines(kv.routines, rowIds));
+  if (!problems.length) problems.push(...ruleChecks(raw.rows, raw.events, kv));
   if (problems.length > 12) problems.splice(12, problems.length - 12, `…and ${problems.length - 12} more problems.`);
   if (problems.length) return { ok: false, problems, data: null, summary: null };
 

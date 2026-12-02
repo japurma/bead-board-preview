@@ -92,6 +92,27 @@ export async function openStore(name = DB_NAME) {
 
 const fail = (code, message) => { const e = new Error(message); e.code = code; return e; };
 
+// Board settings that travel with a board (backups and safety copies).
+const BOARD_KV = ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone', 'zoneHistory', 'lastExport', 'picks', 'routines'];
+export const SAFETY_COPIES = 3;
+
+export function boardSummary(rows, events) {
+  const logs = events.filter(e => e.type === 'log');
+  const last = logs.reduce((m, e) => (e.at > m ? e.at : m), '');
+  return { rows: rows.length, logs: logs.length, lastLog: last || null };
+}
+
+/** Saved safety copies, newest first. An M3 'preRestore' copy is treated as one of them. */
+export function safetyStack(kv) {
+  const stack = Array.isArray(kv.safetyCopies) ? [...kv.safetyCopies] : [];
+  const pre = kv.preRestore;
+  if (pre && pre.data && !stack.some(c => c.id === 'pre-restore')) {
+    stack.push({ id: 'pre-restore', savedAt: pre.savedAt, reason: 'before-restore', summary: boardSummary(pre.data.rows || [], pre.data.events || []), data: pre.data });
+  }
+  // Newest first; copies saved at the same moment keep their order (stable sort).
+  return stack.sort((a, b) => (a.savedAt < b.savedAt ? 1 : a.savedAt > b.savedAt ? -1 : 0));
+}
+
 class Store {
   constructor(db) { this.db = db; this.now = () => Date.now(); }
 
@@ -254,6 +275,12 @@ class Store {
     if (!row) { t.abort(); throw new Error('That row no longer exists.'); }
     row.archived = archived;
     row.updatedAt = new Date(this.now()).toISOString();
+    if (archived) row.archivedAt = row.updatedAt;
+    // Restoring a pinned row never goes past the pin limit (review nit): it comes back unpinned.
+    if (!archived && row.pinned) {
+      const others = (await req(s.getAll())).filter(r => r.id !== rowId && r.pinned && !r.archived).length;
+      if (others >= 5) row.pinned = false;
+    }
     s.put(row);
     await finished(t);
     return row;
@@ -338,21 +365,29 @@ class Store {
 
   /**
    * Replaces the whole board with checked backup data in one transaction. The board as it
-   * was just before is kept in kv 'preRestore', so the restore itself can be put back.
-   * Returns counts of what was written.
+   * was just before is always kept first as a dated safety copy (review G1/G2): up to
+   * SAFETY_COPIES copies are kept in kv 'safetyCopies', newest first, so neither a second
+   * restore nor a put-back can lose a board.
+   * Returns counts of what was written and the safety copy that was made.
    */
-  async restoreData(data, { keepSafetyCopy = true } = {}) {
+  async restoreData(data, { reason = 'before-restore', takeCopyId = null } = {}) {
     const t = this.db.transaction(['rows', 'events', 'kv'], 'readwrite');
     const rowsStore = t.objectStore('rows');
     const evStore = t.objectStore('events');
     const kv = t.objectStore('kv');
-    if (keepSafetyCopy) {
-      const [rows, events, keys, values] = await Promise.all([
-        req(rowsStore.getAll()), req(evStore.getAll()), req(kv.getAllKeys()), req(kv.getAll()),
-      ]);
-      const cur = Object.fromEntries(keys.map((k, i) => [k, values[i]]).filter(([k]) => ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone', 'zoneHistory', 'lastExport', 'picks', 'routines'].includes(k)));
-      kv.put({ savedAt: new Date(this.now()).toISOString(), data: { rows, events, kv: cur } }, 'preRestore');
+    const [rows, events, keys, values] = await Promise.all([
+      req(rowsStore.getAll()), req(evStore.getAll()), req(kv.getAllKeys()), req(kv.getAll()),
+    ]);
+    const all = Object.fromEntries(keys.map((k, i) => [k, values[i]]));
+    const cur = Object.fromEntries(Object.entries(all).filter(([k]) => BOARD_KV.includes(k)));
+    let stack = safetyStack(all).filter(c => c.id !== takeCopyId);
+    let copy = null;
+    if (rows.length || events.length) {
+      copy = { id: newId(), savedAt: new Date(this.now()).toISOString(), reason, summary: boardSummary(rows, events), data: { rows, events, kv: cur } };
+      stack = [copy, ...stack].slice(0, SAFETY_COPIES);
     }
+    kv.put(stack, 'safetyCopies');
+    kv.delete('preRestore');
     rowsStore.clear();
     evStore.clear();
     for (const r of data.rows) rowsStore.put(r);
@@ -360,25 +395,26 @@ class Store {
     for (const k of ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'zoneHistory', 'picks', 'routines']) {
       if (data.kv[k] !== undefined) kv.put(data.kv[k], k); else if (k !== 'zone' && k !== 'weekStart') kv.delete(k);
     }
-    const maxSeq = data.events.reduce((m, e) => Math.max(m, e.seq || 0), 0);
-    kv.put(Math.max(maxSeq, data.kv.seq || 0), 'seq');
+    const maxSeq = data.events.reduce((m, e) => Math.max(m, typeof e.seq === 'number' ? e.seq : 0), 0);
+    kv.put(Math.max(maxSeq, typeof data.kv.seq === 'number' ? data.kv.seq : 0), 'seq');
     kv.put(true, 'setupDone');
     kv.delete('undo');
     await finished(t);
-    return { rows: data.rows.length, events: data.events.length };
+    return { rows: data.rows.length, events: data.events.length, copy: copy && { id: copy.id, savedAt: copy.savedAt, summary: copy.summary } };
   }
 
-  /** Puts back the board saved just before the last restore. */
-  async undoRestore() {
+  /**
+   * Puts back a saved board as a swap: the current board becomes a new safety copy first,
+   * so putting back can itself be undone (review G1).
+   */
+  async putBack(copyId) {
     const t = this.db.transaction('kv', 'readonly');
-    const saved = await req(t.objectStore('kv').get('preRestore'));
+    const [keys, values] = await Promise.all([req(t.objectStore('kv').getAllKeys()), req(t.objectStore('kv').getAll())]);
     await finished(t);
-    if (!saved) throw new Error('There is no earlier board to put back.');
-    const result = await this.restoreData(saved.data, { keepSafetyCopy: false });
-    const t2 = this.db.transaction('kv', 'readwrite');
-    t2.objectStore('kv').delete('preRestore');
-    await finished(t2);
-    return result;
+    const stack = safetyStack(Object.fromEntries(keys.map((k, i) => [k, values[i]])));
+    const saved = stack.find(c => c.id === copyId);
+    if (!saved) throw new Error('That saved board is no longer here.');
+    return this.restoreData(saved.data, { reason: 'before-put-back', takeCopyId: copyId });
   }
 
   /**

@@ -4,9 +4,9 @@ import {
   UNITS, AMOUNT_UNITS, PERIODS, COUNTING, CATEGORIES, WORKOUT_GROUPS, MAX_BEADS, goalOf, presetLabel,
   explainRule, progressText, checkLogAmount, groupRows, moveRow, unitWord, undoneIds, validateRule, validateRowMeta,
   rowState, focusList, normalizeRule, revisionAt, pendingRevision, MAX_PINS, weekReview, weekStartOf, boardOrder,
-  daysSinceLastLog, WELCOME_BACK_DAYS,
+  daysSinceLastLog, WELCOME_BACK_DAYS, isWelcomeBack,
 } from './model.js';
-import { openStore, newId, undoStillValid } from './store.js';
+import { openStore, newId, undoStillValid, safetyStack, boardSummary, SAFETY_COPIES } from './store.js';
 import { deviceZone, localDate, addDays, startOfDate, dateLabel, instantLabel } from './calendar.js';
 import { STARTERS, FIRST_STARTER } from './templates.js';
 import { makeBackup, readBackup, backupFileName } from './backup.js';
@@ -15,7 +15,7 @@ import {
   FUN_FEATURES, funOn, computeRewards, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE,
 } from './rewards.js';
 
-export const APP_VERSION = 'm3.6-2026-12-02.1';
+export const APP_VERSION = 'm3.6-2026-12-02.2';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -523,12 +523,12 @@ function renderReview() {
   const letters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   for (const it of items) {
     list.append(h('article', { class: 'review-card', 'data-row': it.row.id, 'data-name': it.row.name, 'data-state': it.state },
-      h('p', { class: 'row-name' }, h('span', { text: it.row.name }), it.paused ? h('span', { class: 'row-sched', text: 'Paused' }) : null),
+      h('p', { class: 'row-name' }, h('span', { text: it.row.name }), it.archived ? h('span', { class: 'row-sched', text: 'Archived' }) : it.paused ? h('span', { class: 'row-sched', text: 'Paused' }) : null),
       h('p', { class: 'review-head', text: it.headline }),
       h('div', { class: 'strip' }, it.strip.map((c, i) => h('span', {
-        class: 'day' + (c.reached || (c.reached === null && c.amount > 0) ? ' hit' : '') + (c.future || c.before ? ' off' : ''),
-        'data-date': c.date, 'data-amount': String(c.amount), title: dateLabel(c.date, state.zone),
-      }, h('b', { text: letters[i] }), c.future || c.before ? '–' : c.reached ? '✓' : String(c.amount))))));
+        class: 'day' + (c.reached || (c.reached === null && c.amount > 0) ? ' hit' : '') + (c.future || c.before || c.paused ? ' off' : ''), 'data-paused': c.paused ? 'true' : null,
+        'data-date': c.date, 'data-amount': String(c.amount), title: dateLabel(c.date, state.zone) + (c.paused ? ' (paused)' : ''),
+      }, h('b', { text: letters[i] }), c.future || c.before || c.paused ? '–' : c.reached ? '✓' : String(c.amount))))));
   }
 }
 
@@ -679,7 +679,7 @@ async function logAmount(st, amount) {
       best: bestDay(row, state.events, result.event.boardDate, now()) };
     const gap = daysSinceLastLog([...state.events, result.event], result.event.boardDate, state.zone, result.event.id);
     const notes = [];
-    if (gap !== null && gap >= WELCOME_BACK_DAYS) {
+    if (isWelcomeBack(gap)) {
       notes.push(`Welcome back! Your first log in ${gap} days.` + (fun('welcome') ? ' A bonus bead went into your jar.' : '') + ` ${row.name}: ${progressText(result.total, st.rule)}.`);
     }
     announce(`Logged ${amount}. ${row.name}: ${progressText(result.total, st.rule)}.`);
@@ -852,10 +852,18 @@ async function changeZone() {
   $('zone-msg').textContent = `Days now follow ${zone}.`;
 }
 
+const copyWhy = { 'before-restore': 'before a restore', 'before-put-back': 'before a put-back' };
+const describeBoard = s => `${s.rows} ${s.rows === 1 ? 'row' : 'rows'}, ${s.logs} ${s.logs === 1 ? 'log' : 'logs'}${s.lastLog ? `, last log ${instantLabel(Date.parse(s.lastLog), state.zone)}` : ''}`;
+
+/** Saved boards (safety copies), each with a guarded put-back (review G1/G2). */
 function renderPutBack() {
-  const pre = state.kv.preRestore;
-  $('put-back').hidden = !pre;
-  if (pre) $('put-back-text').textContent = `The board from before your last restore was kept (${pre.data.rows.length} rows, ${pre.data.events.filter(e => e.type === 'log').length} logs, saved ${instantLabel(Date.parse(pre.savedAt), state.zone)}).`;
+  const stack = safetyStack(state.kv);
+  $('put-back').hidden = !stack.length;
+  if (!stack.length) { $('put-back-list').replaceChildren(); return; }
+  $('put-back-text').textContent = `Saved boards (kept automatically, newest first, up to ${SAFETY_COPIES}). Putting one back swaps it with your current board, which is saved first.`;
+  $('put-back-list').replaceChildren(...stack.map(c => h('div', { class: 'import-box', 'data-copy': c.id },
+    h('p', { class: 'small', text: `Saved ${instantLabel(Date.parse(c.savedAt), state.zone)} (${copyWhy[c.reason] || 'safety copy'}): ${describeBoard(c.summary)}.` }),
+    h('button', { class: 'btn btn-light', type: 'button', 'data-put-back': c.id, text: 'Put back this board', onclick: () => putBack(c) }))));
 }
 
 async function saveSettings() {
@@ -924,7 +932,7 @@ async function chooseImport() {
   const zoneNote = s.zone !== state.zone ? ` Its days follow ${s.zone}.` : '';
   box.append(h('div', { class: 'import-box', 'data-import': 'valid' },
     h('p', { text: `Backup from ${s.exportedAt ? instantLabel(Date.parse(s.exportedAt), state.zone) : 'an unknown date'}: ${s.rows} rows (${s.archived} archived) and ${s.logs} logs.${zoneNote}` }),
-    h('p', { class: 'small', text: `Restoring replaces this board (${state.rows.length} rows, ${curLogs} logs). This board is kept, so you can put it back afterwards.` }),
+    h('p', { class: 'small', text: `Restoring replaces this board (${state.rows.length} rows, ${curLogs} logs). This board is kept first as a safety copy, so you can put it back afterwards.` + (safetyStack(state.kv).length >= SAFETY_COPIES ? ` Your oldest saved board (${instantLabel(Date.parse(safetyStack(state.kv)[SAFETY_COPIES - 1].savedAt), state.zone)}) will be dropped to make room.` : '') }),
     h('div', { class: 'row-actions' },
       h('button', { class: 'btn', type: 'button', id: 'import-confirm', text: 'Replace with this backup', onclick: confirmImport }),
       h('button', { class: 'btn btn-light', type: 'button', id: 'import-cancel', text: 'Cancel', onclick: () => { ui.pendingImport = null; box.replaceChildren(); $('import-file').value = ''; } }))));
@@ -950,14 +958,24 @@ async function confirmImport() {
   render();
 }
 
-async function putBack() {
+async function putBack(copy) {
+  const curLogs = state.events.filter(e => e.type === 'log');
+  const cur = boardSummary(state.rows, state.events);
+  // Logs on the current board that the saved board doesn't have.
+  const savedIds = new Set((copy.data.events || []).map(e => e.id));
+  const newer = curLogs.filter(e => !savedIds.has(e.id)).length;
+  const text = `Replace your current board (${describeBoard(cur)}) with the board saved ${instantLabel(Date.parse(copy.savedAt), state.zone)} (${describeBoard(copy.summary)})?`
+    + (newer ? `\n\nYou have logged ${newer} ${newer === 1 ? 'time' : 'times'} since that board was saved.` : '')
+    + '\n\nYour current board is saved first as a safety copy, so you can switch back.';
+  if (!confirm(text)) return;
   let counts;
-  try { counts = await store.undoRestore(); }
-  catch { $('import-result').replaceChildren(h('p', { class: 'error', text: 'Not saved. Try again.' })); return; }
+  try { counts = await store.putBack(copy.id); }
+  catch { $('import-result').replaceChildren(h('p', { class: 'error', text: 'Nothing was changed. Try again.' })); await reload().catch(() => {}); return; }
+  ui.moreFor = null; ui.exactFor = null; ui.rowMsg = {};
   await reload();
-  $('import-result').replaceChildren(h('p', { class: 'note', 'data-import': 'put-back', text: `Put back the earlier board (${counts.rows} rows).` }));
+  $('import-result').replaceChildren(h('p', { class: 'note', 'data-import': 'put-back', text: `Put back the board from ${instantLabel(Date.parse(copy.savedAt), state.zone)} (${counts.rows} rows). Your previous board is saved above.` }));
   renderPutBack();
-  ui.notice = 'The board from before the restore is back.';
+  ui.notice = 'The saved board is back. Your previous board was kept as a safety copy.';
   render();
 }
 
@@ -1259,7 +1277,6 @@ async function main() {
   $('export').addEventListener('click', exportBackup);
   $('share-backup').addEventListener('click', shareBackup);
   $('import-file').addEventListener('change', chooseImport);
-  $('put-back-btn').addEventListener('click', putBack);
   // Ask the browser to keep this board's storage even when space runs low (quiet if refused).
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch { /* ignore */ }
   // Another tab changed the board, or time passed while hidden: refresh when this one comes back.

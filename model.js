@@ -322,21 +322,35 @@ export function rowWeekReview(row, events, weekStart, today, zone, undone = undo
   const live = events.filter(e => e.type === 'log' && e.rowId === row.id && !undone.has(e.id));
   const dateOf = e => e.boardDate || localDate(Date.parse(e.at), zone);
   const keyOf = e => e.periodKey || 'once:' + e.revision;
-  const created = localDate(Math.min(...row.revisions.map(r => r.effectiveFrom), Date.parse(row.createdAt) || Infinity), zone);
-  const refDate = today < days[6] ? today : days[6];
-  const ref = revisionAt(row, startOfDate(addDays(refDate, 1), zone) - 1) || row.revisions[0];
-  const rule = normalizeRule(ref.rule);
+  const firstStart = Math.min(...row.revisions.map(r => r.effectiveFrom));
+  const created = localDate(Math.min(firstStart, Date.parse(row.createdAt) || Infinity), zone);
+  const started = localDate(Math.max(firstStart, -8.64e15), zone);
+  const past = today > days[6];
+  const refDate = past ? days[6] : today;
   const unitOf = (r, n) => unitWord(normalizeRule(r).unit, n);
+  // A paused day with nothing logged is neutral: shown as "–" and left out of counts (G4).
+  const pausedOn = d => {
+    const s = startOfDate(d, zone), e = startOfDate(addDays(d, 1), zone);
+    return (row.pauses || []).some(p => p.from < e && (p.to === null || p.to === undefined || p.to > s));
+  };
   const strip = days.map(d => {
     const amount = live.filter(e => dateOf(e) === d).reduce((s, e) => s + e.amount, 0);
-    return { date: d, amount, future: d > today, before: d < created, reached: null };
+    return { date: d, amount, future: d > today, before: d < created || d < started, paused: amount === 0 && pausedOn(d), reached: null };
   });
+  const ref = revisionAt(row, startOfDate(addDays(refDate, 1), zone) - 1);
+  const base = { row, strip, paused: !!row.paused, archived: !!row.archived };
+  if (!ref) {
+    // Not started during this week (G6), e.g. a separate-days goal waiting for a full week.
+    const rule = normalizeRule(row.revisions[0].rule);
+    return { ...base, rule, headline: `Starts ${dateLabel(started, zone)}`, state: 'none' };
+  }
+  const rule = normalizeRule(ref.rule);
   let headline = '';
   let state = 'none';
   if (rule.period === 'day') {
     let reachedDays = 0, counted = 0;
     for (const cell of strip) {
-      if (cell.future || cell.before) continue;
+      if (cell.future || cell.before || cell.paused) continue;
       const rev = revisionAt(row, startOfDate(addDays(cell.date, 1), zone) - 1);
       if (!rev) continue;
       const r = normalizeRule(rev.rule);
@@ -346,29 +360,49 @@ export function rowWeekReview(row, events, weekStart, today, zone, undone = undo
       if (cell.reached) reachedDays++;
     }
     const sum = strip.reduce((s, c) => s + c.amount, 0);
+    const pausedDays = strip.filter(c => c.paused && !c.future && !c.before).length;
     headline = counted
-      ? `Goal reached on ${reachedDays} of ${counted} ${unitWord('days', counted)}${today < days[6] && today >= days[0] ? ' so far' : ''} · ${sum} ${unitOf(rule, sum)} this week`
-      : 'Not started yet this week';
+      ? `Goal reached on ${reachedDays} of ${counted} ${unitWord('days', counted)}${!past && today >= days[0] ? ' so far' : ''} · ${sum} ${unitOf(rule, sum)} ${past ? 'that' : 'this'} week`
+        + (pausedDays ? ` · paused ${pausedDays} ${unitWord('days', pausedDays)}` : '')
+      : pausedDays ? 'Paused this week' : 'Not started yet this week';
     state = counted && reachedDays === counted ? 'complete' : sum > 0 ? 'partial' : 'none';
   } else {
-    const pkey = rule.period === 'once' ? 'once:' + ref.revision : periodAt(rule.period, startOfDate(refDate, zone), zone, ref.revision).key;
-    const total = live.filter(e => keyOf(e) === pkey && e.revision === ref.revision).reduce((s, e) => s + e.amount, 0);
+    // The period that contains the viewed week's end (or today), counted only up to that day (G5).
+    const period = rule.period === 'once' ? null : periodAt(rule.period, startOfDate(refDate, zone), zone, ref.revision);
+    const pkey = period ? period.key : 'once:' + ref.revision;
+    const total = live.filter(e => keyOf(e) === pkey && e.revision === ref.revision && dateOf(e) <= refDate).reduce((s, e) => s + e.amount, 0);
     const goal = goalOf(rule);
     const what = rule.counting === 'distinct-day' ? `${unitWord('days', goal)}` : unitOf(rule, goal);
-    const label = rule.period === 'week' ? 'This week' : rule.period === 'once' ? 'So far' : rule.period === 'month' ? 'This month' : 'This quarter';
+    const by = `by ${dateLabel(refDate, zone)}`;
+    let label;
+    if (rule.period === 'week') label = past ? 'That week' : 'This week';
+    else if (rule.period === 'once') label = past ? `Total ${by}` : 'So far';
+    else if (!past) label = rule.period === 'month' ? 'This month' : 'This quarter';
+    else {
+      const [y, m] = period.startDate.split('-').map(Number);
+      const name = rule.period === 'month'
+        ? new Date(Date.UTC(y, m - 1, 15)).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' })
+        : `Q${Math.floor((m - 1) / 3) + 1}`;
+      label = `${name} ${by}`;
+    }
     const weekSum = strip.reduce((s, c) => s + c.amount, 0);
     headline = `${label}: ${total} of ${goal} ${what}${total >= goal ? ' ✓' : ''}`;
-    if (rule.period !== 'week') headline += ` · ${weekSum} ${unitOf(rule, weekSum)} this week`;
+    if (rule.period !== 'week') headline += ` · ${weekSum} ${unitOf(rule, weekSum)} ${past ? 'that' : 'this'} week`;
     state = total >= goal ? 'complete' : total > 0 || weekSum > 0 ? 'partial' : 'none';
   }
-  return { row, rule, headline, state, strip, paused: !!row.paused };
+  return { ...base, rule, headline, state };
 }
 
-/** Whole-board review for the week starting weekStart (active rows, board order). */
+/**
+ * Whole-board review for the week starting weekStart: active rows in board order, then rows
+ * archived since but logged that week, so past weeks keep them (G7).
+ */
 export function weekReview(rows, events, weekStart, today, zone) {
   const undone = undoneIds(events);
   const weekEnd = addDays(weekStart, 7);
-  return boardOrder(rows)
+  const loggedThatWeek = new Set(events.filter(e => e.type === 'log' && !undone.has(e.id) && e.boardDate >= weekStart && e.boardDate < weekEnd).map(e => e.rowId));
+  const archived = rows.filter(r => r.archived && loggedThatWeek.has(r.id)).sort((a, b) => a.order - b.order);
+  return [...boardOrder(rows), ...archived]
     .filter(r => localDate(Math.min(...r.revisions.map(x => x.effectiveFrom)), zone) < weekEnd || r.revisions.some(x => x.effectiveFrom <= 0))
     .map(r => rowWeekReview(r, events, weekStart, today, zone, undone));
 }
@@ -389,7 +423,9 @@ export function daysSinceLastLog(events, today, zone, excludeId) {
   if (!last) return null;
   return Math.round((Date.UTC(...today.split('-').map((n, i) => i === 1 ? n - 1 : +n)) - Date.UTC(...last.split('-').map((n, i) => i === 1 ? n - 1 : +n))) / 86400000);
 }
+// Welcome back after this many quiet days in a row (G8): last log Monday, next on Friday.
 export const WELCOME_BACK_DAYS = 3;
+export const isWelcomeBack = gap => gap !== null && gap - 1 >= WELCOME_BACK_DAYS;
 
 /**
  * Swap a row with its neighbour inside the same category/subgroup list.
