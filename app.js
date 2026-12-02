@@ -2,7 +2,7 @@
 // reloads and re-renders. Times and dates use the board time zone saved on this device.
 import {
   UNITS, AMOUNT_UNITS, PERIODS, COUNTING, CATEGORIES, WORKOUT_GROUPS, MAX_BEADS, goalOf, presetLabel, effortFirst,
-  explainRule, progressText, checkLogAmount, groupRows, moveRow, unitWord, undoneIds, liveLogs, validateRule, validateRowMeta,
+  explainRule, progressText, checkLogAmount, groupRows, moveRow, unitWord, undoneIds, liveLogs, liveEntries, validateRule, validateRowMeta,
   rowState, focusList, normalizeRule, revisionAt, pendingRevision, MAX_PINS, weekReview, weekStartOf, boardOrder,
   daysSinceLastLog, WELCOME_BACK_DAYS, isWelcomeBack, isChecklist, checklistRule, MAX_ITEM_NAME, FOCUS_FILTERS, FOCUS_SORTS,
   TODOS_LABEL, MAX_TODO_TITLE, validateDue, dueInstant, dueLabel, doneTodos,
@@ -26,7 +26,7 @@ import {
 } from './rewards.js';
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
 
-export const APP_VERSION = 'm4.0-2026-12-02.5';
+export const APP_VERSION = 'm4.1-2026-12-02.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -750,12 +750,14 @@ const PERIOD_NOW = { day: ' today', week: ' this week', month: ' this month', qu
 async function correctRow(st, kind) {
   const row = st.row, rule = st.rule;
   if (!st.started) return;
-  const logs = liveLogs(state.events, row.id, st.rev.revision, st.period.key).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+  const logs = liveEntries(state.events, row.id, st.rev.revision, st.period.key);
   if (!logs.length) return;
   const last = logs[logs.length - 1];
-  const after = kind === 'reset' ? 0 : st.total - last.amount;
-  const what = `${row.name}${PERIOD_NOW[rule.period]}: ${st.total} → ${after} ${st.items ? 'done' : unitWord(rule.unit, after)}`;
-  const lastText = last.item !== undefined ? `the tick on ${itemNameOf(last, row)}` : last.unit === 'days' ? 'the day counted' : `+${last.amount} ${unitWord(last.unit, last.amount)}`;
+  // What is shown counts the extras too; an extra is the last thing logged, so it goes first.
+  const shown = st.total + (st.extra || 0);
+  const after = kind === 'reset' ? 0 : shown - last.amount;
+  const what = `${row.name}${PERIOD_NOW[rule.period]}: ${shown} → ${after} ${st.items ? 'done' : unitWord(rule.unit, after)}`;
+  const lastText = last.type === 'extra' ? `+${last.amount} ${unitWord(last.unit, last.amount)} extra` : last.item !== undefined ? `the tick on ${itemNameOf(last, row)}` : last.unit === 'days' ? 'the day counted' : `+${last.amount} ${unitWord(last.unit, last.amount)}`;
   const text = kind === 'reset'
     ? `Reset to zero?\n\n${what}\n\nThis takes back ${logs.length} ${logs.length === 1 ? 'log' : 'logs'} from this period only. Earlier periods are not touched, and History keeps a record.`
     : `Remove the last log?\n\n${what}\n\nThis takes back ${lastText} from ${instantLabel(last.atMs ?? Date.parse(last.at), state.zone)}. History keeps a record.`;
@@ -765,7 +767,7 @@ async function correctRow(st, kind) {
   ui.moreFor = null;
   ui.notice = '';
   if (res.status === 'committed') {
-    const said = `${kind === 'reset' ? 'Reset' : 'Removed'}. ${row.name}${PERIOD_NOW[rule.period]}: ${progressText(res.after, rule)}.`;
+    const said = `${kind === 'reset' ? 'Reset' : 'Removed'}. ${row.name}${PERIOD_NOW[rule.period]}: ${progressText(res.after, rule, res.extraAfter || 0)}.`;
     ui.rowMsg[row.id] = { text: said };
     announce(said);
   } else {
@@ -1574,6 +1576,11 @@ function rowCard(st, peers) {
     'aria-expanded': String(ui.exactFor === row.id), text: 'Other amount',
     onclick: () => { ui.exactFor = ui.exactFor === row.id ? null : row.id; ui.rowMsg[row.id] = null; render(); if (ui.exactFor) setTimeout(() => document.querySelector(`[data-row="${row.id}"] input[name=amount]`)?.focus(), 0); },
   });
+  // Past the goal, a count row can still be logged: "+5 reps extra". It never changes the goal's count or the gems.
+  const extraBtn = st.canExtra ? h('button', {
+    class: 'btn btn-light', type: 'button', 'data-action': 'extra', 'aria-label': `${row.name}: log ${rule.perBead} ${unitWord(rule.unit, rule.perBead)} extra`,
+    text: `${presetLabel(rule.perBead, rule.unit)} extra`, onclick: () => logExtra(st, rule.perBead),
+  }) : null;
   const moreToggle = h('button', {
     class: 'btn btn-light', type: 'button', 'data-action': 'more', 'aria-expanded': String(ui.moreFor === row.id),
     'aria-label': `More for ${row.name}`, text: 'More',
@@ -1587,8 +1594,8 @@ function rowCard(st, peers) {
     h('div', { class: 'row-head' }, h('p', { class: 'row-name', text: row.name }), h('span', { class: 'row-sched', text: schedule })),
     row.pinned ? h('p', { class: 'pin-tag', 'data-pinned': 'true', text: 'Pinned' }) : null,
     // The count so far is the big number on the card; the sentence around it is unchanged.
-    (() => { const txt = progressText(total, rule), lead = String(total) + ' ';
-      return h('p', { class: 'row-progress' + (st.reached ? ' done' : ''), 'data-progress': String(total) }, txt.startsWith(lead) ? [h('b', { class: 'big-num', text: String(total) }), txt.slice(lead.length - 1)] : txt); })(),
+    (() => { const shown = total + (st.extra || 0), txt = progressText(total, rule, st.extra || 0), lead = String(shown) + ' ';
+      return h('p', { class: 'row-progress' + (st.reached ? ' done' : ''), 'data-progress': String(total), 'data-extra': st.extra ? String(st.extra) : null }, txt.startsWith(lead) ? [h('b', { class: 'big-num', text: String(shown) }), txt.slice(lead.length - 1)] : txt); })(),
     st.note ? h('p', { class: 'row-status' + (plainReset ? ' reset-note' : ''), 'data-status': st.status, text: st.note }) : null,
     st.pending ? h('p', { class: 'row-pending', text: `New goal from ${dateLabel(localDate(st.pending.effectiveFrom, state.zone), state.zone)}: ${ruleSummary(st.pending.rule)}` }) : null,
     row.category === 'Workouts' ? (() => {
@@ -1596,7 +1603,7 @@ function rowCard(st, peers) {
       return n ? h('p', { class: 'row-sets', 'data-sets': String(n), text: `${n} ${n === 1 ? 'set' : 'sets'} today` }) : null;
     })() : null,
     beads,
-    h('div', { class: 'row-actions' }, presetBtn, exactToggle, moreToggle));
+    h('div', { class: 'row-actions' }, presetBtn, extraBtn, exactToggle, moreToggle));
   if (ui.exactFor === row.id && st.ready && !distinct) {
     const input = h('input', { name: 'amount', type: 'number', inputmode: 'numeric', min: '1', max: String(goal - total), step: '1',
       'aria-label': `Exact amount for ${row.name} in ${UNITS[rule.unit].label}` });
@@ -1682,7 +1689,8 @@ function renderUndo() {
   noticeToast();
   $('undo-text').textContent = row.todo ? `Done: ${row.name}.`
     : target.item !== undefined ? `Ticked ${itemNameOf(target, row)} on ${row.name}.`
-      : `Logged ${target.amount} ${unitWord(target.unit, target.amount)} to ${row.name}.`;
+      : target.type === 'extra' ? `Logged ${target.amount} extra ${unitWord(target.unit, target.amount)} to ${row.name}.`
+        : `Logged ${target.amount} ${unitWord(target.unit, target.amount)} to ${row.name}.`;
 }
 
 const UNDO_BAR_MS = 8000;
@@ -1703,6 +1711,24 @@ function renderZone() {
 }
 
 // ---------- actions ----------
+/** Logs an amount past a reached goal. Nothing about the goal, the gems or the bonuses changes. */
+async function logExtra(st, amount) {
+  const row = st.row;
+  const result = await guarded(row.id, () => store.commitExtra({ actionId: newId(), rowId: row.id, revision: st.rev.revision, periodKey: st.period.key, amount }));
+  if (!result) return;
+  ui.notice = '';
+  if (result.status === 'committed') {
+    ui.ownLog = result.event.id;
+    ui.rowMsg[row.id] = null;
+    announce(`Logged ${amount} extra. ${row.name}: ${progressText(result.total, st.rule, result.extra)}.`);
+    feedback('drop');
+  } else {
+    ui.rowMsg[row.id] = { text: result.reason || 'Not logged.', error: result.status !== 'replay' };
+    announce(ui.rowMsg[row.id].text);
+  }
+  await reload();
+}
+
 async function logAmount(st, amount, itemId) {
   const row = st.row;
   ui.rowMsg[row.id] = null;
@@ -2288,7 +2314,7 @@ function openHistory(row) {
   const zone = state.zone;
   const t = now();
   const cur = revisionAt(row, t);
-  const logs = state.events.filter(e => e.type === 'log' && e.rowId === row.id).sort((a, b) => b.seq - a.seq);
+  const logs = state.events.filter(e => (e.type === 'log' || e.type === 'extra') && e.rowId === row.id).sort((a, b) => b.seq - a.seq);
   $('history-title').textContent = `History: ${row.name}`;
   const items = [];
   const revs = [...row.revisions].sort((a, b) => b.effectiveFrom - a.effectiveFrom || b.revision - a.revision);
@@ -2302,18 +2328,20 @@ function openHistory(row) {
     const periods = [...new Set(revLogs.map(e => e.periodKey || 'once:' + e.revision))];
     for (const pk of periods) {
       const pLogs = revLogs.filter(e => (e.periodKey || 'once:' + e.revision) === pk);
-      const live = pLogs.filter(e => !undone.has(e.id)).reduce((s, e) => s + e.amount, 0);
+      const live = pLogs.filter(e => e.type === 'log' && !undone.has(e.id)).reduce((s, e) => s + e.amount, 0);
+      const liveExtra = pLogs.filter(e => e.type === 'extra' && !undone.has(e.id)).reduce((s, e) => s + e.amount, 0);
       const r = normalizeRule(rev.rule);
-      items.push(h('p', { class: 'history-period', 'data-period': pk, text: `${periodTitle(pk, zone)}: ${progressText(live, r).split(' · ')[0]}` }));
+      items.push(h('p', { class: 'history-period', 'data-period': pk, text: `${periodTitle(pk, zone)}: ${liveExtra ? progressText(live, r, liveExtra) : progressText(live, r).split(' · ')[0]}` }));
       for (const e of pLogs) {
         const isUndone = undone.has(e.id);
         items.push(h('div', { class: 'history-item' + (isUndone ? ' undone' : ''), 'data-event': e.id },
           h('span', { class: 'amt', 'data-unnamed': e.item === undefined && isChecklist(rev.rule) ? 'true' : null,
             text: e.item !== undefined ? `✓ ${itemNameOf(e, row)}`
-              : isChecklist(rev.rule) ? `Ticked without a name${e.amount > 1 ? ` (${e.amount})` : ''}` : e.unit === 'days' ? 'Counted a day' : `+${e.amount} ${unitWord(e.unit, e.amount)}` }), ' ',
+              : e.type === 'extra' ? `+${e.amount} ${unitWord(e.unit, e.amount)} extra`
+                : isChecklist(rev.rule) ? `Ticked without a name${e.amount > 1 ? ` (${e.amount})` : ''}` : e.unit === 'days' ? 'Counted a day' : `+${e.amount} ${unitWord(e.unit, e.amount)}` }), ' ',
           h('small', { class: 'muted', 'data-why': isUndone ? (whyUndone.get(e.id) || 'undone') : null,
             text: instantLabel(e.atMs ?? Date.parse(e.at), zone) + (isUndone ? ({ removed: ' · Removed', reset: ' · Reset' })[whyUndone.get(e.id)] || ' · undone' : '') }),
-          isUndone ? null : h('button', { class: 'link-btn note-btn', type: 'button', 'data-action': 'note', 'aria-label': e.note ? 'Edit note' : 'Add note', text: e.note ? '✎ Edit note' : '✎ Note', onclick: () => openNote(e.id) }),
+          isUndone || e.type === 'extra' ? null : h('button', { class: 'link-btn note-btn', type: 'button', 'data-action': 'note', 'aria-label': e.note ? 'Edit note' : 'Add note', text: e.note ? '✎ Edit note' : '✎ Note', onclick: () => openNote(e.id) }),
           e.note ? h('span', { class: 'note-text', 'data-note': '', text: e.note }) : null));
       }
     }

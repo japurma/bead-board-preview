@@ -1,6 +1,6 @@
 // Bead Board M3: backup file format and validation (pure). A backup is checked completely
 // before anything on the device changes; every problem is listed in plain words.
-import { normalizeRule, validateRule, validateRowMeta, goalOf, validateDue } from './model.js';
+import { normalizeRule, validateRule, validateRowMeta, goalOf, validateDue, takesExtra, MAX_EXTRA } from './model.js';
 import { isValidZone, localDate, periodAt } from './calendar.js';
 import { validateRoutines, MAX_NOTE } from './extras.js';
 import { validateTodoFields } from './todos.js';
@@ -70,6 +70,9 @@ function ruleChecks(rows, events, kv) {
     const rule = normalizeRule(row.revisions.find(r => r.revision === list[0].revision).rule);
     const sum = list.reduce((s, e) => s + e.amount, 0);
     if (sum > goalOf(rule)) problems.push(`${row.name}: the logs in one period add up to more than its goal.`);
+    // Extras only exist past a reached goal.
+    const xs = events.filter(e => e.type === 'extra' && !undone.has(e.id) && `${e.rowId}|${e.revision}|${e.periodKey}` === `${list[0].rowId}|${list[0].revision}|${list[0].periodKey}`);
+    if (xs.length && sum < goalOf(rule)) problems.push(`${row.name}: extras are logged in a period whose goal is not reached.`);
     if (rule.counting === 'distinct-day' && new Set(list.map(e => e.boardDate)).size !== list.length) problems.push(`${row.name}: a separate-days goal counts the same day twice.`);
     const named = list.filter(e => 'item' in e).map(e => e.item);
     if (rule.items && new Set(named).size !== named.length) problems.push(`${row.name}: a checklist item is ticked twice in one period.`);
@@ -152,6 +155,14 @@ export function readBackup(text, channel = CHANNEL) {
         else if (!isStr(e.item) || !items.has(e.item)) problems.push(`${where} ticks an item that is not on its checklist.`);
         else if (e.amount !== 1) problems.push(`${where} ticks a checklist item more than once.`);
       } else if (e.item !== undefined) problems.push(`${where} ticks an item, but its row is not a checklist.`);
+      logIds.add(e.id);
+    } else if (e.type === 'extra') {
+      // An extra: an amount logged past a reached goal, on a row that counts amounts.
+      if (!isPosInt(e.amount) || e.amount > MAX_EXTRA) problems.push(`${where} has an invalid amount.`);
+      const xr = raw.rows.find(r => r && r.id === e.rowId);
+      const xv = xr && Array.isArray(xr.revisions) ? xr.revisions.find(r => r && r.revision === e.revision) : null;
+      if (xr && xv && xv.rule && typeof xv.rule === 'object' && !takesExtra(xr, xv.rule)) problems.push(`${where} is an extra on a row that cannot take extras.`);
+      if (e.item !== undefined) problems.push(`${where} is an extra that names a checklist item.`);
       logIds.add(e.id);
     } else if (e.type === 'undo') {
       if (e.why !== undefined && !['removed', 'reset'].includes(e.why)) problems.push(`${where} has an unknown kind of correction.`);

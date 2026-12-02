@@ -6,7 +6,7 @@ import { addDays, localDate, windowDates } from './calendar.js';
 export const MAX_NOTE = 140;
 
 const liveLogsOf = (events, rowId, undone) =>
-  events.filter(e => e.type === 'log' && (!rowId || e.rowId === rowId) && !undone.has(e.id));
+  events.filter(e => (e.type === 'log' || e.type === 'extra') && (!rowId || e.rowId === rowId) && !undone.has(e.id));
 
 /** Most-used active rows over the last 30 board days (most logs first, ties in board order). */
 export function mostUsed(rows, events, today, n = 3) {

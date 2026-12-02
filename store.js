@@ -2,7 +2,7 @@
 // duplicate check, period/eligibility check, goal check and commit happen together, even
 // across tabs. Version 2 adds schedules; an M1 board is upgraded in place with nothing lost.
 import {
-  goalOf, normalizeRule, validateRule, validateRowMeta, sameRule, checkLogAmount, undoneIds, liveLogs,
+  goalOf, normalizeRule, validateRule, validateRowMeta, sameRule, checkLogAmount, undoneIds, liveLogs, liveEntries, takesExtra, checkExtraAmount,
   rowState, revisionAt, ruleStart, unitWord, TODO_RULE, TODO_CATEGORY, MAX_TODO_TITLE, validateDue,
 } from './model.js';
 import { stampFunOff } from './rewards.js';
@@ -317,7 +317,8 @@ class Store {
     const now = this.now();
     const st = rowState(row, events, now, zone);
     if (!st.started) return stop({ status: 'rejected', reason: 'This row hasn’t started yet.' });
-    const logs = liveLogs(events, rowId, st.rev.revision, st.period.key).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+    // Logs and extras together: the last one logged is the one "Remove last log" takes back.
+    const logs = liveEntries(events, rowId, st.rev.revision, st.period.key);
     if (!logs.length) return stop({ status: 'rejected', reason: 'There is nothing logged in this period.' });
     // The same total can hide a different set of logs (another tab undid one tick and made
     // another), so the caller also says which log it showed as the last one and how many
@@ -340,8 +341,9 @@ class Store {
     const undo = await req(kv.get('undo'));
     if (undo && targets.some(x => x.id === undo.eventId)) kv.delete('undo');
     await finished(t);
-    const removed = targets.reduce((s, x) => s + x.amount, 0);
-    return { status: 'committed', kind, logs: targets.length, before: st.total, after: st.total - removed };
+    const removed = targets.filter(x => x.type === 'log').reduce((s, x) => s + x.amount, 0);
+    const removedExtra = targets.filter(x => x.type === 'extra').reduce((s, x) => s + x.amount, 0);
+    return { status: 'committed', kind, logs: targets.length, before: st.total, after: st.total - removed, extraAfter: (st.extra || 0) - removedExtra };
   }
 
   /**
@@ -816,6 +818,50 @@ class Store {
     }
     await finished(t);
     return { status: 'committed', event, total: st.total + amount, next };
+  }
+
+  /**
+   * Logs an amount past a reached goal (an "extra"). The goal's own total does not change. The
+   * check and the save are one write; actionId is made once per tap, so a replay or a second
+   * tab cannot log it twice, and an extra is only accepted while the goal is reached.
+   */
+  async commitExtra({ actionId, rowId, revision, periodKey, amount }) {
+    const t = this.db.transaction(['rows', 'events', 'kv'], 'readwrite');
+    const evStore = t.objectStore('events');
+    const kv = t.objectStore('kv');
+    const existing = await req(evStore.get(actionId));
+    const row = await req(t.objectStore('rows').get(rowId));
+    const events = await req(evStore.index('rowId').getAll(rowId));
+    const zone = await this.#zone(kv);
+    const now = this.now();
+    const st = row ? rowState(row, events, now, zone) : null;
+    const reject = reason => { t.abort(); return finished(t).catch(() => {}).then(() => ({ status: 'rejected', reason, total: st ? st.total : 0, extra: st ? st.extra || 0 : 0 })); };
+    if (existing) {
+      if (existing.type === 'extra' && existing.rowId === rowId && existing.revision === revision && existing.amount === amount) {
+        t.abort(); await finished(t).catch(() => {});
+        return { status: 'replay', event: existing, total: st ? st.total : 0, extra: st ? st.extra || 0 : 0 };
+      }
+      return reject('That action was already used for something else.');
+    }
+    if (!row) return reject('That row no longer exists.');
+    if (row.archived) return reject('This row is archived. Restore it to log.');
+    if (row.paused) return reject('This row is paused. Resume it to log.');
+    if (!st.started) return reject('This row hasn’t started yet.');
+    if (st.rev.revision !== revision) return reject('This row’s goal changed. The board has been refreshed.');
+    if (periodKey !== undefined && st.period.key !== periodKey) return reject('A new period has started. The board has been refreshed.');
+    if (!takesExtra(row, st.rule)) return reject('This row can’t take extras.');
+    if (!st.reached) return reject('The goal isn’t reached yet, so this isn’t an extra. The board has been refreshed.');
+    const problem = checkExtraAmount(amount);
+    if (problem) return reject(problem);
+    const seq = await this.#nextSeq(kv);
+    const event = {
+      id: actionId, type: 'extra', seq, rowId, revision, amount, unit: st.rule.unit,
+      at: new Date(now).toISOString(), atMs: now, boardDate: localDate(now, zone), periodKey: st.period.key,
+    };
+    evStore.add(event);
+    kv.put({ eventId: event.id, rowId, revision, periodKey: st.period.key }, 'undo');
+    await finished(t);
+    return { status: 'committed', event, total: st.total, extra: (st.extra || 0) + amount };
   }
 
   /**

@@ -151,6 +151,34 @@ export function liveLogs(events, rowId, revision, periodKey, undone = undoneIds(
     && (periodKey === undefined || (e.periodKey || 'once:' + e.revision) === periodKey) && !undone.has(e.id));
 }
 
+// ---------- logging past the goal ----------
+// Once a count row has reached its goal, further logs are "extras": entries of their own kind
+// (type 'extra'). They show in the card, History, Review, charts and bests. They are not part
+// of the goal's total, so the goal is never "more than reached", and they earn no gems, no
+// Today's-three credit and no picture squares (EXTRA_EARNS_GEMS, the one place to change that).
+export const EXTRA_EARNS_GEMS = false;
+export const MAX_EXTRA = 10000;
+/** Rows that can take extras: rows counted in amounts. Not to-dos, checklists, once-a-day or one-time rows. */
+export function takesExtra(row, rule) {
+  const r = normalizeRule(rule);
+  return !row.todo && !isChecklist(r) && r.counting !== 'distinct-day' && r.period !== 'once';
+}
+/** Live (not undone) extras for one row revision, optionally one period. */
+export function liveExtras(events, rowId, revision, periodKey, undone = undoneIds(events)) {
+  return events.filter(e => e.type === 'extra' && e.rowId === rowId && e.revision === revision
+    && (periodKey === undefined || e.periodKey === periodKey) && !undone.has(e.id));
+}
+/** Logs and extras together, oldest first: what "Remove last log" and "Reset to zero" work on. */
+export function liveEntries(events, rowId, revision, periodKey, undone = undoneIds(events)) {
+  return [...liveLogs(events, rowId, revision, periodKey, undone), ...liveExtras(events, rowId, revision, periodKey, undone)].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+}
+/** Why an extra amount is not allowed, or null when it is. */
+export function checkExtraAmount(amount) {
+  if (!isPosInt(amount)) return 'Enter a whole number above zero.';
+  if (amount > MAX_EXTRA) return `That is more than can be logged at once (${MAX_EXTRA}).`;
+  return null;
+}
+
 export function totalFor(events, rowId, revision, periodKey) {
   return liveLogs(events, rowId, revision, periodKey).reduce((sum, e) => sum + e.amount, 0);
 }
@@ -198,9 +226,11 @@ export function explainRule(input) {
   return `${each}. Goal: ${goal} ${unitWord(rule.unit, goal)}${when}.`;
 }
 
-export function progressText(total, rule) {
+export function progressText(total, rule, extra = 0) {
   const goal = goalOf(rule);
   const left = goal - total;
+  // Past the goal: "60 of 50 reps · +10 extra".
+  if (extra > 0 && left <= 0) return `${total + extra} of ${goal} ${unitWord(rule.unit, goal)} · +${extra} extra`;
   const base = isChecklist(rule) ? `${total} of ${goal} done` : `${total} of ${goal} ${unitWord(rule.unit, goal)}`;
   return left > 0 ? `${base} · ${left} left` : `${base} · Goal reached`;
 }
@@ -299,8 +329,10 @@ export function rowState(row, events, now, zone, undone = undoneIds(events)) {
       ? `Only ${daysLeft} ${unitWord('days', daysLeft)} left this ${periodNoun(rule.period)} · resets ${dateLabel(period.endDate, zone)}`
       : `Resets ${dateLabel(period.endDate, zone)}`;
   }
+  const canExtra = reached && !row.archived && !row.paused && takesExtra(row, rule);
+  const extra = takesExtra(row, rule) ? liveExtras(events, row.id, rev.revision, period.key, undone).reduce((s, e) => s + e.amount, 0) : 0;
   const out = {
-    row, rev, rule, pending, started: true, period, total, goal, left,
+    row, rev, rule, pending, started: true, period, total, goal, left, extra, canExtra,
     // A checklist fills the bead of each item that is done (in any order); other rows fill from the left.
     items, nextItem: items ? items.find(i => !i.done) || null : null, unnamed,
     fills: items ? checklistFills(items, unnamed) : beadFill(total, rule),
@@ -456,8 +488,10 @@ export function rowWeekReview(row, events, weekStart, today, zone, undone = undo
     const s = startOfDate(d, zone), e = startOfDate(addDays(d, 1), zone);
     return (row.pauses || []).some(p => p.from < e && (p.to === null || p.to === undefined || p.to > s));
   };
+  // Extras are part of what was done that day, though never part of the goal's own count.
+  const extras = events.filter(e => e.type === 'extra' && e.rowId === row.id && !undone.has(e.id));
   const strip = days.map(d => {
-    const amount = live.filter(e => dateOf(e) === d).reduce((s, e) => s + e.amount, 0);
+    const amount = [...live, ...extras].filter(e => dateOf(e) === d).reduce((s, e) => s + e.amount, 0);
     return { date: d, amount, future: d > today, before: d < created || d < started, paused: amount === 0 && pausedOn(d), reached: null };
   });
   const ref = revisionAt(row, startOfDate(addDays(refDate, 1), zone) - 1);
