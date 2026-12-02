@@ -94,7 +94,7 @@ export function readBackup(text, channel = CHANNEL) {
   // preview copy keeps to its own files: each side refuses the other's.
   const fromPreview = raw.channel === 'preview' || !!(raw.kv && typeof raw.kv === 'object' && raw.kv.settings && raw.kv.settings.sample === true);
   if (channel !== 'preview' && fromPreview) return fail('This file is from the preview copy with sample data. It can’t replace your real board.');
-  if (channel === 'preview' && raw.channel !== 'preview') return fail('This file is from the real app. The preview copy keeps to its own sample data, so it can’t be loaded here.');
+  if (channel === 'preview' && raw.channel !== 'preview' && !fromPreview) return fail('This file is from the real app. The preview copy keeps to its own sample data, so it can’t be loaded here.');
   if (!Array.isArray(raw.rows) || !Array.isArray(raw.events)) return fail('The backup is missing its rows or logs.');
   const kv = raw.kv && typeof raw.kv === 'object' ? raw.kv : {};
   if (!isValidZone(kv.zone)) problems.push('The backup has no valid board time zone.');

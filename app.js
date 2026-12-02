@@ -26,7 +26,7 @@ import {
 } from './rewards.js';
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
 
-export const APP_VERSION = 'm4.0-2026-12-02.4';
+export const APP_VERSION = 'm4.0-2026-12-02.5';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -188,9 +188,9 @@ function render() {
 const FIRST_CHOICES = [
   { key: 'stronger', title: 'Get stronger', sub: 'Push-ups, squats and friends', art: 'strength' },
   { key: 'movement', title: 'Move more', sub: 'Walking, stretching, steps', art: 'moving' },
-  { key: 'skincare', title: 'A daily routine', sub: 'Morning and evening checklists', art: 'skincare' },
+  { key: 'skincare', title: 'Skincare routine', sub: 'Morning and evening checklists', art: 'skincare' },
   { key: 'household', title: 'Home jobs', sub: 'Laundry, cleaning, the weekly round', art: 'household' },
-  { key: 'appointments', title: 'Appointments', sub: 'Dentist, haircut and other visits', art: 'appointments' },
+  { key: 'appointments', title: 'Appointments', sub: 'Haircut, oil change and other visits', art: 'appointments' },
   { key: 'todos', title: 'Just a to-do list', sub: 'Quick things to remember', art: 'todos' },
 ];
 
@@ -590,7 +590,10 @@ async function undoTomorrow() {
   if (back === undefined) return;
   ui.notice = back ? `${back.name} is back in today’s to-dos.` : 'That move can no longer be undone.';
   announce(ui.notice);
+  // Land at the top of Focus, where the new rows are.
+  ui.view = 'focus';
   await reload();
+  window.scrollTo(0, 0);
 }
 
 /** Send a to-do to someone as plain text with a link. One-way: nothing is synced back. */
@@ -875,8 +878,9 @@ function renderPacks() {
       const id = 'pack-date-' + v.pack.items.indexOf(it);
       const date = h('input', { type: 'date', id, 'data-date': it.name, value: v.dates[it.name] || '', min: today });
       const set = () => { v.dates[it.name] = date.value; };
-      date.addEventListener('input', set); date.addEventListener('change', set);
-      item.append(h('div', { class: 'pack-date' }, h('label', { for: id, text: 'Next date (optional)' }), date));
+      // The Add button counts this to-do once it has a date, so the sheet is redrawn when one is picked.
+      date.addEventListener('input', set); date.addEventListener('change', () => { set(); renderPacks(); });
+      item.append(h('div', { class: 'pack-date' }, h('label', { for: id, text: !it.needDate ? 'Next date (optional)' : v.dates[it.name] ? 'Next date' : 'Next date: pick one to add this' }), date));
     }
     kids.push(item);
   }
@@ -913,7 +917,10 @@ async function addPackNow() {
     + (fun('routines') ? '' : routinesOffNote(res.routines.length))
     + (added ? ' Change or remove any of them whenever you like.' : '');
   announce(ui.notice);
+  // Land at the top of Focus, where the new rows are.
+  ui.view = 'focus';
   await reload();
+  window.scrollTo(0, 0);
 }
 
 // ---------- preview copy: a sample board ----------
@@ -1193,6 +1200,9 @@ function noticeToast() {
   const left = ui.noticeUntil - performance.now();
   // One message at a time: while the big celebration is up, it says it all.
   n.classList.toggle('toast-gone', left <= 0 || !$('celebrate').hidden);
+  // It sits at the bottom with the Undo bar, as one group: just above the bar while the bar is up.
+  const bar = $('undo-bar');
+  n.dataset.above = !bar.hidden && !bar.classList.contains('mini') ? 'bar' : !bar.hidden ? 'pill' : 'none';
   if (left > 0) noticeToast.timer = setTimeout(noticeToast, left + 30);
 }
 
@@ -1576,7 +1586,9 @@ function rowCard(st, peers) {
     'data-few': !st.items && (simple || distinct) && st.fills.length <= 5 ? 'true' : null, 'data-just-done': ui.justDone && ui.justDone.rowId === row.id ? 'true' : null },
     h('div', { class: 'row-head' }, h('p', { class: 'row-name', text: row.name }), h('span', { class: 'row-sched', text: schedule })),
     row.pinned ? h('p', { class: 'pin-tag', 'data-pinned': 'true', text: 'Pinned' }) : null,
-    h('p', { class: 'row-progress' + (st.reached ? ' done' : ''), 'data-progress': String(total), text: progressText(total, rule) }),
+    // The count so far is the big number on the card; the sentence around it is unchanged.
+    (() => { const txt = progressText(total, rule), lead = String(total) + ' ';
+      return h('p', { class: 'row-progress' + (st.reached ? ' done' : ''), 'data-progress': String(total) }, txt.startsWith(lead) ? [h('b', { class: 'big-num', text: String(total) }), txt.slice(lead.length - 1)] : txt); })(),
     st.note ? h('p', { class: 'row-status' + (plainReset ? ' reset-note' : ''), 'data-status': st.status, text: st.note }) : null,
     st.pending ? h('p', { class: 'row-pending', text: `New goal from ${dateLabel(localDate(st.pending.effectiveFrom, state.zone), state.zone)}: ${ruleSummary(st.pending.rule)}` }) : null,
     row.category === 'Workouts' ? (() => {
@@ -1667,6 +1679,7 @@ function renderUndo() {
   bar.classList.toggle('mini', mini);
   if (mini) { btn.textContent = 'Undo last'; btn.setAttribute('aria-label', 'Undo the last log'); }
   else { btn.textContent = 'Undo'; btn.removeAttribute('aria-label'); renderUndo.timer = setTimeout(renderUndo, left + 40); }
+  noticeToast();
   $('undo-text').textContent = row.todo ? `Done: ${row.name}.`
     : target.item !== undefined ? `Ticked ${itemNameOf(target, row)} on ${row.name}.`
       : `Logged ${target.amount} ${unitWord(target.unit, target.amount)} to ${row.name}.`;

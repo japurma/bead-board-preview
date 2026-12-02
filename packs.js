@@ -97,16 +97,16 @@ export const PACKS = [
     row('Call a friend or family member', 'Habits', rule(1, 1, 'times', 'week')),
   ] },
   { key: 'checkups', name: 'Health checkups', about: 'Each comes back after you mark it done. Common timings, not medical advice. Ask your doctor what’s right for you.', items: [
-    todo('Dentist', 26, 'weeks', { askDate: true }),
-    todo('Annual checkup', 52, 'weeks', { askDate: true }),
-    todo('Skin check', 52, 'weeks', { askDate: true, on: false }),
-    todo('Eye exam', 52, 'weeks', { askDate: true, on: false }),
+    todo('Dentist', 26, 'weeks', { askDate: true, needDate: true }),
+    todo('Annual checkup', 52, 'weeks', { askDate: true, needDate: true }),
+    todo('Skin check', 52, 'weeks', { askDate: true, needDate: true, on: false }),
+    todo('Eye exam', 52, 'weeks', { askDate: true, needDate: true, on: false }),
   ] },
   { key: 'appointments', name: 'Repeating appointments', about: 'Each comes back after you mark it done. Add the next date if you know it.', items: [
-    todo('Haircut', 6, 'weeks', { askDate: true }),
-    todo('Oil change', 26, 'weeks', { askDate: true }),
-    todo('Vehicle registration or inspection', 52, 'weeks', { askDate: true, on: false }),
-    todo('Vet visit', 52, 'weeks', { askDate: true, on: false }),
+    todo('Haircut', 6, 'weeks', { askDate: true, needDate: true }),
+    todo('Oil change', 26, 'weeks', { askDate: true, needDate: true }),
+    todo('Vehicle registration or inspection', 52, 'weeks', { askDate: true, needDate: true, on: false }),
+    todo('Vet visit', 52, 'weeks', { askDate: true, needDate: true, on: false }),
   ] },
 ];
 
@@ -203,7 +203,9 @@ export function packSelection(pack, level, ticked, dates, have) {
   const want = it => ticked.has(`${it.kind}:${it.name}`) && !isOnBoard(it, have);
   return {
     rows: pack.items.filter(it => it.kind === 'row' && want(it)).map(it => ({ name: it.name, category: it.category, subgroup: it.subgroup || null, rule: itemRule(it, level) })),
-    todos: pack.items.filter(it => it.kind === 'todo' && want(it)).map(it => ({ name: it.name, repeat: { ...it.repeat }, due: dates && dates[it.name] ? { date: dates[it.name], time: null } : null })),
+    // A visit (dentist, haircut) is added once its next date is picked: without one it would sit in
+    // today's list and look due now. Home jobs may stay undated.
+    todos: pack.items.filter(it => it.kind === 'todo' && want(it) && (!it.needDate || (dates && dates[it.name]))).map(it => ({ name: it.name, repeat: { ...it.repeat }, due: dates && dates[it.name] ? { date: dates[it.name], time: null } : null })),
     routines: pack.items.filter(it => it.kind === 'routine' && want(it)).map(it => ({ name: it.name, rowNames: [...it.rowNames] })),
   };
 }
