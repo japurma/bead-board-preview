@@ -1,10 +1,21 @@
 'use strict';
-// Bead Board service worker: cache the app shell so the board opens offline.
-// Bump CACHE with every release so phones pick up the new files.
-const CACHE = 'bead-board-m3.9-2026-12-02.5';
+// Service worker: caches the app shell so the board opens offline.
+// Bump VERSION with every release so phones pick up the new files.
+//
+// CHANNEL matches channel.js. The preview copy of the app has caches of its own
+// ("gemlet-preview-…"), and each channel only ever reads and deletes caches with its own
+// prefix, so a preview build cannot touch the real app's offline files (or the other way
+// round) even when both are served from the same web address.
+const CHANNEL = 'production';
+const VERSION = 'm4.0-2026-12-02.4';
+const PREFIX = CHANNEL === 'preview' ? 'gemlet-preview-' : 'bead-board-';
+const CACHE = PREFIX + VERSION;
 const SHELL = [
-  './', './index.html', './styles.css', './app.js', './model.js', './calendar.js', './store.js', './templates.js', './backup.js', './rewards.js', './extras.js', './ics.js', './todos.js', './packs.js',
+  './', './index.html', './styles.css', './cozy.css', './app.js', './model.js', './calendar.js', './store.js', './templates.js', './backup.js', './rewards.js', './extras.js', './ics.js', './todos.js', './packs.js', './pictures.js',
+  './channel.js', './words.js', './sample.js',
   './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
+  // Art for the new look (made by tools/make-art.cjs).
+  './art/badge-beads-250.webp', './art/badge-beads-50.webp', './art/badge-comeback.webp', './art/badge-days-30.webp', './art/badge-days-7.webp', './art/badge-first-log.webp', './art/badge-goal-1.webp', './art/badge-goal-10.webp', './art/badge-goal-50.webp', './art/badge-jar-1.webp', './art/badge-locked.webp', './art/badge-logs-10.webp', './art/badge-logs-100.webp', './art/badge-week-1.webp', './art/badge-week-4.webp', './art/empty-alldone.webp', './art/empty-board.webp', './art/jar-back.webp', './art/jar-front.webp', './art/jar-small-amber.webp', './art/jar-small-blue.webp', './art/jar-small-empty.webp', './art/jar-small-green.webp', './art/jar-small-rose.webp', './art/jar-small-teal.webp', './art/jar-small-violet.webp', './art/lantern-lit.webp', './art/lantern-rest.webp', './art/lantern-unlit.webp', './art/room-day.webp', './art/room-evening.webp', './art/shelf.webp', './art/sky-day.webp', './art/sky-evening.webp', './art/spot-apartment.webp', './art/spot-appointments.webp', './art/spot-blank.webp', './art/spot-calm.webp', './art/spot-checkups.webp', './art/spot-filters.webp', './art/spot-healthbasics.webp', './art/spot-home.webp', './art/spot-house.webp', './art/spot-household.webp', './art/spot-moving.webp', './art/spot-skincare.webp', './art/spot-strength.webp', './art/spot-todos.webp',
 ];
 
 self.addEventListener('install', event => event.waitUntil(
@@ -14,7 +25,7 @@ self.addEventListener('install', event => event.waitUntil(
 
 self.addEventListener('activate', event => event.waitUntil(
   caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k.startsWith('bead-board-') && k !== CACHE).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys.filter(k => k.startsWith(PREFIX) && k !== CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim())));
 
 self.addEventListener('fetch', event => {

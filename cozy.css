@@ -1,0 +1,405 @@
+/* The Cozy look (look C): an evening room in dark mode, soft lilac dusk in light mode.
+   Everything is scoped to html[data-look="cozy"], so the earlier looks are untouched.
+   html[data-mode] is the light or dark actually in use (set by the app from the Colors
+   setting and the phone). All of it is drawn in CSS; no image files. */
+
+:root[data-look="cozy"] {
+  --gold-1: #ffe7a6; --gold-2: #f2b545; --gold-3: #d98f22; --gold-ink: #3a2306; --gold-edge: #8a5510;
+  --head-font: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  /* gem colours: light / mid / dark */
+  --rose-l: #ffd0e6; --rose-m: #e64f9a; --rose-d: #7d1a4c;
+  --violet-l: #e0d0ff; --violet-m: #7c52e6; --violet-d: #3a1a8a;
+  --teal-l: #b4f3e8; --teal-m: #17a596; --teal-d: #0a544c;
+  --amber-l: #ffe4a6; --amber-m: #f2a51f; --amber-d: #87500a;
+  --blue-l: #c2e1ff; --blue-m: #3b8bea; --blue-d: #153f78;
+  --green-l: #cdf5b9; --green-m: #4db63d; --green-d: #1f5e19;
+  --gem-l: var(--violet-l); --gem-m: var(--violet-m); --gem-d: var(--violet-d);
+}
+/* Evening (dark) */
+:root[data-look="cozy"][data-mode="dark"] {
+  color-scheme: dark;
+  --ink: #fff6ea; --muted: #d3c6ea; --bg: #2e2262; --card: #2f2468; --line: rgba(255, 255, 255, .18);
+  --accent: #ffcf6b; --accent-ink: #3a2306; --accent-soft: rgba(255, 215, 127, .16); --ok: #9ff5c8; --error: #ffb9b9;
+  --bead-empty: #3d3078; --panel: rgba(255, 255, 255, .09); --field: rgba(0, 0, 0, .25);
+  --glass: linear-gradient(160deg, rgba(255, 255, 255, .13), rgba(255, 255, 255, .05));
+  --card-edge: 0 10px 30px rgba(0, 0, 0, .25);
+  --tray: radial-gradient(80% 120% at 50% 100%, rgba(255, 200, 120, .12), rgba(0, 0, 0, .28));
+  --tray-in: inset 0 2px 8px rgba(0, 0, 0, .4);
+  --bar: #140c2c;
+  --sheet: #2a1d5a; --toast: rgba(12, 8, 30, .95); --toast-ink: #fff6ea;
+  --page:
+    url(art/sky-evening.webp) center top / cover no-repeat,
+    radial-gradient(1.5px 1.5px at 40px 60px, #fff 50%, transparent 51%), radial-gradient(1px 1px at 120px 30px, #fff 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 300px 80px, #fff 50%, transparent 51%), radial-gradient(1px 1px at 350px 140px, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 210px 110px, #fff 50%, transparent 51%), radial-gradient(1.5px 1.5px at 80px 170px, #ffe9b0 50%, transparent 51%),
+    radial-gradient(60% 40% at 80% 100%, rgba(255, 150, 120, .25), transparent),
+    linear-gradient(180deg, #1b1442 0%, #2e2262 45%, #553479 80%, #6e3c78 100%);
+}
+/* Day (light): D3 soft lilac dusk */
+:root[data-look="cozy"][data-mode="light"] {
+  color-scheme: light;
+  --ink: #26144a; --muted: #54427e; --bg: #d3c0f4; --card: #f8f3ff; --line: rgba(90, 60, 160, .3);
+  --accent: #5a2fc2; --accent-ink: #ffffff; --accent-soft: rgba(124, 82, 230, .14); --ok: #17603c; --error: #a11a1a;
+  --bead-empty: #e3d8f8; --panel: rgba(255, 255, 255, .85); --field: rgba(255, 255, 255, .88);
+  --glass: linear-gradient(160deg, rgba(255, 255, 255, .92), rgba(250, 244, 255, .82));
+  --card-edge: 0 3px 0 #b39ae6, 0 12px 26px rgba(70, 40, 140, .24);
+  --tray: radial-gradient(80% 120% at 50% 100%, rgba(255, 200, 150, .25), rgba(90, 60, 160, .14));
+  --tray-in: inset 0 2px 6px rgba(70, 40, 140, .22);
+  --bar: #ffffff;
+  --sheet: #f6f0ff; --toast: #26144a; --toast-ink: #fff6ea;
+  --page:
+    url(art/sky-day.webp) center top / cover no-repeat,
+    radial-gradient(1.5px 1.5px at 50px 70px, #fff 50%, transparent 51%), radial-gradient(1.5px 1.5px at 320px 60px, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 210px 120px, #fff 50%, transparent 51%),
+    radial-gradient(60% 30% at 80% 100%, rgba(255, 170, 200, .45), transparent),
+    linear-gradient(180deg, #b9a0ec 0%, #d3c0f4 40%, #efd9f1 100%);
+}
+
+/* ---------- page, heading, tabs ---------- */
+:root[data-look="cozy"] { background: var(--bg); }
+:root[data-look="cozy"] body {
+  background: var(--page); background-attachment: fixed; min-height: 100dvh;
+  padding: env(safe-area-inset-top) 14px calc(170px + env(safe-area-inset-bottom));
+}
+:root[data-look="cozy"] .top { padding: 14px 4px 10px; align-items: center; }
+:root[data-look="cozy"] .head-text { min-width: 0; flex: 1 1 auto; }
+:root[data-look="cozy"] h1 { font-family: var(--head-font); font-size: 1.85rem; font-weight: 800; line-height: 1.1; }
+:root[data-look="cozy"][data-mode="dark"] h1 { text-shadow: 0 0 18px rgba(255, 207, 107, .35); }
+:root[data-look="cozy"][data-mode="light"] h1 { text-shadow: 0 0 18px rgba(255, 255, 255, .7); }
+.head-sub { margin: 3px 0 0; font-size: .9rem; color: var(--muted); }
+:root[data-look="cozy"][data-mode="light"] .head-sub { color: #3e2b6b; }
+.moon { display: none; }
+:root[data-look="cozy"] .moon:not([hidden]) {
+  display: flex; flex: none; width: 54px; height: 54px; border-radius: 50%; align-items: center; justify-content: center; text-align: center;
+  font-weight: 800; font-size: .78rem; line-height: 1.05; color: #5a3a08;
+  background: radial-gradient(circle at 40% 35%, #fff8dc, #ffd98a 55%, #e0a640); box-shadow: 0 0 24px rgba(255, 210, 120, .6);
+}
+:root[data-look="cozy"] h2 { font-family: var(--head-font); font-weight: 800; }
+:root[data-look="cozy"] h3 { color: var(--muted); }
+
+.tab i { display: none; }
+:root[data-look="cozy"] .tabs {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; margin: 0; gap: 0; justify-content: space-around;
+  padding: 8px 8px calc(10px + env(safe-area-inset-bottom)); background: var(--bar); border-top: 1px solid var(--line);
+}
+:root[data-look="cozy"] .tab {
+  flex: 1 1 0; max-width: 110px; min-height: 52px; border: 0; background: transparent; color: var(--muted); border-radius: 12px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: .78rem; font-weight: 700;
+}
+:root[data-look="cozy"] .tab i { display: block; width: 18px; height: 18px; transform: rotate(45deg); border-radius: 4px; background: #8173ad; }
+:root[data-look="cozy"][data-mode="dark"] .tab i { background: #55477f; }
+:root[data-look="cozy"] .tab[aria-pressed="true"] { background: transparent; color: var(--accent); }
+:root[data-look="cozy"][data-mode="light"] .tab[aria-pressed="true"] { color: #8a4f00; }
+:root[data-look="cozy"] .tab[aria-pressed="true"] i { background: linear-gradient(135deg, #fff3c4, #ffb94a); box-shadow: 0 0 12px rgba(255, 200, 90, .8); }
+:root:not([data-look="cozy"]) .tab-settings { display: none; }
+:root[data-look="cozy"] .foot { margin-top: 18px; color: var(--muted); }
+
+/* ---------- buttons, fields ---------- */
+:root[data-look="cozy"] .btn {
+  border: 0; border-radius: 16px; min-height: 50px; font-weight: 800; color: var(--gold-ink);
+  background: linear-gradient(var(--gold-1), var(--gold-2) 60%, var(--gold-3)); box-shadow: 0 3px 0 var(--gold-edge), 0 0 18px rgba(255, 200, 90, .3);
+}
+:root[data-look="cozy"] .btn-light { background: var(--panel); border: 1px solid var(--line); color: var(--ink); box-shadow: none; font-weight: 700; }
+:root[data-look="cozy"] .btn:disabled { box-shadow: none; }
+:root[data-look="cozy"] .btn-big { font-size: 1.1rem; }
+:root[data-look="cozy"] .link-btn { color: var(--accent); font-weight: 700; }
+:root[data-look="cozy"] input, :root[data-look="cozy"] select, :root[data-look="cozy"] textarea {
+  background: var(--field); border: 1px solid var(--line); border-radius: 16px; color: var(--ink); min-height: 50px;
+}
+:root[data-look="cozy"] input::placeholder { color: var(--muted); opacity: .9; }
+:root[data-look="cozy"] select option { background: var(--sheet); color: var(--ink); }
+
+/* ---------- one Filter button, with what is active beside it (every look) ---------- */
+.f-bar { display: flex; align-items: center; gap: 10px; margin: 6px 0 8px; }
+.f-bar[hidden] { display: none; }
+.f-active { color: var(--muted); font-size: .95rem; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.chip {
+  flex: none; min-height: 48px; padding: 0 18px; border-radius: 24px; font: inherit; font-size: .95rem; font-weight: 700; white-space: nowrap; cursor: pointer;
+  background: var(--panel, var(--card)); border: 1px solid var(--line); color: var(--ink); touch-action: manipulation;
+}
+.chip::after { content: " ▾"; }
+.chip[aria-expanded="true"]::after { content: " ▴"; }
+.chip:focus-visible { outline: 3px solid #e0a100; outline-offset: 2px; }
+.focus-controls { margin-bottom: 8px; }
+
+/* ---------- Undo, once its bar has stepped aside: a small chip in the heading ---------- */
+.top { flex-wrap: wrap; }
+
+/* ---------- Done today, and a row that has just reached its goal ---------- */
+#done-today .group-toggle { font-size: 1rem; margin-top: 6px; }
+.row-card[data-just-done] { outline: 2px solid var(--ok); outline-offset: 1px; }
+
+/* ---------- cards ---------- */
+:root[data-look="cozy"] .row-card, :root[data-look="cozy"] .card, :root[data-look="cozy"] .review-card, :root[data-look="cozy"] .reward-block,
+:root[data-look="cozy"] .three, :root[data-look="cozy"] .routine, :root[data-look="cozy"] .todo-card {
+  background: var(--glass); border: 1px solid var(--line); border-radius: 22px; box-shadow: var(--card-edge); backdrop-filter: blur(2px);
+}
+:root[data-look="cozy"][data-mode="light"] .row-card, :root[data-look="cozy"][data-mode="light"] .card, :root[data-look="cozy"][data-mode="light"] .review-card,
+:root[data-look="cozy"][data-mode="light"] .reward-block, :root[data-look="cozy"][data-mode="light"] .three, :root[data-look="cozy"][data-mode="light"] .routine,
+:root[data-look="cozy"][data-mode="light"] .todo-card { border-color: #c4aef0; }
+:root[data-look="cozy"] .row-card { padding: 12px 14px 14px; margin: 0 0 12px; }
+:root[data-look="cozy"] .row-name { font-family: var(--head-font); font-size: 1.35rem; font-weight: 800; }
+:root[data-look="cozy"] .row-sched, :root[data-look="cozy"] .row-status { font-size: .9rem; }
+:root[data-look="cozy"] .row-progress { color: var(--muted); font-size: 1rem; }
+:root[data-look="cozy"] .row-progress.done { color: var(--ok); }
+:root[data-look="cozy"] .row-status[data-status="waiting"], :root[data-look="cozy"] .row-status[data-status="not-started"] { color: var(--accent); }
+:root[data-look="cozy"] .pin-tag { display: inline-block; font-size: .7rem; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: #3a2306; background: #ffcf6b; border-radius: 8px; padding: 2px 7px; margin: 2px 0; }
+:root[data-look="cozy"] .row-msg.note { color: var(--ok); }
+:root[data-look="cozy"] .notice { background: var(--accent-soft); border: 1px solid var(--line); border-radius: 16px; color: var(--ink); }
+/* Only the message line is a toast; other notices (the preview box, a moved to-do) stay in the page. */
+:root[data-look="cozy"] #notice { background: var(--toast); color: var(--toast-ink);
+  position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 12px; right: 12px; z-index: 9; margin: 0; pointer-events: none;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
+:root[data-look="cozy"] #notice.toast-gone { display: none; }
+.three li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.three .pick-log { min-height: 48px; padding: 6px 14px; white-space: nowrap; }
+:root[data-look="cozy"] .group-toggle { color: var(--ink); border-bottom-color: var(--line); font-family: var(--head-font); font-weight: 800; }
+:root[data-look="cozy"] .category > div > h3 { margin: 10px 4px 8px; font-size: .85rem; text-transform: uppercase; letter-spacing: .6px; }
+
+/* ---------- gems (the beads), drawn in CSS: an octagonal cut with a bright table, light
+   facets at the upper left, a sparkle, and a fill that rises from the bottom ---------- */
+:root[data-look="cozy"] .row-card[data-category="Workouts"] { --gem-l: var(--rose-l); --gem-m: var(--rose-m); --gem-d: var(--rose-d); }
+:root[data-look="cozy"] .row-card[data-category="Habits"] { --gem-l: var(--teal-l); --gem-m: var(--teal-m); --gem-d: var(--teal-d); }
+:root[data-look="cozy"] .row-card[data-category="Household"] { --gem-l: var(--amber-l); --gem-m: var(--amber-m); --gem-d: var(--amber-d); }
+:root[data-look="cozy"] .row-card[data-checklist] { --gem-l: var(--violet-l); --gem-m: var(--violet-m); --gem-d: var(--violet-d); }
+/* A chosen bead style recolours every row. */
+:root[data-look="cozy"][data-beads="sunrise"] .row-card, :root[data-look="cozy"][data-beads="summer"] .row-card { --gem-l: var(--amber-l); --gem-m: var(--amber-m); --gem-d: var(--amber-d); }
+:root[data-look="cozy"][data-beads="ocean"] .row-card { --gem-l: var(--teal-l); --gem-m: var(--teal-m); --gem-d: var(--teal-d); }
+:root[data-look="cozy"][data-beads="forest"] .row-card { --gem-l: var(--green-l); --gem-m: var(--green-m); --gem-d: var(--green-d); }
+:root[data-look="cozy"][data-beads="galaxy"] .row-card { --gem-l: var(--violet-l); --gem-m: var(--violet-m); --gem-d: var(--violet-d); }
+:root[data-look="cozy"][data-beads="winter"] .row-card { --gem-l: var(--blue-l); --gem-m: var(--blue-m); --gem-d: var(--blue-d); }
+:root[data-look="cozy"][data-beads="spring"] .row-card { --gem-l: var(--rose-l); --gem-m: var(--rose-m); --gem-d: var(--rose-d); }
+:root[data-look="cozy"][data-beads="autumn"] .row-card { --gem-l: #ffc2b5; --gem-m: #ef5a47; --gem-d: #8f2214; }
+
+:root[data-look="cozy"] .beads {
+  gap: 5px; padding: 8px 9px; border-radius: 16px; background: var(--tray); box-shadow: var(--tray-in);
+}
+:root[data-look="cozy"][data-mode="light"] .beads { border: 1px solid var(--line); }
+:root[data-look="cozy"] .bead {
+  width: 28px; height: 28px; border-width: 0; border-radius: 0; flex: none;
+  clip-path: polygon(29.3% 0, 70.7% 0, 100% 29.3%, 100% 70.7%, 70.7% 100%, 29.3% 100%, 0 70.7%, 0 29.3%);
+  background:
+    linear-gradient(to top, transparent calc(var(--fill) * 100%), var(--bead-empty) calc(var(--fill) * 100%)),
+    radial-gradient(circle at 31% 27%, #fff 0 6%, transparent 9%),
+    radial-gradient(circle at 44% 42%, #fff 0, var(--gem-l) 14%, var(--gem-m) 30%, transparent 31%),
+    conic-gradient(from -22.5deg, var(--gem-l) 0 45deg, var(--gem-m) 45deg 90deg, var(--gem-d) 90deg 225deg, var(--gem-m) 225deg 270deg, var(--gem-l) 270deg 360deg);
+}
+:root[data-look="cozy"] .beads-small { gap: 4px; padding: 4px 7px; }
+:root[data-look="cozy"] .beads-small .bead { width: 18px; height: 18px; }
+:root[data-look="cozy"] .items-toggle { color: var(--ink); }
+:root[data-look="cozy"] .item-chip { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 24px; }
+:root[data-look="cozy"] .item-chip[data-done="true"] { background: linear-gradient(var(--violet-l), var(--violet-m) 70%); color: #1c0a4a; border-color: var(--violet-m); }
+
+/* ---------- to-dos ---------- */
+:root[data-look="cozy"] .todo-card { border-left-width: 1px; border-radius: 18px; padding: 8px 10px; margin: 0 0 8px; }
+:root[data-look="cozy"] .todo-card .row-name { font-size: 1.05rem; font-family: inherit; font-weight: 700; }
+:root[data-look="cozy"] .todo-due { font-size: .82rem; }
+:root[data-look="cozy"] .todos h2, :root[data-look="cozy"] .quick h2, :root[data-look="cozy"] .three h2 { font-size: 1.12rem; margin: 6px 4px 8px; }
+:root[data-look="cozy"] .todo-add { margin: 0 0 10px; }
+
+/* ---------- review ---------- */
+/* Solid cell colours (not see-through), so the day letters keep their contrast in both modes. */
+:root[data-look="cozy"] .day { border-color: var(--line); border-radius: 10px; background: #3b2f78; color: var(--ink); }
+:root[data-look="cozy"][data-mode="light"] .day { background: #fbf8ff; }
+:root[data-look="cozy"] .day.hit { background: linear-gradient(#ffe39a, #f2b545); color: #3a2306; border-color: #ffe9b5; }
+:root[data-look="cozy"] .day.hit b { color: #5a3a08; }
+:root[data-look="cozy"] .review-card[data-state="complete"] .review-head { color: var(--ok); }
+:root[data-look="cozy"] .badge { border-color: var(--line); border-radius: 14px; background: var(--panel); }
+:root[data-look="cozy"] .badge.earned { background: var(--accent-soft); border-color: #f2b545; }
+:root[data-look="cozy"] .style-btn { background: var(--panel); border: 1px solid var(--line); color: var(--ink); border-radius: 14px; }
+:root[data-look="cozy"] .style-btn[aria-pressed="true"] { border: 2px solid #f2b545; }
+:root[data-look="cozy"] .week-nav h2 { font-size: 1rem; }
+
+/* ---------- dialogs, lists ---------- */
+:root[data-look="cozy"] dialog { background: var(--sheet); color: var(--ink); border: 1px solid var(--line); border-radius: 24px; }
+:root[data-look="cozy"] dialog::backdrop { background: rgba(10, 6, 26, .6); }
+:root[data-look="cozy"] .pick { background: var(--panel); border-color: var(--line); border-radius: 16px; color: var(--ink); }
+:root[data-look="cozy"] .preview { background: var(--accent-soft); border-radius: 14px; }
+:root[data-look="cozy"] .import-box { border-color: var(--line); border-radius: 16px; }
+:root[data-look="cozy"] .history-item { border-bottom-color: var(--line); }
+
+/* ---------- the Undo toast and the rest bar sit above the tab bar ---------- */
+:root[data-look="cozy"] .undo-bar {
+  bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 7; background: var(--toast); color: var(--toast-ink); border: 1px solid var(--line); border-radius: 18px;
+}
+:root[data-look="cozy"] .undo-bar .btn-light { background: transparent; border: 0; color: #ffcf6b; box-shadow: none; }
+:root[data-look="cozy"] .rest-bar { bottom: calc(150px + env(safe-area-inset-bottom)); background: linear-gradient(#9a72ee, #5530b8); color: #fff; border-radius: 18px; }
+:root[data-look="cozy"] .rest-bar .btn { background: transparent; border: 1px solid #fff; color: #fff; box-shadow: none; }
+:root[data-look="cozy"] .celebrate-box { background: linear-gradient(170deg, #4a2f86, #2a1b58); color: #fff6ea; border: 2px solid #ffd77f; border-radius: 28px;
+  box-shadow: 0 0 0 6px rgba(255, 215, 127, .18), 0 0 60px rgba(255, 200, 100, .45), 0 30px 60px rgba(0, 0, 0, .5); }
+
+/* ---------- preview copy ---------- */
+.preview-box { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.preview-box[hidden] { display: none; }
+.channel-mark { display: inline-block; margin-top: 6px; padding: 3px 10px; border-radius: 10px; font-weight: 800; background: #ffcf6b; color: #3a2306; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-look="cozy"] .row-card, :root[data-look="cozy"] .card { backdrop-filter: none; }
+}
+
+/* ---------- compact row cards: the name, then the gems beside the main button when there
+   are few of them, then one quiet line of progress. About 110 px for a simple row. ---------- */
+:root[data-look="cozy"] .row-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; padding: 10px 12px 10px; }
+:root[data-look="cozy"] .row-card > * { grid-column: 1 / -1; }
+:root[data-look="cozy"] .row-card > .row-head { margin: 0; }
+:root[data-look="cozy"] .row-card > .row-progress { order: 5; font-size: .9rem; margin: 0; }
+:root[data-look="cozy"] .row-card > .row-status, :root[data-look="cozy"] .row-card > .row-pending, :root[data-look="cozy"] .row-card > .row-sets { order: 6; font-size: .9rem; margin: 0; }
+:root[data-look="cozy"] .row-card > .pin-tag { order: 1; justify-self: start; }
+:root[data-look="cozy"] .row-card > .beads, :root[data-look="cozy"] .row-card > .checklist { order: 2; margin: 0; }
+:root[data-look="cozy"] .row-card > .row-actions { order: 3; flex-wrap: nowrap; justify-content: flex-end; gap: 6px; }
+:root[data-look="cozy"] .row-card > .exact, :root[data-look="cozy"] .row-card > .row-msg, :root[data-look="cozy"] .row-card > .row-more { order: 7; }
+:root[data-look="cozy"] .row-card[data-few] > .beads { grid-column: 1; justify-self: start; }
+:root[data-look="cozy"] .row-card[data-few] > .row-actions { grid-column: 2; }
+:root[data-look="cozy"] .row-card:not([data-few]) > .row-actions { justify-content: flex-start; }
+:root[data-look="cozy"] .row-name { font-size: 1.15rem; }
+:root[data-look="cozy"] .row-card .btn-big { font-size: 1rem; min-width: 0; padding: 8px 14px; }
+:root[data-look="cozy"] .row-card .row-actions .btn-light { padding: 8px 12px; font-size: .9rem; }
+/* The plain "Resets …" line is said once above the list, not on every card. */
+:root[data-look="cozy"] .row-status.reset-note { display: none; }
+:root[data-look="cozy"] .beads { padding: 6px 8px; }
+:root[data-look="cozy"] .bead { width: 27px; height: 27px; }
+
+/* ---------- Focus order: rows come first. The to-do box and open to-dos stay on top (they
+   are short); Coming up and the Done list follow the rows. Same in every look. ---------- */
+#focus:not([hidden]) { display: flex; flex-direction: column; }
+#focus > .todos { display: contents; }
+#focus > * { order: 5; }
+#focus .todo-add, #focus #todo-error, #focus #todo-moved { order: 1; }
+/* Rows come before the to-do list; the add box stays on top. */
+#focus #todos-title { order: 6; margin-top: 10px; }
+#focus #todo-list { order: 6; }
+#focus #routine-panel { order: 2; }
+#focus #f-bar, #focus #f-controls, #focus #reset-caption { order: 3; }
+#focus #focus-list { order: 4; }
+#focus #done-today { order: 5; }
+#focus #coming { order: 7; }
+#focus #done-box { order: 8; }
+#focus #quick { order: 9; }
+#focus #routines-bar { order: 10; }
+#focus #three { order: 11; }
+.reset-caption { margin: 0 2px 8px; }
+:root[data-look="cozy"] .beads { flex-wrap: nowrap; overflow: hidden; }
+:root[data-look="cozy"] .row-card:not([data-few]) > .beads { flex-wrap: wrap; }
+
+/* The compact checklist line: its dots shrink to fit, so ten always sit on one line. */
+:root[data-look="cozy"] .items-toggle .beads-small { flex-wrap: nowrap; min-width: 0; padding: 4px 7px; }
+:root[data-look="cozy"] .items-toggle .beads-small .bead { flex: 1 1 0; width: auto; height: auto; max-width: 18px; min-width: 0; aspect-ratio: 1; }
+
+/* The Undo pill (the bar after a few seconds): solid, so it reads over the rows. */
+:root[data-look="cozy"] .undo-bar.mini { background: transparent; border: 0; }
+:root[data-look="cozy"] .undo-bar.mini #undo { background: var(--toast); color: #ffcf6b; border: 1px solid var(--line); box-shadow: 0 6px 20px rgba(0, 0, 0, .4); }
+
+.tabs .tab, .btn, .chip, .link-btn { -webkit-tap-highlight-color: transparent; }
+
+/* ---------- the jar room (Review): room art, a shelf, the jar with drawn gems inside ---------- */
+.room { position: relative; aspect-ratio: 720 / 528; border-radius: 18px; overflow: hidden; margin: 4px 0 10px;
+  background: #3a2466 url(art/room-evening.webp) center / cover no-repeat; }
+:root[data-mode="light"] .room { background-color: #d8c6f3; background-image: url(art/room-day.webp); }
+.room-shelf { position: absolute; left: 0; right: 0; bottom: 0; aspect-ratio: 720 / 90; background: url(art/shelf.webp) center bottom / 100% auto no-repeat; }
+.jar-art { position: absolute; left: 50%; bottom: 8.5%; width: 40%; aspect-ratio: 300 / 360; transform: translateX(-50%); }
+.jar-layer { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.jar-gems { position: absolute; left: 13%; right: 13%; top: 30%; bottom: 7%; }
+.jgem { position: absolute; width: 14%; aspect-ratio: 1; --l: #ffd0e6; --m: #e64f9a; --d: #7d1a4c;
+  clip-path: polygon(29.3% 0, 70.7% 0, 100% 29.3%, 100% 70.7%, 70.7% 100%, 29.3% 100%, 0 70.7%, 0 29.3%);
+  background:
+    radial-gradient(circle at 31% 27%, #fff 0 7%, transparent 10%),
+    radial-gradient(circle at 44% 42%, #fff 0, var(--l) 14%, var(--m) 30%, transparent 31%),
+    conic-gradient(from -22.5deg, var(--l) 0 45deg, var(--m) 45deg 90deg, var(--d) 90deg 225deg, var(--m) 225deg 270deg, var(--l) 270deg 360deg); }
+.jgem[data-c="violet"] { --l: #e0d0ff; --m: #7c52e6; --d: #3a1a8a; }
+.jgem[data-c="teal"] { --l: #b4f3e8; --m: #17a596; --d: #0a544c; }
+.jgem[data-c="amber"] { --l: #ffe4a6; --m: #f2a51f; --d: #87500a; }
+.jgem[data-c="blue"] { --l: #c2e1ff; --m: #3b8bea; --d: #153f78; }
+.jgem[data-c="green"] { --l: #cdf5b9; --m: #4db63d; --d: #1f5e19; }
+.room-jars { position: absolute; left: 3%; right: 3%; bottom: 9.5%; display: flex; justify-content: space-between; align-items: flex-end; margin: 0; pointer-events: none; }
+.room-side { display: flex; gap: 2%; width: 27%; align-items: flex-end; }
+.room-right { justify-content: flex-end; }
+.jar-small { width: 31%; height: auto; display: block; }
+
+/* ---------- lanterns: one per week ---------- */
+.lanterns { display: flex; gap: 4px; justify-content: space-between; margin: 6px 0 8px; }
+.lantern { margin: 0; flex: 1 1 0; min-width: 0; text-align: center; }
+.lantern img { width: 100%; max-width: 52px; height: auto; display: block; margin: 0 auto; }
+.lantern figcaption { font-size: .78rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: clip; }
+.lantern[data-kind="lit"] img { filter: drop-shadow(0 0 10px rgba(255, 200, 100, .7)); }
+
+/* ---------- badges with their medallions ---------- */
+.badge-art { width: 72px; height: 72px; display: block; margin: 0 auto 4px; }
+.badge.locked .badge-art { opacity: .75; }
+
+/* ---------- bead pictures ---------- */
+.picture-canvas { display: block; width: 100%; max-width: 288px; height: auto; margin: 6px auto 8px; border-radius: 14px; padding: 6px; background: var(--tray, var(--bead-empty)); box-sizing: border-box; image-rendering: auto; }
+.picture-gallery { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.picture-thumb { width: 56px; height: 56px; border-radius: 8px; }
+
+/* ---------- compact to-dos: the Done button and title on one line, small pills under it ---------- */
+:root[data-look="cozy"] .todo-card { padding: 6px 8px; margin: 0 0 6px; }
+:root[data-look="cozy"] .todo-card [data-action="done"] { min-height: 48px; padding: 6px 14px; border-radius: 14px; }
+:root[data-look="cozy"] .todo-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin: 2px 0 0; }
+:root[data-look="cozy"] .todo-links .link-btn { text-decoration: none; min-height: 48px; padding: 0 12px; border-radius: 24px; font-size: .9rem; font-weight: 700;
+  color: var(--ink); background: var(--panel); border: 1px solid var(--line); display: inline-flex; align-items: center; }
+/* The small Add button in the heading. */
+:root[data-look="cozy"] #add-row { min-height: 48px; padding: 6px 14px; font-size: .95rem; box-shadow: none; }
+/* Brighter gems in the rows. */
+:root[data-look="cozy"][data-mode="dark"] .row-card .beads { box-shadow: var(--tray-in), 0 0 14px rgba(255, 190, 230, .10); }
+
+/* ---------- first screen: what do you want help with? ---------- */
+.choices[hidden], #setup-own[hidden] { display: none; }
+.choices-hero { display: block; width: 40%; max-width: 150px; height: auto; margin: -6px auto 4px; }
+.choice-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.choice { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; min-height: 148px; padding: 10px 8px 12px;
+  border-radius: 20px; border: 1px solid var(--line); background: var(--panel, var(--card)); color: var(--ink); font: inherit; cursor: pointer; touch-action: manipulation; }
+.choice img { width: 76px; height: 76px; display: block; }
+.choice strong { font-size: 1.05rem; line-height: 1.2; }
+.choice small { color: var(--muted); font-size: .85rem; line-height: 1.25; }
+.choice-more { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.choice-more .btn { width: 100%; }
+#setup-back { margin: 0 0 8px; min-height: 48px; }
+
+/* ---------- tap feel: a pressed button sinks a little (not when motion is reduced) ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-look="cozy"] .btn, :root[data-look="cozy"] .choice, :root[data-look="cozy"] .chip, :root[data-look="cozy"] .tab, :root[data-look="cozy"] .item-chip { transition: transform .08s ease, filter .08s ease; }
+  :root[data-look="cozy"] .btn:active:not(:disabled), :root[data-look="cozy"] .choice:active, :root[data-look="cozy"] .chip:active, :root[data-look="cozy"] .item-chip:active:not(:disabled) { transform: translateY(2px) scale(.97); filter: brightness(.95); }
+  :root[data-look="cozy"] .tab:active { transform: scale(.94); }
+}
+
+/* ---------- "everything ready is done" on Focus ---------- */
+.alldone { text-align: center; margin: 8px 0 14px; }
+.alldone img { display: block; width: 58%; max-width: 220px; height: auto; margin: 0 auto 4px; }
+.alldone p { margin: 0; font-weight: 700; }
+.preview-box { font-size: .92rem; padding: 8px 12px; }
+.preview-box .btn { min-height: 48px; padding: 6px 14px; }
+
+/* ---------- second audit and PM notes ---------- */
+/* The message sits under the heading, so the heading's buttons stay free. */
+:root[data-look="cozy"] #notice { top: calc(96px + env(safe-area-inset-top)); font-size: .95rem; padding: 8px 12px; }
+/* Empty gem slots are dashed outlines, so "how many are left" is plain to see. */
+:root[data-look="cozy"] .bead[data-fill="0"] { clip-path: none; background: transparent; border: 2px dashed rgba(255, 255, 255, .42); border-radius: 34%; box-sizing: border-box; }
+:root[data-look="cozy"][data-mode="light"] .bead[data-fill="0"] { border-color: rgba(90, 60, 160, .5); }
+/* Review opens on the room: jar, then lanterns, badges and the picture, then the week cards. */
+:root[data-look="cozy"] #review:not([hidden]) { display: flex; flex-direction: column; }
+:root[data-look="cozy"] #review > * { order: 3; }
+:root[data-look="cozy"] #review > #rewards { order: 1; display: flex; flex-direction: column; }
+:root[data-look="cozy"] #rewards > * { order: 6; }
+:root[data-look="cozy"] #rewards > #jar { order: 1; }
+:root[data-look="cozy"] #rewards > #weeks { order: 2; }
+:root[data-look="cozy"] #rewards > #badges { order: 3; }
+:root[data-look="cozy"] #rewards > #picture { order: 4; }
+:root[data-look="cozy"] #rewards > #styles { order: 5; }
+:root[data-look="cozy"] .badges { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+:root[data-look="cozy"] .badge { padding: 6px 4px; font-size: .82rem; }
+:root[data-look="cozy"] .badge-art { width: 56px; height: 56px; }
+
+/* First screen: all six choices fit on one phone screen. */
+.choices-hero { display: none; }
+.choice { min-height: 124px; padding: 8px 6px 10px; border-radius: 18px; }
+.choice img { width: 58px; height: 58px; }
+.choice strong { font-size: 1rem; }
+.choice small { font-size: .8rem; }
+.choice-grid { gap: 8px; }
+:root[data-look="cozy"] #setup { padding: 12px 12px 14px; }
+:root[data-look="cozy"] #setup-title { margin-bottom: 2px; }
+:root[data-look="cozy"] #setup-lead { margin: 0 0 8px; font-size: .92rem; }
+/* The jar card: its two lines of text sit close under the room. */
+:root[data-look="cozy"] #jar .jar-row { display: block; }
+:root[data-look="cozy"] #jar-text { margin: 4px 0 0; font-weight: 700; }
+:root[data-look="cozy"] #jar-total { margin: 2px 0 0; }

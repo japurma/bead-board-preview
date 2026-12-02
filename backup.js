@@ -4,6 +4,8 @@ import { normalizeRule, validateRule, validateRowMeta, goalOf, validateDue } fro
 import { isValidZone, localDate, periodAt } from './calendar.js';
 import { validateRoutines, MAX_NOTE } from './extras.js';
 import { validateTodoFields } from './todos.js';
+import { CHANNEL } from './channel.js';
+import { APP_TITLE, gw } from './words.js';
 
 export const BACKUP_APP = 'bead-board';
 export const BACKUP_FORMAT = 1;
@@ -14,12 +16,13 @@ export function makeBackup({ rows, events, kv }, now, appVersion) {
   const keep = {};
   for (const k of KV_KEYS) if (kv[k] !== undefined) keep[k] = kv[k];
   return {
-    app: BACKUP_APP, format: BACKUP_FORMAT, appVersion, exportedAt: new Date(now).toISOString(),
+    // The channel marks where the file came from: a preview file must never replace a real board.
+    app: BACKUP_APP, format: BACKUP_FORMAT, channel: CHANNEL, appVersion, exportedAt: new Date(now).toISOString(),
     rows: JSON.parse(JSON.stringify(rows)), events: JSON.parse(JSON.stringify(events)), kv: keep,
   };
 }
 
-export function backupFileName(dateKey) { return `bead-board-backup-${dateKey}.json`; }
+export function backupFileName(dateKey, channel = CHANNEL) { return `${channel === 'preview' ? 'gemlet-preview' : 'bead-board'}-backup-${dateKey}.json`; }
 
 const isStr = v => typeof v === 'string' && v.length > 0;
 const isNum = v => typeof v === 'number' && isFinite(v);
@@ -78,15 +81,20 @@ function ruleChecks(rows, events, kv) {
  * Parses and checks a backup file's text. Returns {ok, problems, data, summary}.
  * data is a clean copy safe to write; nothing is written here.
  */
-export function readBackup(text) {
+export function readBackup(text, channel = CHANNEL) {
   const problems = [];
   const fail = msg => ({ ok: false, problems: [msg], data: null, summary: null });
   if (typeof text !== 'string' || !text.trim()) return fail('The file is empty.');
-  if (text.length > MAX_BACKUP_BYTES) return fail('The file is too large to be a Bead Board backup.');
+  if (text.length > MAX_BACKUP_BYTES) return fail(gw('The file is too large to be a Bead Board backup.'));
   let raw;
-  try { raw = JSON.parse(text); } catch { return fail('This file is not a Bead Board backup (it is not readable as a backup file).'); }
-  if (!raw || typeof raw !== 'object' || raw.app !== BACKUP_APP) return fail('This file is not a Bead Board backup.');
+  try { raw = JSON.parse(text); } catch { return fail(gw('This file is not a Bead Board backup (it is not readable as a backup file).')); }
+  if (!raw || typeof raw !== 'object' || raw.app !== BACKUP_APP) return fail(gw('This file is not a Bead Board backup.'));
   if (raw.format !== BACKUP_FORMAT) return fail(`This backup was made by a newer or unknown version (format ${raw.format}). Update the app and try again.`);
+  // A file from the preview copy (made-up sample data) must never replace a real board, and the
+  // preview copy keeps to its own files: each side refuses the other's.
+  const fromPreview = raw.channel === 'preview' || !!(raw.kv && typeof raw.kv === 'object' && raw.kv.settings && raw.kv.settings.sample === true);
+  if (channel !== 'preview' && fromPreview) return fail('This file is from the preview copy with sample data. It can’t replace your real board.');
+  if (channel === 'preview' && raw.channel !== 'preview') return fail('This file is from the real app. The preview copy keeps to its own sample data, so it can’t be loaded here.');
   if (!Array.isArray(raw.rows) || !Array.isArray(raw.events)) return fail('The backup is missing its rows or logs.');
   const kv = raw.kv && typeof raw.kv === 'object' ? raw.kv : {};
   if (!isValidZone(kv.zone)) problems.push('The backup has no valid board time zone.');

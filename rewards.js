@@ -3,15 +3,26 @@
 // changes a logged count or history. The only stored reward input is the daily "today's
 // three" picks (kv 'picks'), which is included in backups.
 import { normalizeRule, goalOf, undoneIds, rowWeekReview, weekStartOf, revisionAt, boardOrder } from './model.js';
+import { gw } from './words.js';
 import { addDays, localDate, daysBetween } from './calendar.js';
 
 export const JAR_SIZE = 50;
+
+/**
+ * Bead pictures: every bead earned places one square, and a full picture starts the next one.
+ * Worked out from the bead total alone, so it follows Undo and corrections like the jar does.
+ */
+export function pictureProgress(beads, pictures, cells) {
+  const n = Math.max(0, Math.floor(beads) || 0);
+  const finished = Math.floor(n / cells);
+  return { index: finished % pictures, filled: n % cells, finished };
+}
 export const WELCOME_GAP_DAYS = 3;
 
 export const FUN_FEATURES = {
-  celebrate: 'Bead bounce and celebrations',
-  jar: 'Bead jar and shelf',
-  styles: 'Bead styles',
+  celebrate: gw('Bead bounce and celebrations'),
+  jar: gw('Bead jar and shelf'),
+  styles: gw('Bead styles'),
   badges: 'Milestone badges',
   weeks: 'Weeks on track',
   three: 'Today’s three',
@@ -58,11 +69,11 @@ export const SEASONS = [
 ];
 
 const BADGES = [
-  { key: 'first-log', name: 'First bead', desc: 'Logged your first action', test: m => m.logs >= 1 },
+  { key: 'first-log', name: gw('First bead'), desc: 'Logged your first action', test: m => m.logs >= 1 },
   { key: 'logs-10', name: 'Ten taps', desc: '10 logs', test: m => m.logs >= 10 },
   { key: 'logs-100', name: 'Hundred taps', desc: '100 logs', test: m => m.logs >= 100 },
-  { key: 'beads-50', name: 'Handful', desc: '50 beads earned', test: m => m.beads >= 50 },
-  { key: 'beads-250', name: 'Bowlful', desc: '250 beads earned', test: m => m.beads >= 250 },
+  { key: 'beads-50', name: 'Handful', desc: gw('50 beads earned'), test: m => m.beads >= 50 },
+  { key: 'beads-250', name: 'Bowlful', desc: gw('250 beads earned'), test: m => m.beads >= 250 },
   { key: 'goal-1', name: 'Goal!', desc: 'Reached a goal', test: m => m.goals >= 1 },
   { key: 'goal-10', name: 'Ten goals', desc: 'Reached 10 goals', test: m => m.goals >= 10 },
   { key: 'goal-50', name: 'Fifty goals', desc: 'Reached 50 goals', test: m => m.goals >= 50 },
@@ -70,7 +81,7 @@ const BADGES = [
   { key: 'days-30', name: 'Thirty days', desc: 'Logged on 30 different days', test: m => m.days >= 30 },
   { key: 'week-1', name: 'On track', desc: 'A week on track', test: m => m.weeksOnTrack >= 1 },
   { key: 'week-4', name: 'Four good weeks', desc: '4 weeks on track', test: m => m.weeksOnTrack >= 4 },
-  { key: 'jar-1', name: 'Full jar', desc: 'Filled a bead jar', test: m => m.beads >= JAR_SIZE },
+  { key: 'jar-1', name: 'Full jar', desc: gw('Filled a bead jar'), test: m => m.beads >= JAR_SIZE },
   { key: 'comeback', name: 'Welcome back', desc: 'Came back after a break', test: m => m.welcomeBonus >= 1 },
 ];
 

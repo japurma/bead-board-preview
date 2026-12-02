@@ -6,12 +6,14 @@ import {
   rowState, revisionAt, ruleStart, unitWord, TODO_RULE, TODO_CATEGORY, MAX_TODO_TITLE, validateDue,
 } from './model.js';
 import { stampFunOff } from './rewards.js';
+import { DB_NAME } from './channel.js';
 import { onBoard } from './packs.js';
 import { moveToTomorrow, undoMove, nextOccurrence, nextOccurrenceId, validateShowDays, validateRepeat } from './todos.js';
 import { deviceZone, isValidZone, localDate, periodAt, dateLabel, WEEK_START } from './calendar.js';
 import { validateRoutines, MAX_NOTE } from './extras.js';
 
-const DB_NAME = 'bead-board';
+// The database name comes from the channel: the real app's name never changes; the preview
+// copy has one of its own (see channel.js).
 const DB_VERSION = 2;
 export const SCHEMA = 2;
 

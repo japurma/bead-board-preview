@@ -2,6 +2,7 @@
 // The file is made on the device, with no server and no network. The event is written in the
 // board's local time with its time zone, and carries one alert at the event time.
 import { partsIn, offsetAt, zonedTime } from './calendar.js';
+import { gw } from './words.js';
 
 const pad = (n, w = 2) => String(n).padStart(w, '0');
 const stamp = p => `${pad(p.y, 4)}${pad(p.m)}${pad(p.d)}T${pad(p.H)}${pad(p.M)}${pad(p.S)}`;
@@ -43,7 +44,7 @@ export function buildIcs({ uid, title, date, time, zone, now, sequence = 0, minu
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Bead Board//Quick tasks//EN',
+    gw('PRODID:-//Bead Board//Quick tasks//EN'),
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     // The zone as it stands at the event time; enough for a single event.
@@ -62,7 +63,7 @@ export function buildIcs({ uid, title, date, time, zone, now, sequence = 0, minu
     `DTSTART;TZID=${zone}:${stamp(p)}`,
     `DURATION:PT${minutes}M`,
     `SUMMARY:${summary}`,
-    'DESCRIPTION:Reminder from Bead Board',
+    gw('DESCRIPTION:Reminder from Bead Board'),
     'BEGIN:VALARM',
     'ACTION:DISPLAY',
     `DESCRIPTION:${summary}`,

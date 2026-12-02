@@ -11,6 +11,8 @@
 // calendar.js: a day is a calendar date, never 24 hours.
 import { validateDue, TODO_RULE, TODO_CATEGORY, MAX_TODO_TITLE } from './model.js';
 import { addDays, daysBetween, dateLabel, isDateKey, isClockTime } from './calendar.js';
+import { APP_TITLE } from './words.js';
+import { IS_PREVIEW } from './channel.js';
 
 export const DEFAULT_SHOW_DAYS = 1;
 export const MAX_SHOW_DAYS = 30;
@@ -178,7 +180,7 @@ export function taskLink(base, row) {
 }
 export function taskMessage(base, row, zone) {
   const due = hasDue(row) ? `\nDue ${dateLabel(row.due.date, zone)}${row.due.time ? `, ${clock(row.due.time)}` : ''}` : '';
-  return `${cleanTitle(row.name)}${due}\nAdd it to your Bead Board: ${taskLink(base, row)}`;
+  return `${cleanTitle(row.name)}${due}\nAdd it to your ${APP_TITLE}${IS_PREVIEW ? ' (preview copy)' : ''}: ${taskLink(base, row)}`;
 }
 
 /**

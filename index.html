@@ -3,36 +3,40 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Bead Board</title>
+<title>Gemlet</title>
 <meta name="description" content="Log workouts, habits and tasks on a bead board.">
 <meta name="theme-color" content="#0a5279">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Bead Board">
+<meta name="apple-mobile-web-app-title" content="Gemlet">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="cozy.css">
 </head>
 <body>
 <header class="top">
-  <h1>Bead Board</h1>
+  <div class="head-text"><h1 id="app-title">Gemlet</h1><p id="head-sub" class="head-sub" hidden></p></div>
+  <span id="moon" class="moon" hidden></span>
   <button id="add-row" class="btn" type="button" hidden>Add row</button>
 </header>
+<p id="preview-box" class="notice preview-box" hidden><span>This is a preview copy for trying the new look. It keeps its own separate board and cannot see or change your real one.</span> <button id="load-sample" class="btn btn-light" type="button">Load sample board</button></p>
 
 <main id="main">
   <p id="boot" class="muted">Opening your board…</p>
 
   <section id="setup" class="card" hidden aria-labelledby="setup-title">
     <h2 id="setup-title">Your first row</h2>
-    <p class="muted">Start with one row. You can change it now or later, and add more any time.</p>
+    <p class="muted" id="setup-lead">Start with one row. You can change it now or later, and add more any time.</p>
     <div id="setup-form"></div>
   </section>
 
   <nav id="tabs" class="tabs" hidden aria-label="Views">
-    <button id="tab-focus" class="tab" type="button" aria-pressed="true">Focus</button>
-    <button id="tab-board" class="tab" type="button" aria-pressed="false">Board</button>
-    <button id="tab-review" class="tab" type="button" aria-pressed="false">Review</button>
+    <button id="tab-focus" class="tab" type="button" aria-pressed="true"><i aria-hidden="true"></i><span>Focus</span></button>
+    <button id="tab-board" class="tab" type="button" aria-pressed="false"><i aria-hidden="true"></i><span>Board</span></button>
+    <button id="tab-review" class="tab" type="button" aria-pressed="false"><i aria-hidden="true"></i><span>Review</span></button>
+    <button id="tab-settings" class="tab tab-settings" type="button"><i aria-hidden="true"></i><span>Settings</span></button>
   </nav>
 
   <p id="notice" class="notice" hidden></p>
@@ -66,9 +70,9 @@
     </section>
     <div id="quick" class="quick" hidden></div>
     <div id="routine-panel" hidden></div>
-    <div id="three" class="three" hidden></div>
     <div class="row-actions" id="routines-bar" hidden><button id="open-routines" class="btn btn-light" type="button">Routines</button></div>
-    <div class="focus-controls">
+    <div id="f-bar" class="f-bar" hidden><button id="f-toggle" class="chip" type="button" aria-expanded="false" aria-controls="f-controls">Filter</button><span id="f-active" class="f-active"></span></div>
+    <div class="focus-controls" id="f-controls" hidden>
       <div><label for="f-filter">Show</label>
         <select id="f-filter">
           <option value="ready">Ready now</option>
@@ -86,7 +90,10 @@
       <div id="f-subgroup-wrap" hidden><label for="f-subgroup">Workout group</label><select id="f-subgroup"></select></div>
       <div><label for="f-period">Resets</label><select id="f-period"></select></div>
     </div>
+    <p id="reset-caption" class="muted small reset-caption" hidden></p>
     <div id="focus-list"></div>
+    <div id="done-today"></div>
+    <div id="three" class="three" hidden></div>
   </section>
 
   <section id="board-view" hidden aria-label="Board">
@@ -210,7 +217,7 @@
     <div><label for="set-theme">Colors</label>
       <select id="set-theme"><option value="auto">Match this phone</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
     <div><label for="set-look">Board look</label>
-      <select id="set-look"><option value="plain">Plain</option><option value="wood">Wood</option><option value="slate">Slate</option><option value="pastel">Pastel</option></select></div>
+      <select id="set-look"><option value="cozy">Cozy</option><option value="plain">Plain</option><option value="wood">Wood</option><option value="slate">Slate</option><option value="pastel">Pastel</option></select></div>
   </div>
   <h3>Workouts</h3>
   <label class="check"><input type="checkbox" id="set-rest"> Show a rest timer after each workout set</label>
@@ -235,6 +242,11 @@
     <p class="muted small" id="put-back-text"></p>
     <div id="put-back-list"></div>
   </div>
+  <div id="sample-box" hidden>
+    <h3>Preview copy</h3>
+    <p class="muted small">This copy keeps its own separate board. It cannot see or change your real one.</p>
+    <button id="load-sample-2" class="btn btn-light" type="button">Load sample board</button>
+  </div>
   <h3>Board time zone</h3>
   <p class="muted small">Days and weekly resets follow this zone. Changing it applies from now on; saved logs keep their dates.</p>
   <label for="set-zone">Time zone</label>
@@ -246,7 +258,7 @@
   </div>
 </dialog>
 
-<footer class="foot"><button id="open-settings" class="link-btn" type="button">Settings and backup</button><br><small id="zone" class="muted"></small><br><small id="version" class="muted"></small> <small id="offline" class="muted"></small></footer>
+<footer class="foot"><button id="open-settings" class="link-btn" type="button">Settings and backup</button><br><small id="zone" class="muted"></small><br><small id="version" class="muted"></small> <small id="offline" class="muted"></small><br><small id="channel-mark" class="channel-mark" hidden>Preview copy · not your real board</small></footer>
 <script type="module" src="app.js"></script>
 </body>
 </html>
