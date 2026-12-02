@@ -1,0 +1,201 @@
+// Bead Board quick tasks: dates, Coming up, Tomorrow, repeat-after-done and task links (pure).
+// A to-do is a one-time row marked `todo: true` (see model.js). Optional fields on the row:
+//   due      {date:'YYYY-MM-DD', time:'HH:MM'|null, seq}  when it is due, in the board's zone
+//   showDays whole number 0–30: how many days before its date it enters Ready now (default 1)
+//   showFrom 'YYYY-MM-DD': set by "Tomorrow"; it stays out of Ready now until that day
+//   repeat   {every: 1–365, unit:'days'|'weeks'}: finishing it schedules the next one
+//   moves    [{id, at, to, fromDue, fromShow, undone?}]: the "Tomorrow" taps, kept as history
+//   spawnedBy the ID of the log that scheduled this occurrence (repeat-after-done)
+// Everything about days uses board dates, so daylight saving and midnight are handled by
+// calendar.js: a day is a calendar date, never 24 hours.
+import { validateDue, TODO_RULE, TODO_CATEGORY, MAX_TODO_TITLE } from './model.js';
+import { addDays, daysBetween, dateLabel, isDateKey, isClockTime } from './calendar.js';
+
+export const DEFAULT_SHOW_DAYS = 1;
+export const MAX_SHOW_DAYS = 30;
+export const SHOW_CHOICES = [0, 1, 2, 3, 7, 14];
+export const MAX_MOVES = 20;
+export const REPEAT_UNITS = { days: 1, weeks: 7 };
+export const MAX_REPEAT = 365;
+
+const hasDue = row => !!row.due && validateDue(row.due).length === 0;
+
+export function validateShowDays(n) {
+  return n === undefined || (Number.isInteger(n) && n >= 0 && n <= MAX_SHOW_DAYS) ? [] : ['Choose how many days before to show it.'];
+}
+export function validateRepeat(r) {
+  if (r === undefined || r === null) return [];
+  return typeof r === 'object' && Number.isInteger(r.every) && r.every >= 1 && r.every <= MAX_REPEAT && REPEAT_UNITS[r.unit]
+    ? [] : [`Repeat every 1 to ${MAX_REPEAT} days or weeks.`];
+}
+export function validateMoves(m) {
+  if (m === undefined) return [];
+  const ok = Array.isArray(m) && m.length <= MAX_MOVES && m.every(x => x && typeof x === 'object' && typeof x.id === 'string' && x.id
+    && isDateKey(x.to) && typeof x.at === 'string' && isFinite(Date.parse(x.at))
+    && (x.fromShow === null || isDateKey(x.fromShow)) && (x.fromDue === null || validateDue(x.fromDue).length === 0 && x.fromDue !== undefined));
+  return ok ? [] : ['The moved-to-tomorrow history is damaged.'];
+}
+/** Problems with a row's optional to-do fields (used by backups); empty when fine. */
+export function validateTodoFields(row) {
+  const p = [];
+  if (row.showFrom !== undefined && !isDateKey(row.showFrom)) p.push('damaged show date');
+  if (validateShowDays(row.showDays).length) p.push('damaged show-before setting');
+  if (validateRepeat(row.repeat).length) p.push('damaged repeat setting');
+  if (validateMoves(row.moves).length) p.push('damaged moved-to-tomorrow history');
+  if (row.spawnedBy !== undefined && (typeof row.spawnedBy !== 'string' || !row.spawnedBy)) p.push('damaged repeat link');
+  return p;
+}
+
+export function repeatText(r) {
+  if (!r || validateRepeat(r).length) return '';
+  const word = r.unit === 'weeks' ? (r.every === 1 ? 'week' : 'weeks') : (r.every === 1 ? 'day' : 'days');
+  return `Again ${r.every} ${word} after it’s done`;
+}
+
+/** The first board date a to-do is in Ready now; null means always. */
+export function showDate(row) {
+  if (isDateKey(row.showFrom)) return row.showFrom;
+  if (!hasDue(row)) return null;
+  const n = validateShowDays(row.showDays).length || row.showDays === undefined ? DEFAULT_SHOW_DAYS : row.showDays;
+  return addDays(row.due.date, -n);
+}
+export const todoReady = (row, today) => { const d = showDate(row); return d === null || d <= today; };
+
+const sortKey = row => (hasDue(row) ? `${row.due.date}T${row.due.time || '00:00'}` : null);
+const open = states => states.filter(s => s.row.todo && !s.row.archived && !s.reached);
+
+/** Open to-dos in Ready now: dated ones first (soonest first, so overdue lead), then the rest as added. */
+export function readyTodos(states, today) {
+  return open(states).filter(s => todoReady(s.row, today)).sort((a, b) => {
+    const ka = sortKey(a.row), kb = sortKey(b.row);
+    if (ka && kb && ka !== kb) return ka < kb ? -1 : 1;
+    if (!!ka !== !!kb) return ka ? -1 : 1;
+    return a.row.order - b.row.order;
+  });
+}
+/** Open to-dos not yet in Ready now, in date order (by due date, or the day they come back). */
+export function comingUp(states, today) {
+  const key = row => sortKey(row) || `${showDate(row)}T00:00`;
+  return open(states).filter(s => !todoReady(s.row, today)).sort((a, b) => {
+    const ka = key(a.row), kb = key(b.row);
+    return ka === kb ? a.row.order - b.row.order : ka < kb ? -1 : 1;
+  });
+}
+
+/** "today", "tomorrow", "in 5 days", "in 2 weeks", "in 3 months" for a date on or after today. */
+export function relativeDay(today, date) {
+  const d = daysBetween(today, date);
+  if (d <= 0) return 'today';
+  if (d === 1) return 'tomorrow';
+  if (d < 14) return `in ${d} days`;
+  if (d < 60) return `in ${Math.round(d / 7)} weeks`;
+  return `in ${Math.round(d / 30)} months`;
+}
+
+const clock = time => { const [H, M] = time.split(':').map(Number); return `${H % 12 || 12}:${String(M).padStart(2, '0')} ${H < 12 ? 'AM' : 'PM'}`; };
+
+/**
+ * The line under a to-do's title. A past date reads "Was due …" in the same plain style as
+ * any other date: no warning words, no colour change.
+ */
+export function whenText(row, today, zone) {
+  if (!hasDue(row)) {
+    const d = showDate(row);
+    return d && d > today ? `Back ${d === addDays(today, 1) ? 'tomorrow' : dateLabel(d, zone)}` : '';
+  }
+  const { date, time } = row.due;
+  const t = time ? `, ${clock(time)}` : '';
+  if (date < today) return `Was due ${dateLabel(date, zone)}${t}`;
+  if (date === today) return `Due today${t}`;
+  return `${dateLabel(date, zone)}${t} · ${relativeDay(today, date)}`;
+}
+
+/** The row "Tomorrow" produces, plus the history entry. Pure: the store saves the result. */
+export function moveToTomorrow(row, today, at, moveId) {
+  const to = addDays(today, 1);
+  const due = hasDue(row) ? row.due : null;
+  const move = { id: moveId, at, to, fromDue: due ? { ...due } : null, fromShow: isDateKey(row.showFrom) ? row.showFrom : null };
+  const next = { ...row, showFrom: to, moves: [...(Array.isArray(row.moves) ? row.moves : []), move].slice(-MAX_MOVES) };
+  // A date that is today or already past moves with it; a later date stays where it is.
+  if (due && due.date < to) next.due = { ...due, date: to, seq: (due.seq || 0) + 1 };
+  return { row: next, move };
+}
+/** Takes back the latest "Tomorrow" if it is the one named and still in place; null otherwise. */
+export function undoMove(row, moveId) {
+  const moves = Array.isArray(row.moves) ? row.moves : [];
+  const last = moves[moves.length - 1];
+  if (!last || last.id !== moveId || last.undone || row.showFrom !== last.to) return null;
+  const next = { ...row, moves: [...moves.slice(0, -1), { ...last, undone: true }] };
+  if (last.fromShow) next.showFrom = last.fromShow; else delete next.showFrom;
+  if (last.fromDue) next.due = { ...last.fromDue, seq: ((row.due && row.due.seq) || 0) + (row.due && row.due.date === last.fromDue.date ? 0 : 1) };
+  return next;
+}
+
+/**
+ * The next occurrence of a repeating to-do, scheduled from the board date it was finished on.
+ * Its ID comes from the finishing log, so the same tap can never schedule two.
+ */
+export const nextOccurrenceId = eventId => `${eventId}-next`;
+export function nextOccurrence(row, event, order) {
+  if (!row.todo || validateRepeat(row.repeat).length || !row.repeat) return null;
+  const date = addDays(event.boardDate, row.repeat.every * REPEAT_UNITS[row.repeat.unit]);
+  const next = {
+    id: nextOccurrenceId(event.id), name: row.name, category: row.category || TODO_CATEGORY, subgroup: null, todo: true, order, archived: false,
+    revisions: [{ revision: 1, rule: { ...TODO_RULE }, startedAt: event.at, effectiveFrom: event.atMs }],
+    due: { date, time: hasDue(row) ? row.due.time || null : null, seq: 0 },
+    repeat: { every: row.repeat.every, unit: row.repeat.unit }, spawnedBy: event.id,
+    createdAt: event.at, updatedAt: event.at,
+  };
+  if (row.showDays !== undefined && !validateShowDays(row.showDays).length) next.showDays = row.showDays;
+  return next;
+}
+
+// ---------- sending a task to someone ----------
+// The task travels in the part of the link after "#", which browsers never send to a server.
+export const LINK_MARK = '#add=1&';
+export const MAX_LINK = 400;
+
+/**
+ * A title made safe to show: control characters and line breaks become spaces, and hidden
+ * text-direction marks (which can make text read backwards) are removed (review K2).
+ */
+export function cleanTitle(text) {
+  const direction = c => c === 0x200e || c === 0x200f || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069);
+  return [...String(text)].map(ch => {
+    const c = ch.codePointAt(0);
+    if (direction(c)) return '';
+    return c < 32 || c === 127 || c === 0x2028 || c === 0x2029 ? ' ' : ch;
+  }).join('').replace(/\s+/g, ' ').trim();
+}
+
+export function taskLink(base, row) {
+  const q = new URLSearchParams();
+  q.set('t', cleanTitle(row.name));
+  if (hasDue(row)) { q.set('d', row.due.date); if (row.due.time) q.set('m', row.due.time); }
+  return `${base.split('#')[0]}${LINK_MARK}${q.toString()}`;
+}
+export function taskMessage(base, row, zone) {
+  const due = hasDue(row) ? `\nDue ${dateLabel(row.due.date, zone)}${row.due.time ? `, ${clock(row.due.time)}` : ''}` : '';
+  return `${cleanTitle(row.name)}${due}\nAdd it to your Bead Board: ${taskLink(base, row)}`;
+}
+
+/**
+ * Reads a task out of a link, a fragment, or any text holding one. Returns
+ * {ok:true, task:{title, due}} for a sound task, {ok:false} for a damaged one, or null when
+ * the text holds no task link at all. The title is plain text, limited and never treated as HTML.
+ */
+export function readTaskLink(text) {
+  if (typeof text !== 'string') return null;
+  const i = text.indexOf(LINK_MARK);
+  if (i < 0) return null;
+  const raw = text.slice(i + LINK_MARK.length).split(/\s/)[0];
+  if (raw.length > MAX_LINK) return { ok: false };
+  let q;
+  try { q = new URLSearchParams(raw); } catch { return { ok: false }; }
+  const title = cleanTitle(q.get('t') || '');
+  if (!title || title.length > MAX_TODO_TITLE) return { ok: false };
+  const d = q.get('d'), m = q.get('m');
+  if (d !== null && !isDateKey(d)) return { ok: false };
+  if (m !== null && (d === null || !isClockTime(m))) return { ok: false };
+  return { ok: true, task: { title, due: d ? { date: d, time: m || null } : null } };
+}

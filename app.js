@@ -5,17 +5,23 @@ import {
   explainRule, progressText, checkLogAmount, groupRows, moveRow, unitWord, undoneIds, validateRule, validateRowMeta,
   rowState, focusList, normalizeRule, revisionAt, pendingRevision, MAX_PINS, weekReview, weekStartOf, boardOrder,
   daysSinceLastLog, WELCOME_BACK_DAYS, isWelcomeBack,
+  TODOS_LABEL, MAX_TODO_TITLE, validateDue, dueInstant, dueLabel, doneTodos,
 } from './model.js';
 import { openStore, newId, undoStillValid, safetyStack, boardSummary, SAFETY_COPIES } from './store.js';
-import { deviceZone, localDate, addDays, startOfDate, dateLabel, instantLabel } from './calendar.js';
+import { deviceZone, localDate, addDays, startOfDate, dateLabel, instantLabel, isDateKey, isClockTime, zonedTime } from './calendar.js';
+import { buildIcs, icsFileName } from './ics.js';
+import {
+  readyTodos, comingUp, todoReady, showDate, whenText, repeatText, validateRepeat, taskMessage, readTaskLink,
+  DEFAULT_SHOW_DAYS, SHOW_CHOICES, REPEAT_UNITS, MAX_REPEAT,
+} from './todos.js';
 import { STARTERS, FIRST_STARTER } from './templates.js';
 import { makeBackup, readBackup, backupFileName } from './backup.js';
 import { mostUsed, setsToday, bestDay, chartSeries, routineProgress, MAX_NOTE } from './extras.js';
 import {
-  FUN_FEATURES, funOn, computeRewards, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE,
+  FUN_FEATURES, funOn, computeRewards, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff,
 } from './rewards.js';
 
-export const APP_VERSION = 'm3.6-2026-12-02.3';
+export const APP_VERSION = 'm3.7-2026-12-02.2';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -67,6 +73,11 @@ async function guarded(rowId, fn) {
 
 async function reload() {
   state = await store.loadAll();
+  // A bonus switched off before switch-off dates were kept gets today's date once (review J1).
+  const today = localDate(now(), state.zone);
+  if (stampFunOff(state.kv.settings, today)) {
+    try { state.kv.settings = await store.stampFunOff(today); } catch { /* tried again next time */ }
+  }
   await ensurePicks();
   render();
 }
@@ -173,6 +184,7 @@ function renderFocus() {
   $('f-subgroup').value = o.subgroup;
   $('f-period').value = o.period;
   $('f-sort').value = o.sort;
+  renderTodos();
   renderQuick();
   renderRoutinePanel();
   renderThree();
@@ -182,13 +194,355 @@ function renderFocus() {
   box.dataset.count = String(list.length);
   if (!list.length) {
     const msg = { ready: 'Nothing is ready right now.', unfinished: 'Every row has reached its goal.', today: 'Nothing logged today yet.', reached: 'No goals reached yet in this period.' }[o.filter];
-    box.append(h('p', { class: 'muted empty', text: state.rows.some(r => !r.archived) ? msg : 'No active rows. Tap “Add row” to add one.' }));
+    box.append(h('p', { class: 'muted empty', text: state.rows.some(r => !r.archived && !r.todo) ? msg : 'No active rows. Tap “Add row” to add one.' }));
     if (o.filter === 'ready') {
-      const next = states.filter(s => !s.row.archived && !s.reached && s.waitUntil).sort((a, b) => a.waitUntil - b.waitUntil)[0];
+      const next = states.filter(s => !s.row.archived && !s.row.todo && !s.reached && s.waitUntil).sort((a, b) => a.waitUntil - b.waitUntil)[0];
       if (next) box.append(h('p', { class: 'muted', id: 'focus-next', text: `Next up: ${next.row.name}, ${whenLabel(next.waitUntil)}.` }));
     }
   }
   for (const s of list) box.append(rowCard(s, null));
+}
+
+// ---------- quick tasks (to-dos) ----------
+// A to-do is added from just a title, finished with one tap, and then leaves the list by
+// itself. Its log stays in History and the weekly review, and Undo brings it back. A to-do
+// with a date waits in Coming up and enters the To-dos list on its day (or some days before).
+const COMING_LABEL = 'Coming up';
+const todayKey = () => localDate(now(), state.zone);
+/** Rows that can be logged now, leaving out to-dos still waiting in Coming up. */
+const readyCount = () => { const today = todayKey(); return states.filter(s => s.ready && (!s.row.todo || todoReady(s.row, today))).length; };
+
+function renderTodos() {
+  const today = todayKey();
+  const list = readyTodos(states, today);
+  const coming = comingUp(states, today);
+  $('todos-title').hidden = !list.length;
+  $('todos-title').textContent = `${TODOS_LABEL} (${list.length})`;
+  $('todo-list').dataset.count = String(list.length);
+  $('todo-list').replaceChildren(...list.map(s => todoCard(s, false)));
+  const moved = ui.moved && rowById(ui.moved.rowId) ? ui.moved : null;
+  $('todo-moved').hidden = !moved;
+  if (moved) $('todo-moved-text').textContent = moved.text;
+  const open = !(state.kv.collapsed || {})[COMING_LABEL];
+  $('coming').hidden = !coming.length;
+  $('coming-toggle').setAttribute('aria-expanded', String(open));
+  $('coming-title').textContent = `${COMING_LABEL} (${coming.length})`;
+  $('coming-list').hidden = !open;
+  $('coming-list').dataset.count = String(coming.length);
+  $('coming-list').replaceChildren(...(open ? coming.map(s => todoCard(s, true)) : []));
+}
+
+function todoCard(st, coming) {
+  const row = st.row;
+  const due = row.due && !validateDue(row.due).length ? row.due : null;
+  const when = whenText(row, todayKey(), state.zone);
+  const again = repeatText(row.repeat);
+  const toggle = (key, id) => () => {
+    const open = ui[key] === id;
+    ui.todoMore = null; ui.remindFor = null; ui.remindDraft = null; ui.rowMsg[id] = null;
+    if (!open) ui[key] = id;
+    render();
+  };
+  const card = h('article', { class: 'todo-card', 'data-todo': row.id, 'data-name': row.name, 'data-coming': coming ? 'true' : null },
+    h('div', { class: 'todo-main' },
+      h('button', { class: 'btn todo-done', type: 'button', 'data-action': 'done', 'aria-label': `Done: ${row.name}`, text: 'Done', onclick: () => logAmount(st, 1) }),
+      h('div', { class: 'todo-text' },
+        h('p', { class: 'row-name', text: row.name }),
+        when ? h('p', { class: 'todo-due', 'data-due': due ? `${due.date}T${due.time || ''}` : '', text: when }) : null,
+        again ? h('p', { class: 'todo-due', 'data-repeat': '', text: again }) : null)),
+    h('div', { class: 'todo-links' },
+      coming ? null : h('button', { class: 'link-btn', type: 'button', 'data-action': 'tomorrow', 'aria-label': `Move ${row.name} to tomorrow`, text: 'Tomorrow', onclick: () => tomorrow(row) }),
+      h('button', { class: 'link-btn', type: 'button', 'data-action': 'remind', 'aria-expanded': String(ui.remindFor === row.id),
+        'aria-label': `Date and reminder for ${row.name}`, text: 'Date & reminder…', onclick: toggle('remindFor', row.id) }),
+      h('button', { class: 'link-btn', type: 'button', 'data-action': 'todo-more', 'aria-expanded': String(ui.todoMore === row.id),
+        'aria-label': `More for ${row.name}`, text: 'More', onclick: toggle('todoMore', row.id) })));
+  const msg = ui.rowMsg[row.id];
+  if (msg) card.append(h('p', { class: 'row-msg' + (msg.error ? ' error' : ' note'), role: msg.error ? 'alert' : null, text: msg.text }));
+  if (ui.remindFor === row.id) card.append(whenPanel(row, due));
+  if (ui.todoMore === row.id) {
+    card.append(h('div', { class: 'todo-panel row-more', 'data-panel': 'more' },
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'send', text: 'Send to someone', onclick: () => sendTask(row) }),
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'rename', text: 'Rename', onclick: () => renameTodo(row) }),
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'history', text: 'History', onclick: () => openHistory(row) }),
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remove', text: 'Remove', onclick: () => { ui.todoMore = null; archive(row, true); } })));
+  }
+  return card;
+}
+
+const REMIND_HONEST = 'Bead Board can’t alert you by itself. “Get Calendar file” makes a file for the date and time above: open it and tap “Add to Calendar”, and iPhone Calendar alerts you. The reminder then lives in Calendar, so change or delete it there.';
+const ALERTS = [[0, 'At that time'], [15, '15 minutes before'], [60, '1 hour before'], [1440, '1 day before']];
+const canShareIcs = () => {
+  try { return !!(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.ics', { type: 'text/calendar' })] })); } catch { return false; }
+};
+
+/** Date, time, when it shows, repeat, and the Calendar reminder for one to-do. */
+function whenPanel(row, due) {
+  const today = todayKey();
+  const draft = ui.remindDraft || (ui.remindDraft = {
+    date: due ? due.date : '', time: (due && due.time) || '',
+    showDays: Number.isInteger(row.showDays) ? row.showDays : DEFAULT_SHOW_DAYS,
+    every: row.repeat ? String(row.repeat.every) : '', unit: row.repeat ? row.repeat.unit : 'days', alert: 0,
+  });
+  const bind = (el, key, num) => { el.addEventListener('input', () => { draft[key] = num ? Number(el.value) : el.value; }); el.addEventListener('change', () => { draft[key] = num ? Number(el.value) : el.value; }); return el; };
+  const date = bind(h('input', { type: 'date', id: 'remind-date', value: draft.date }), 'date');
+  const time = bind(h('input', { type: 'time', id: 'remind-time', value: draft.time }), 'time');
+  const shows = [...new Set([...SHOW_CHOICES, draft.showDays])].sort((a, b) => a - b);
+  const show = bind(h('select', { id: 'todo-show' }, shows.map(n => h('option', { value: String(n), selected: n === draft.showDays, text: n === 0 ? 'On the day' : n === 1 ? '1 day before' : `${n} days before` }))), 'showDays', true);
+  const every = bind(h('input', { type: 'number', id: 'repeat-every', inputmode: 'numeric', min: '1', max: String(MAX_REPEAT), step: '1', value: draft.every, placeholder: 'No repeat' }), 'every');
+  const unit = bind(h('select', { id: 'repeat-unit' }, Object.keys(REPEAT_UNITS).map(u => h('option', { value: u, selected: u === draft.unit, text: u }))), 'unit');
+  const alert = bind(h('select', { id: 'remind-alert' }, ALERTS.map(([n, t]) => h('option', { value: String(n), selected: n === draft.alert, text: t }))), 'alert', true);
+  const close = () => { ui.remindFor = null; ui.remindDraft = null; ui.rowMsg[row.id] = null; render(); };
+  return h('div', { class: 'todo-panel', 'data-panel': 'remind' },
+    h('div', { class: 'field-row' },
+      h('div', {}, h('label', { for: 'remind-date', text: 'Date (optional)' }), date),
+      h('div', {}, h('label', { for: 'remind-time', text: 'Time (optional)' }), time)),
+    h('label', { for: 'todo-show', text: 'Show it in To-dos' }), show,
+    h('p', { class: 'muted small', text: 'Until then a dated to-do waits in Coming up.' }),
+    h('label', { for: 'repeat-every', text: 'Repeat after it’s done: again…' }),
+    h('div', { class: 'field-row' }, h('div', {}, every), h('div', {}, unit)),
+    h('p', { class: 'muted small', text: '…after I finish it. Leave empty for no repeat.' }),
+    h('div', { class: 'row-actions' },
+      h('button', { class: 'btn', type: 'button', 'data-action': 'when-save', text: 'Save', onclick: () => saveWhen(row) }),
+      due ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remind-clear', text: 'Remove date', onclick: () => clearReminder(row) }) : null,
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remind-close', text: 'Close', onclick: close })),
+    h('h3', { text: 'Remind me at…' }),
+    h('p', { class: 'muted small', id: 'remind-honest', text: REMIND_HONEST }),
+    h('label', { for: 'remind-alert', text: 'Alert' }), alert,
+    h('div', { class: 'row-actions todo-remind-actions' },
+      h('button', { class: 'btn', type: 'button', 'data-action': 'remind-save', text: 'Get Calendar file', onclick: () => saveReminder(row, 'save') }),
+      canShareIcs() ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remind-share', text: 'Share Calendar file…', onclick: () => saveReminder(row, 'share') }) : null));
+}
+
+/** Reads the panel. Returns {due, showDays, repeat} or {error}. */
+function readWhen() {
+  const d = ui.remindDraft || {};
+  if (d.date && !isDateKey(d.date)) return { error: 'Pick a date.' };
+  if (d.time && !isClockTime(d.time)) return { error: 'Pick a time.' };
+  if (d.time && !d.date) return { error: 'Pick a date to go with the time.' };
+  let repeat = null;
+  if (String(d.every || '').trim() !== '') {
+    repeat = { every: Number(d.every), unit: d.unit };
+    if (validateRepeat(repeat).length) return { error: validateRepeat(repeat)[0] };
+  }
+  return { due: d.date ? { date: d.date, time: d.time || null } : null, showDays: Number.isInteger(d.showDays) ? d.showDays : DEFAULT_SHOW_DAYS, repeat };
+}
+
+const whereNow = row => {
+  const today = todayKey();
+  if (todoReady(row, today)) return '';
+  const d = showDate(row);
+  return ` It waits in Coming up and shows in To-dos ${d === addDays(today, 1) ? 'tomorrow' : 'on ' + dateLabel(d, state.zone)}.`;
+};
+
+async function saveWhen(row) {
+  const v = readWhen();
+  if (v.error) { ui.rowMsg[row.id] = { text: v.error, error: true }; announce(v.error); render(); return; }
+  const saved = await guarded(row.id, () => store.setTodo(row.id, v));
+  if (!saved) return;
+  ui.remindFor = null; ui.remindDraft = null;
+  const text = 'Saved.' + whereNow(saved);
+  ui.rowMsg[row.id] = { text };
+  announce(text);
+  await reload();
+}
+
+/**
+ * Makes the Calendar file for the chosen date and time, hands it over (a download, or the
+ * share sheet), then saves the panel on the to-do. The file goes first so the phone still
+ * treats it as part of the tap.
+ */
+async function saveReminder(row, how) {
+  const v = readWhen();
+  const bad = text => { ui.rowMsg[row.id] = { text, error: true }; announce(text); render(); };
+  if (v.error) return bad(v.error);
+  if (!v.due || !v.due.time) return bad('Pick a date and a time for the reminder.');
+  if (zonedTime(v.due.date, v.due.time, state.zone) <= now()) return bad('Pick a time that hasn’t passed yet.');
+  const prev = row.due && !validateDue(row.due).length ? row.due : null;
+  // A time the clocks skip moves forward; the to-do and the file then show the same real time.
+  const probe = buildIcs({ uid: 'x', title: row.name, date: v.due.date, time: v.due.time, zone: state.zone, now: now() });
+  const next = { date: probe.wallDate, time: probe.wallTime };
+  const sequence = prev ? (prev.seq || 0) + (prev.date === next.date && prev.time === next.time ? 0 : 1) : 0;
+  const alertMinutes = Number((ui.remindDraft || {}).alert) || 0;
+  const ics = buildIcs({ uid: `${row.id}@bead-board`, title: row.name, date: next.date, time: next.time, zone: state.zone, now: now(), sequence, alertMinutes });
+  const name = icsFileName(row.name);
+  const blob = new Blob([ics.text], { type: 'text/calendar;charset=utf-8' });
+  let handed = `Open ${name} and tap “Add to Calendar” to get the alert.`;
+  if (how === 'share') {
+    try { await navigator.share({ files: [new File([blob], name, { type: 'text/calendar' })], title: row.name }); handed = 'Choose Calendar, or open the file and tap “Add to Calendar”, to get the alert.'; }
+    catch (e) { handed = e && e.name === 'AbortError' ? 'The Calendar file wasn’t shared, so there is no alert yet.' : 'Sharing didn’t work here. Use “Get Calendar file” instead.'; }
+  } else {
+    const url = URL.createObjectURL(blob);
+    const a = h('a', { href: url, download: name, hidden: true });
+    document.body.append(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 4000);
+  }
+  const saved = await guarded(row.id, () => store.setTodo(row.id, { ...v, due: next }));
+  if (!saved) return;
+  const text = `Due ${dueLabel(saved.due, state.zone)}. ${handed} Bead Board itself won’t alert you.` + whereNow(saved);
+  ui.remindDraft = null;
+  ui.rowMsg[row.id] = { text };
+  announce(text);
+  await reload();
+}
+
+async function clearReminder(row) {
+  if (!(await guarded(row.id, () => store.setTodo(row.id, { due: null })))) return;
+  ui.remindFor = null; ui.remindDraft = null;
+  ui.rowMsg[row.id] = { text: 'Date removed. If you added it to Calendar, delete it there too.' };
+  await reload();
+}
+
+/** "Tomorrow": out of the list until tomorrow, with an Undo. No count, no mark against it. */
+async function tomorrow(row) {
+  const res = await guarded(row.id, () => store.moveTomorrow(row.id));
+  if (!res) return;
+  const dateMoved = res.row.due && (!row.due || row.due.date !== res.row.due.date);
+  const text = `${row.name} moved to tomorrow.` + (dateMoved ? ' Its date is now tomorrow too.' + (res.row.due.time ? ' A Calendar reminder you added stays where it was.' : '') : '');
+  ui.moved = { rowId: row.id, moveId: res.move.id, text };
+  ui.todoMore = null; ui.remindFor = null; ui.remindDraft = null; ui.rowMsg[row.id] = null; ui.notice = '';
+  announce(text);
+  await reload();
+}
+
+async function undoTomorrow() {
+  const m = ui.moved;
+  ui.moved = null;
+  if (!m) return;
+  const back = await guarded(null, () => store.undoMove(m.rowId, m.moveId).then(r => r || false));
+  if (back === undefined) return;
+  ui.notice = back ? `${back.name} is back in today’s to-dos.` : 'That move can no longer be undone.';
+  announce(ui.notice);
+  await reload();
+}
+
+/** Send a to-do to someone as plain text with a link. One-way: nothing is synced back. */
+async function sendTask(row) {
+  const text = taskMessage(location.origin + location.pathname, row, state.zone);
+  let msg = '';
+  let shared = false;
+  if (typeof navigator.share === 'function' && !window.__bbNoShare) {
+    try { await navigator.share({ text }); shared = true; msg = 'Handed to the share sheet. Your to-do stays as it is; later changes aren’t shared.'; }
+    catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  if (!shared) {
+    try { await navigator.clipboard.writeText(text); msg = 'Copied. Paste it into a message. Your to-do stays as it is; later changes aren’t shared.'; }
+    catch { prompt('Copy this and send it:', text); }
+  }
+  if (msg) { ui.rowMsg[row.id] = { text: msg }; announce(msg); render(); }
+}
+
+// A task someone sent arrives in the link after "#". It is shown as plain text and added
+// only when Add is tapped.
+let incomingTask = null;
+function checkIncoming(text, fromLink) {
+  const res = readTaskLink(text);
+  if (!res) return false;
+  if (fromLink) { try { history.replaceState(null, '', location.pathname + location.search); } catch { /* keep going */ } }
+  if (!res.ok) {
+    ui.notice = 'That link doesn’t hold a task this app can read. Nothing was added.';
+    announce(ui.notice);
+    render();
+    return true;
+  }
+  // Something else is open: keep the task and ask as soon as it closes (review K3).
+  if (document.querySelector('dialog[open]')) { waitingTask = res.task; return true; }
+  askIncoming(res.task);
+  return true;
+}
+let waitingTask = null;
+function askIncoming(task) {
+  incomingTask = task;
+  $('incoming-name').textContent = task.title;
+  $('incoming-when').textContent = task.due ? `Due ${dueLabel(task.due, state.zone)}` : 'No date';
+  $('incoming').showModal();
+}
+/** Called whenever a dialog closes: ask about a task that arrived while it was open. */
+function askWaiting() {
+  if (!waitingTask || document.querySelector('dialog[open]')) return;
+  const task = waitingTask;
+  waitingTask = null;
+  askIncoming(task);
+}
+
+async function addIncoming() {
+  const task = incomingTask;
+  incomingTask = null;
+  $('incoming').close();
+  if (!task) return;
+  let row;
+  try { row = await store.addTodo(task.title, { due: task.due }); }
+  catch { ui.notice = store.closed ? 'A newer version is ready. Reloading…' : 'Not saved. Try again.'; render(); return; }
+  ui.view = 'focus';
+  await reload();
+  ui.notice = `Added: ${row.name}.` + (todoReady(row, todayKey()) ? '' : ' It’s in Coming up.');
+  announce(ui.notice);
+  render();
+}
+
+async function renameTodo(row) {
+  const name = prompt('Rename this to-do', row.name);
+  if (name === null || name.trim() === row.name) return;
+  if (!name.trim() || name.trim().length > MAX_TODO_TITLE) {
+    ui.rowMsg[row.id] = { text: `Give it a title of ${MAX_TODO_TITLE} characters or fewer.`, error: true };
+    render();
+    return;
+  }
+  if (!(await guarded(row.id, () => store.setTodo(row.id, { name })))) return;
+  ui.todoMore = null;
+  ui.rowMsg[row.id] = { text: 'Renamed.' + (row.due ? ' A Calendar reminder you already added keeps its old name.' : '') };
+  await reload();
+}
+
+let addingTodo = false;
+async function addTodo(e) {
+  e.preventDefault();
+  if (addingTodo) return;
+  const input = $('todo-title');
+  const err = $('todo-error');
+  err.textContent = '';
+  // A pasted task link (or a whole pasted message holding one) asks before adding.
+  if (checkIncoming(input.value, false)) { input.value = ''; return; }
+  const title = input.value.trim();
+  if (!title) { err.textContent = 'Type what needs doing first.'; input.focus(); return; }
+  addingTodo = true;
+  let row;
+  try { row = await store.addTodo(title); }
+  catch (ex) { err.textContent = ex.code === 'invalid' ? ex.message : store.closed ? 'A newer version is ready. Reloading…' : 'Not saved. Try again.'; return; }
+  finally { addingTodo = false; }
+  input.value = '';
+  ui.notice = '';
+  announce(`Added to your to-dos: ${row.name}.`);
+  await reload();
+}
+
+/** The To-dos group on the Board: open to-dos, Coming up, then the finished ones (kept for their history). */
+function boardTodos() {
+  const today = todayKey();
+  const open = readyTodos(states, today);
+  const coming = comingUp(states, today);
+  const done = doneTodos(states, state.events);
+  if (!open.length && !coming.length && !done.length) return null;
+  const isOpen = !(state.kv.collapsed || {})[TODOS_LABEL];
+  const body = h('div', { id: 'cat-todos', hidden: !isOpen }, open.map(s => todoCard(s, false)),
+    !open.length && !coming.length ? h('p', { class: 'muted', text: 'No open to-dos. Add one from Focus.' }) : null,
+    coming.length ? h('h3', { id: 'board-coming-title', text: `${COMING_LABEL} (${coming.length})` }) : null,
+    coming.map(s => todoCard(s, true)));
+  if (done.length) {
+    const shown = done.slice(0, 30);
+    body.append(
+      h('button', { class: 'group-toggle', type: 'button', id: 'todos-done-toggle', 'aria-expanded': String(!!ui.todosDoneOpen),
+        onclick: () => { ui.todosDoneOpen = !ui.todosDoneOpen; render(); } }, h('span', { text: `Done to-dos (${done.length})` })),
+      h('div', { id: 'todos-done-list', hidden: !ui.todosDoneOpen }, shown.map(({ state: s, log }) =>
+        h('article', { class: 'row-card todo-done-row', 'data-todo-done': s.row.id, 'data-name': s.row.name },
+          h('div', {}, h('p', { class: 'row-name', text: s.row.name }),
+            h('p', { class: 'row-progress done', text: log ? `Done ${instantLabel(log.atMs ?? Date.parse(log.at), state.zone)}` : 'Done' })),
+          h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'history', text: 'History', onclick: () => openHistory(s.row) }))),
+        done.length > shown.length ? h('p', { class: 'muted small', text: `Showing the newest ${shown.length}. The rest are in the weekly review.` }) : null));
+  }
+  return h('section', { class: 'category', 'data-category': TODOS_LABEL },
+    h('button', { class: 'group-toggle', type: 'button', 'aria-expanded': String(isOpen), 'aria-controls': 'cat-todos', 'data-category': TODOS_LABEL,
+      onclick: () => toggleCategory(TODOS_LABEL) }, h('span', { text: `${TODOS_LABEL} (${open.length + coming.length})` })),
+    body);
 }
 
 // ---------- M3.6: look, quick log, routines ----------
@@ -522,7 +876,7 @@ function renderReview() {
   const letters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   for (const it of items) {
     list.append(h('article', { class: 'review-card', 'data-row': it.row.id, 'data-name': it.row.name, 'data-state': it.state },
-      h('p', { class: 'row-name' }, h('span', { text: it.row.name }), it.archived ? h('span', { class: 'row-sched', text: 'Archived' }) : it.paused ? h('span', { class: 'row-sched', text: 'Paused' }) : null),
+      h('p', { class: 'row-name' }, h('span', { text: it.row.name }), it.archived ? h('span', { class: 'row-sched', text: 'Archived' }) : it.row.todo ? h('span', { class: 'row-sched', text: 'To-do' }) : it.paused ? h('span', { class: 'row-sched', text: 'Paused' }) : null),
       h('p', { class: 'review-head', text: it.headline }),
       h('div', { class: 'strip' }, it.strip.map((c, i) => h('span', {
         class: 'day' + (c.reached || (c.reached === null && c.amount > 0) ? ' hit' : '') + (c.future || c.before || c.paused ? ' off' : ''), 'data-paused': c.paused ? 'true' : null,
@@ -542,7 +896,7 @@ function renderBoard() {
   board.replaceChildren();
   const collapsed = state.kv.collapsed || {};
   const groups = groupRows(state.rows);
-  if (!groups.length && state.kv.setupDone) {
+  if (!groups.length && state.kv.setupDone && !state.rows.some(r => r.todo && !r.archived)) {
     board.append(h('p', { class: 'muted', text: 'No active rows. Tap “Add row” to add one.' }));
   }
   for (const g of groups) {
@@ -559,6 +913,8 @@ function renderBoard() {
     }
     board.append(h('section', { class: 'category', 'data-category': g.category }, toggle, body));
   }
+  const todos = boardTodos();
+  if (todos) board.append(todos);
 }
 
 function rowCard(st, peers) {
@@ -656,7 +1012,7 @@ function renderUndo() {
   const row = undo && rowById(undo.rowId);
   if (!undoStillValid(undo, target, row, now(), state.zone)) { bar.hidden = true; return; }
   bar.hidden = false;
-  $('undo-text').textContent = `Logged ${target.amount} ${unitWord(target.unit, target.amount)} to ${row.name}.`;
+  $('undo-text').textContent = row.todo ? `Done: ${row.name}.` : `Logged ${target.amount} ${unitWord(target.unit, target.amount)} to ${row.name}.`;
 }
 
 function renderZone() {
@@ -674,14 +1030,14 @@ async function logAmount(st, amount) {
   if (!result) return;
   if (result.status === 'committed') {
     ui.exactFor = null;
-    const before = { ready: states.filter(s => s.ready).length, reached: st.reached, rewards,
+    const before = { ready: readyCount(), reached: st.reached, rewards,
       best: bestDay(row, state.events, result.event.boardDate, now()) };
     const gap = daysSinceLastLog([...state.events, result.event], result.event.boardDate, state.zone, result.event.id);
     const notes = [];
     if (isWelcomeBack(gap)) {
       notes.push(`Welcome back! Your first log in ${gap} days.` + (fun('welcome') ? ' A bonus bead went into your jar.' : '') + ` ${row.name}: ${progressText(result.total, st.rule)}.`);
     }
-    announce(`Logged ${amount}. ${row.name}: ${progressText(result.total, st.rule)}.`);
+    announce(row.todo ? `Done: ${row.name}.` : `Logged ${amount}. ${row.name}: ${progressText(result.total, st.rule)}.`);
     // Load and work out the rewards first, then draw once, so a quick next tap is never
     // lost to a second redraw.
     state = await store.loadAll();
@@ -689,8 +1045,15 @@ async function logAmount(st, amount) {
     derive();
     const after = stateOf(row.id);
     const goalNow = after && !before.reached && after.reached;
-    const allDone = before.ready > 0 && states.filter(s => s.ready).length === 0;
-    if (goalNow) notes.push(`Goal reached: ${row.name}!`);
+    const allDone = before.ready > 0 && readyCount() === 0;
+    if (row.todo) {
+      // A finished to-do leaves the list by itself; its log and bead stay.
+      const due = dueInstant(row, state.zone);
+      notes.push(`Done: ${row.name}.` + (fun('jar') ? ' Its bead is in your jar.' : '')
+        + (due !== null && due > now() ? ' If you added its reminder to Calendar, delete it there.' : '')
+        + (result.next ? ` The next one is in Coming up for ${dateLabel(result.next.due.date, state.zone)}.` : ''));
+      ui.todoMore = null; ui.remindFor = null; ui.remindDraft = null; ui.moved = null;
+    } else if (goalNow) notes.push(`Goal reached: ${row.name}!`);
     let newBest = false;
     if (fun('bests')) {
       const prev = before.best.previous;
@@ -735,7 +1098,9 @@ async function undoLast() {
   await reload();
   if (result.status === 'committed') {
     const st = stateOf(result.target.rowId);
-    announce(`Undone. ${st ? st.row.name + ': ' + progressText(st.total, st.rule) : ''}`);
+    if (st && st.row.todo && result.removedNext) { ui.notice = `Undone. ${st.row.name} is back, and the next one it had scheduled was removed.`; render(); }
+    else if (st && st.row.todo && result.keptNext) { ui.notice = `Undone. ${st.row.name} is back. The next one was kept because you changed it.`; render(); }
+    announce(st && st.row.todo ? `Undone. ${st.row.name} is back on your to-dos.` :`Undone. ${st ? st.row.name + ': ' + progressText(st.total, st.rule) : ''}`);
   } else {
     ui.notice = result.reason || 'Nothing to undo.';
     announce(ui.notice);
@@ -931,6 +1296,9 @@ async function chooseImport() {
     return;
   }
   ui.pendingImport = res;
+  // Read the saved boards here, so the "oldest will be dropped" line never depends on a
+  // load that was still running when the file was chosen (review J3).
+  try { ui.safety = await store.loadSafety(); } catch { /* keep what Settings already showed */ }
   const curLogs = state.events.filter(e => e.type === 'log').length;
   const s = res.summary;
   const zoneNote = s.zone !== state.zone ? ` Its days follow ${s.zone}.` : '';
@@ -1001,7 +1369,9 @@ async function move(row, direction) {
 async function archive(row, archived) {
   if (!(await guarded(row.id, () => store.setArchived(row.id, archived)))) return;
   ui.moreFor = null;
-  announce(archived ? `${row.name} archived. Its history is kept.` : `${row.name} restored.`);
+  const text = archived ? `${row.name} archived. Its history is kept.` : `${row.name} restored.`;
+  if (row.todo) ui.notice = archived ? `${row.name} removed. You can restore it from “Archived rows” on the Board.` : `${row.name} is back on your to-dos.`;
+  announce(row.todo ? ui.notice : text);
   await reload();
 }
 
@@ -1166,6 +1536,18 @@ function openHistory(row) {
       }
     }
   }
+  if (row.todo) {
+    // A to-do's own history: its repeat, and each time it was moved to tomorrow.
+    const extra = [];
+    if (repeatText(row.repeat)) extra.push(h('p', { class: 'muted small', 'data-repeat': '', text: repeatText(row.repeat) + '.' }));
+    if (row.spawnedBy) extra.push(h('p', { class: 'muted small', 'data-spawned': '', text: 'Scheduled when the one before it was finished.' }));
+    for (const m of [...(Array.isArray(row.moves) ? row.moves : [])].reverse()) {
+      extra.push(h('div', { class: 'history-item' + (m.undone ? ' undone' : ''), 'data-move': m.id },
+        h('span', { class: 'amt', text: `Moved to ${dateLabel(m.to, zone)}` }), ' ',
+        h('small', { class: 'muted', text: instantLabel(Date.parse(m.at), zone) + (m.undone ? ' · undone' : '') })));
+    }
+    if (extra.length) items.push(h('h3', { text: 'Changes' }), ...extra);
+  }
   historyRow = row;
   $('history-list').replaceChildren(...items);
   renderHistoryExtra(row);
@@ -1222,7 +1604,7 @@ function setupFocusControls() {
   });
   bind('f-filter', 'filter'); bind('f-category', 'category'); bind('f-subgroup', 'subgroup'); bind('f-period', 'period'); bind('f-sort', 'sort');
   for (const v of ['focus', 'board', 'review']) {
-    $('tab-' + v).addEventListener('click', () => { ui.view = v; ui.moreFor = null; ui.exactFor = null; ui.notice = ''; ui.reviewWeek = null; render(); });
+    $('tab-' + v).addEventListener('click', () => { ui.view = v; ui.moved = null; ui.moreFor = null; ui.exactFor = null; ui.notice = ''; ui.reviewWeek = null; render(); });
   }
   const shiftWeek = n => {
     const thisWeek = weekStartOf(localDate(now(), state.zone));
@@ -1267,6 +1649,13 @@ async function main() {
     return;
   }
   $('add-row').addEventListener('click', openPicker);
+  $('todo-add').addEventListener('submit', addTodo);
+  $('todo-moved-undo').addEventListener('click', undoTomorrow);
+  $('coming-toggle').addEventListener('click', () => toggleCategory(COMING_LABEL));
+  $('incoming-add').addEventListener('click', addIncoming);
+  $('incoming-cancel').addEventListener('click', () => { incomingTask = null; $('incoming').close(); ui.notice = 'Not added.'; render(); });
+  window.addEventListener('hashchange', () => checkIncoming(location.hash, true));
+  for (const d of document.querySelectorAll('dialog')) d.addEventListener('close', () => setTimeout(askWaiting, 0));
   $('undo').addEventListener('click', undoLast);
   $('editor-form').addEventListener('submit', saveEditor);
   $('editor-cancel').addEventListener('click', () => $('editor').close());
@@ -1325,6 +1714,8 @@ async function main() {
     const q = $('quick');
     if (!q.hidden) { q.classList.add('flash'); q.scrollIntoView({ block: 'start' }); setTimeout(() => q.classList.remove('flash'), 3000); }
   }
+  // A task someone sent: ask before adding (never automatic).
+  checkIncoming(location.hash, true);
   window.__bb = { store, reload, state: () => state, states: () => states, rewards: () => rewards, ui, version: APP_VERSION };
   document.documentElement.dataset.ready = 'true';
   registerWorker();

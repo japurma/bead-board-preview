@@ -234,3 +234,25 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
   .bead.pop { transform: none; animation: none; }
   .burst { display: none; }
 }
+
+/* Quick tasks (to-dos) */
+.todo-add { display: flex; gap: 8px; margin: 4px 0 2px; }
+.todo-add input { flex: 1 1 auto; min-width: 0; }
+.todos .error:empty { display: none; }
+.todos .error { margin: 4px 0; }
+.todos h2 { font-size: 1rem; margin: 10px 0 0; }
+.todo-card { background: var(--card); border: 1px solid var(--line); border-left: 5px solid var(--accent); border-radius: 14px; padding: 8px 10px; margin: 8px 0; }
+.todo-main { display: flex; gap: 10px; align-items: center; }
+.todo-done { flex: 0 0 auto; }
+.todo-text { flex: 1 1 auto; min-width: 0; }
+.todo-due { margin: 0; color: var(--muted); font-size: .95rem; }
+.todo-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.todo-panel { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 4px; }
+.todo-panel p { margin: 8px 0; }
+.todo-done-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }.todo-moved { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.todo-panel select, .todo-panel input { width: 100%; }
+.todo-panel h3 { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.todo-panel .row-actions { margin-top: 10px; }
+#coming { margin-top: 6px; }
+#coming .group-toggle { font-size: 1rem; }
+#incoming .row-name { font-size: 1.15rem; }

@@ -3,8 +3,10 @@
 // across tabs. Version 2 adds schedules; an M1 board is upgraded in place with nothing lost.
 import {
   goalOf, normalizeRule, validateRule, validateRowMeta, sameRule, checkLogAmount, undoneIds, liveLogs,
-  rowState, revisionAt, ruleStart, unitWord,
+  rowState, revisionAt, ruleStart, unitWord, TODO_RULE, TODO_CATEGORY, MAX_TODO_TITLE, validateDue,
 } from './model.js';
+import { stampFunOff } from './rewards.js';
+import { moveToTomorrow, undoMove, nextOccurrence, nextOccurrenceId, validateShowDays, validateRepeat } from './todos.js';
 import { deviceZone, isValidZone, localDate, periodAt, dateLabel, WEEK_START } from './calendar.js';
 import { validateRoutines, MAX_NOTE } from './extras.js';
 
@@ -201,6 +203,111 @@ class Store {
     kv.put(true, 'setupDone');
     await finished(t);
     return row;
+  }
+
+  /** Adds a to-do: a one-time row worth one bead, from just a title. Returns the saved row. */
+  async addTodo(title, { due = null } = {}) {
+    const name = (title || '').trim();
+    if (!name) throw fail('invalid', 'Type what needs doing first.');
+    if (name.length > MAX_TODO_TITLE) throw fail('invalid', `Keep it to ${MAX_TODO_TITLE} characters or fewer.`);
+    if (due && validateDue(due).length) throw fail('invalid', validateDue(due).join(' '));
+    const t = this.db.transaction(['rows', 'kv'], 'readwrite');
+    const rows = await req(t.objectStore('rows').getAll());
+    const now = this.now();
+    const iso = new Date(now).toISOString();
+    const row = {
+      id: newId(), name, category: TODO_CATEGORY, subgroup: null, todo: true,
+      order: rows.reduce((m, r) => Math.max(m, r.order), 0) + 1, archived: false,
+      revisions: [{ revision: 1, rule: { ...TODO_RULE }, startedAt: iso, effectiveFrom: now }],
+      createdAt: iso, updatedAt: iso,
+    };
+    if (due) row.due = { date: due.date, time: due.time || null, seq: 0 };
+    t.objectStore('rows').put(row);
+    await finished(t);
+    return row;
+  }
+
+  /**
+   * "Tomorrow": the to-do leaves Ready now until tomorrow (board zone); a date that is today
+   * or past moves with it. The move is kept on the row as history. Returns {row, move}.
+   */
+  async moveTomorrow(rowId) {
+    const t = this.db.transaction(['rows', 'kv'], 'readwrite');
+    const s = t.objectStore('rows');
+    const row = await req(s.get(rowId));
+    if (!row || !row.todo) { t.abort(); await finished(t).catch(() => {}); throw new Error('That to-do no longer exists.'); }
+    const zone = await this.#zone(t.objectStore('kv'));
+    const now = this.now();
+    const res = moveToTomorrow(row, localDate(now, zone), new Date(now).toISOString(), newId());
+    res.row.updatedAt = new Date(now).toISOString();
+    s.put(res.row);
+    await finished(t);
+    return res;
+  }
+
+  /** Takes back the latest "Tomorrow" on a to-do. Returns the row, or null if it no longer applies. */
+  async undoMove(rowId, moveId) {
+    const t = this.db.transaction('rows', 'readwrite');
+    const s = t.objectStore('rows');
+    const row = await req(s.get(rowId));
+    const next = row && row.todo ? undoMove(row, moveId) : null;
+    if (next) { next.updatedAt = new Date(this.now()).toISOString(); s.put(next); }
+    await finished(t);
+    return next;
+  }
+
+  /**
+   * Changes a to-do's title, its optional due date and time (`due: null` clears it), how many
+   * days before its date it shows (`showDays`), and its repeat (`repeat: null` clears it).
+   * Each change of the due time raises its counter, so a newer Calendar file replaces an older one.
+   */
+  async setTodo(rowId, { name, due, showDays, repeat } = {}) {
+    const t = this.db.transaction('rows', 'readwrite');
+    const s = t.objectStore('rows');
+    const row = await req(s.get(rowId));
+    const abort = err => { t.abort(); return finished(t).catch(() => {}).then(() => { throw err; }); };
+    if (!row || !row.todo) return abort(new Error('That to-do no longer exists.'));
+    if (name !== undefined) {
+      const title = (name || '').trim();
+      if (!title || title.length > MAX_TODO_TITLE) return abort(fail('invalid', `Give it a title of ${MAX_TODO_TITLE} characters or fewer.`));
+      row.name = title;
+    }
+    if (due === null) { delete row.due; delete row.showFrom; }
+    else if (due !== undefined) {
+      const next = { date: due.date, time: due.time || null };
+      const problems = validateDue(next);
+      if (problems.length) return abort(fail('invalid', problems.join(' ')));
+      const prev = row.due;
+      const same = prev && prev.date === next.date && (prev.time || null) === next.time;
+      // A newly chosen date decides when it shows again; an earlier "Tomorrow" no longer applies.
+      if (!prev || prev.date !== next.date) delete row.showFrom;
+      row.due = { ...next, seq: prev ? (prev.seq || 0) + (same ? 0 : 1) : 0 };
+    }
+    if (showDays !== undefined) {
+      if (validateShowDays(showDays).length) return abort(fail('invalid', validateShowDays(showDays).join(' ')));
+      if (showDays !== row.showDays) delete row.showFrom;
+      row.showDays = showDays;
+    }
+    if (repeat === null) delete row.repeat;
+    else if (repeat !== undefined) {
+      if (validateRepeat(repeat).length) return abort(fail('invalid', validateRepeat(repeat).join(' ')));
+      row.repeat = { every: repeat.every, unit: repeat.unit };
+    }
+    row.updatedAt = new Date(this.now()).toISOString();
+    s.put(row);
+    await finished(t);
+    return row;
+  }
+
+  /** One-time date stamp for bonuses switched off before dates were kept (review J1). */
+  async stampFunOff(today) {
+    const t = this.db.transaction('kv', 'readwrite');
+    const kv = t.objectStore('kv');
+    const cur = await req(kv.get('settings'));
+    const next = stampFunOff(cur, today);
+    if (next) kv.put(next, 'settings');
+    await finished(t);
+    return next || cur;
   }
 
   /**
@@ -491,8 +598,16 @@ class Store {
     };
     evStore.add(event);
     kv.put({ eventId: event.id, rowId, revision, periodKey: st.period.key }, 'undo');
+    // Repeat after it's done: the next occurrence is saved with the log, in the same write.
+    // Its ID comes from this log, so a replayed tap (stopped above) can never make a second.
+    let next = null;
+    if (row.todo && st.total + amount >= st.goal) {
+      const all = await req(t.objectStore('rows').getAll());
+      next = nextOccurrence(row, event, all.reduce((m, r) => Math.max(m, r.order), 0) + 1);
+      if (next) t.objectStore('rows').put(next);
+    }
     await finished(t);
-    return { status: 'committed', event, total: st.total + amount };
+    return { status: 'committed', event, total: st.total + amount, next };
   }
 
   /**
@@ -526,8 +641,21 @@ class Store {
     };
     evStore.add(event);
     kv.delete('undo');
+    // Undoing the finish of a repeating to-do removes the next occurrence it scheduled, but
+    // only an untouched one: never one that was renamed, re-dated, moved with Tomorrow,
+    // removed or logged. A changed one is kept, and the caller says so (review K1).
+    let removedNext = null, keptNext = null;
+    if (row.todo) {
+      const rowsStore = t.objectStore('rows');
+      const spawned = await req(rowsStore.get(nextOccurrenceId(target.id)));
+      if (spawned && spawned.spawnedBy === target.id) {
+        const its = await req(evStore.index('rowId').getAll(spawned.id));
+        const untouched = spawned.updatedAt === spawned.createdAt && !spawned.archived && !(Array.isArray(spawned.moves) && spawned.moves.length);
+        if (!its.length && untouched) { rowsStore.delete(spawned.id); removedNext = spawned.id; } else keptNext = spawned.id;
+      }
+    }
     await finished(t);
-    return { status: 'committed', event, target };
+    return { status: 'committed', event, target, removedNext, keptNext };
   }
 }
 
@@ -536,6 +664,9 @@ export function undoStillValid(undo, target, row, now, zone) {
   if (!undo || !target || !row) return false;
   const rev = revisionAt(row, now);
   if (!rev || rev.revision !== undo.revision) return false;
+  // A to-do is a one-time row, so its period never ends by itself: its Undo ends with the
+  // board day it was finished on (review K1).
+  if (row.todo && localDate(now, zone) !== (target.boardDate || localDate(target.atMs ?? Date.parse(target.at), zone))) return false;
   const period = periodAt(normalizeRule(rev.rule).period, now, zone, rev.revision);
   return period.key === (target.periodKey || 'once:' + target.revision);
 }

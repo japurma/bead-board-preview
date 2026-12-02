@@ -48,6 +48,21 @@
   </section>
 
   <section id="focus" hidden aria-label="Focus">
+    <section id="todos" class="todos" aria-label="To-dos">
+      <form id="todo-add" class="todo-add" novalidate>
+        <label for="todo-title" class="visually-hidden">New to-do</label>
+        <input id="todo-title" type="text" autocomplete="off" enterkeyhint="done" placeholder="Add a to-do…">
+        <button id="todo-add-btn" class="btn" type="submit">Add</button>
+      </form>
+      <p id="todo-error" class="error small" role="alert"></p>
+      <p id="todo-moved" class="notice todo-moved" hidden><span id="todo-moved-text"></span> <button id="todo-moved-undo" class="btn btn-light" type="button">Undo</button></p>
+      <h2 id="todos-title" hidden>To-dos</h2>
+      <div id="todo-list"></div>
+      <section id="coming" hidden aria-labelledby="coming-title">
+        <button id="coming-toggle" class="group-toggle" type="button" aria-expanded="true" aria-controls="coming-list"><span id="coming-title">Coming up</span></button>
+        <div id="coming-list"></div>
+      </section>
+    </section>
     <div id="quick" class="quick" hidden></div>
     <div id="routine-panel" hidden></div>
     <div id="three" class="three" hidden></div>
@@ -100,6 +115,17 @@
       <button type="submit" class="btn" id="note-save">Save note</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="incoming" aria-labelledby="incoming-title">
+  <h2 id="incoming-title">Add this task?</h2>
+  <p id="incoming-name" class="row-name"></p>
+  <p id="incoming-when" class="muted"></p>
+  <p class="muted small">Someone sent you this. It is added to your to-dos only if you tap Add.</p>
+  <div class="dialog-actions">
+    <button type="button" class="btn btn-light" id="incoming-cancel">Cancel</button>
+    <button type="button" class="btn" id="incoming-add">Add</button>
+  </div>
 </dialog>
 
 <dialog id="routines" aria-labelledby="routines-title">

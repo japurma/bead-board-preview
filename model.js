@@ -1,5 +1,5 @@
 // Bead Board M2: pure logic (no DOM, no storage). Shared by the app, the store and the unit tests.
-import { periodAt, localDate, addDays, daysLeftIn, startOfDate, dateLabel, windowDates } from './calendar.js';
+import { periodAt, localDate, addDays, daysLeftIn, startOfDate, dateLabel, windowDates, isDateKey, isClockTime, zonedTime } from './calendar.js';
 
 export const UNITS = {
   'reps': { label: 'reps', one: 'rep', many: 'reps' },
@@ -248,9 +248,63 @@ function pausedState(s) {
     note: s.reached ? 'Paused · goal reached this period' : 'Paused · tap More › Resume to log again' };
 }
 
-/** Rows in board order, grouped by category then workout subgroup. Archived rows excluded. */
+// ---------- quick tasks (to-dos) ----------
+// A to-do is an ordinary one-time row worth one bead, marked `todo: true`, so its log, its
+// bead, Undo, history and backups all work as for any row. It may carry an optional due date
+// and time: `due: {date: 'YYYY-MM-DD', time: 'HH:MM' | null, seq}` in the board's local time.
+// Nothing is stored when it is finished: a to-do whose goal is reached simply leaves the
+// list, and Undo (which removes the log) brings it back.
+export const TODO_RULE = { beads: 1, perBead: 1, unit: 'times', period: 'once', counting: 'any' };
+export const TODO_CATEGORY = 'Household';
+export const TODOS_LABEL = 'To-dos';
+export const MAX_TODO_TITLE = 60;
+
+/** Problems with an optional due value; empty when it is fine (or absent). */
+export function validateDue(due) {
+  if (due === undefined || due === null) return [];
+  if (typeof due !== 'object' || !isDateKey(due.date)) return ['Pick a date.'];
+  if (due.time !== null && due.time !== undefined && !isClockTime(due.time)) return ['Pick a time.'];
+  if (due.seq !== undefined && !(Number.isInteger(due.seq) && due.seq >= 0)) return ['The reminder is damaged.'];
+  return [];
+}
+
+/** The instant a to-do is due (a date without a time means the start of that day), or null. */
+export function dueInstant(row, zone) {
+  if (!row.due || validateDue(row.due).length) return null;
+  return row.due.time ? zonedTime(row.due.date, row.due.time, zone) : startOfDate(row.due.date, zone);
+}
+
+/** "Sat, Dec 5, 9:00 AM" for a due value. */
+export function dueLabel(due, zone) {
+  if (!due.time) return dateLabel(due.date, zone);
+  const [H, M] = due.time.split(':').map(Number);
+  return `${dateLabel(due.date, zone)}, ${H % 12 || 12}:${String(M).padStart(2, '0')} ${H < 12 ? 'AM' : 'PM'}`;
+}
+
+/** Open to-dos: dated ones first (soonest first), then the rest in the order they were added. */
+export function openTodos(states) {
+  const key = s => (s.row.due && !validateDue(s.row.due).length ? `${s.row.due.date}T${s.row.due.time || '00:00'}` : null);
+  return states.filter(s => s.row.todo && !s.row.archived && !s.reached).sort((a, b) => {
+    const ka = key(a), kb = key(b);
+    if (ka && kb && ka !== kb) return ka < kb ? -1 : 1;
+    if (!!ka !== !!kb) return ka ? -1 : 1;
+    return a.row.order - b.row.order;
+  });
+}
+
+/** Finished to-dos, newest first, each with the log that finished it. */
+export function doneTodos(states, events) {
+  const undone = undoneIds(events);
+  const last = new Map();
+  for (const e of events) if (e.type === 'log' && !undone.has(e.id)) last.set(e.rowId, e);
+  return states.filter(s => s.row.todo && !s.row.archived && s.reached)
+    .map(s => ({ state: s, log: last.get(s.row.id) || null }))
+    .sort((a, b) => ((b.log && b.log.seq) || 0) - ((a.log && a.log.seq) || 0));
+}
+
+/** Rows in board order, grouped by category then workout subgroup. Archived rows and to-dos excluded. */
 export function groupRows(rows) {
-  const active = rows.filter(r => !r.archived).sort((a, b) => a.order - b.order);
+  const active = rows.filter(r => !r.archived && !r.todo).sort((a, b) => a.order - b.order);
   const groups = [];
   for (const cat of CATEGORIES) {
     const inCat = active.filter(r => r.category === cat);
@@ -402,7 +456,9 @@ export function weekReview(rows, events, weekStart, today, zone) {
   const weekEnd = addDays(weekStart, 7);
   const loggedThatWeek = new Set(events.filter(e => e.type === 'log' && !undone.has(e.id) && e.boardDate >= weekStart && e.boardDate < weekEnd).map(e => e.rowId));
   const archived = rows.filter(r => r.archived && loggedThatWeek.has(r.id)).sort((a, b) => a.order - b.order);
-  return [...boardOrder(rows), ...archived]
+  // To-dos appear only in the week they were finished, after the regular rows.
+  const todos = rows.filter(r => r.todo && !r.archived && loggedThatWeek.has(r.id)).sort((a, b) => a.order - b.order);
+  return [...boardOrder(rows), ...todos, ...archived]
     .filter(r => localDate(Math.min(...r.revisions.map(x => x.effectiveFrom)), zone) < weekEnd || r.revisions.some(x => x.effectiveFrom <= 0))
     .map(r => rowWeekReview(r, events, weekStart, today, zone, undone));
 }
@@ -435,7 +491,7 @@ export function moveRow(rows, rowId, direction) {
   const row = rows.find(r => r.id === rowId);
   if (!row || row.archived) return [];
   const peers = rows
-    .filter(r => !r.archived && r.category === row.category && (r.subgroup || null) === (row.subgroup || null))
+    .filter(r => !r.archived && !r.todo === !row.todo && r.category === row.category && (r.subgroup || null) === (row.subgroup || null))
     .sort((a, b) => a.order - b.order);
   const i = peers.findIndex(r => r.id === rowId);
   const j = direction === 'up' ? i - 1 : i + 1;

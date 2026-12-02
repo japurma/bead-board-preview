@@ -27,6 +27,20 @@ export function funOn(settings, key) {
   return f[key] !== false; // every fun feature is on unless turned off
 }
 
+// The two switches that earn bonus beads.
+export const BONUS_KEYS = ['welcome', 'three'];
+/**
+ * A bonus switched off before switch-off dates were kept has no date, so it would keep
+ * earning (review J1). Returns settings with today stamped for each such bonus (earlier beads
+ * stay, new ones stop), or null when nothing needs stamping.
+ */
+export function stampFunOff(settings, today) {
+  const s = settings || {};
+  const missing = BONUS_KEYS.filter(k => s.fun && s.fun[k] === false && !(s.funOff && s.funOff[k]));
+  if (!missing.length) return null;
+  return { ...s, funOff: { ...(s.funOff || {}), ...Object.fromEntries(missing.map(k => [k, today])) } };
+}
+
 export const BEAD_STYLES = [
   { key: 'classic', name: 'Classic', need: 0 },
   { key: 'sunrise', name: 'Sunrise', need: 25 },
@@ -84,7 +98,7 @@ export function welcomeBonusDates(dates) {
 
 /** Today's three for a date: stored picks, or new suggestions from Ready now (quick wins first). */
 export function suggestThree(states) {
-  const ready = states.filter(s => s.ready && !s.row.archived);
+  const ready = states.filter(s => s.ready && !s.row.archived && !s.row.todo);
   const order = new Map(boardOrder(states.map(s => s.row)).map((r, i) => [r.id, i]));
   return ready
     .sort((a, b) => (b.row.pinned ? 1 : 0) - (a.row.pinned ? 1 : 0) || a.beadsLeft - b.beadsLeft || order.get(a.row.id) - order.get(b.row.id))

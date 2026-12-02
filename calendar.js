@@ -67,7 +67,30 @@ export function startOfDate(key, zone) {
   return hi;
 }
 
-export const PERIOD_KINDS = ['once', 'day', 'week', 'month', 'quarter'];
+/** Minutes the zone is ahead of UTC at instant t (Chicago in winter: -360). */
+export function offsetAt(t, zone) {
+  const p = partsIn(t, zone);
+  return Math.round((Date.UTC(p.y, p.m - 1, p.d, p.H, p.M, p.S) - Math.floor(t / 1000) * 1000) / 60000);
+}
+
+export const isDateKey = key => typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key) && utcDayToKey(keyToUtcDay(key)) === key;
+export const isClockTime = v => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+
+/**
+ * The instant (ms) of a wall-clock date and time ("YYYY-MM-DD", "HH:MM") in zone. A time that
+ * happens twice (clocks going back) means the first one; a time that never happens (clocks
+ * going forward) moves forward by the size of the jump, as phone calendars do.
+ */
+export function zonedTime(date, time, zone) {
+  const [y, m, d] = splitKey(date);
+  const [H, M] = time.split(':').map(Number);
+  const wall = Date.UTC(y, m - 1, d, H, M);
+  const before = offsetAt(wall - 86400000, zone), after = offsetAt(wall + 86400000, zone);
+  const fits = [...new Set([before, after])].map(o => wall - o * 60000).filter(t => offsetAt(t, zone) * 60000 === wall - t);
+  return fits.length ? Math.min(...fits) : wall - before * 60000;
+}
+
+export const PERIOD_KINDS =['once', 'day', 'week', 'month', 'quarter'];
 
 /** Calendar date window [startDate, endDate) of the given kind containing date key. */
 export function windowDates(kind, key) {

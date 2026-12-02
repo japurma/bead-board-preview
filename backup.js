@@ -1,8 +1,9 @@
 // Bead Board M3: backup file format and validation (pure). A backup is checked completely
 // before anything on the device changes; every problem is listed in plain words.
-import { normalizeRule, validateRule, validateRowMeta, goalOf } from './model.js';
+import { normalizeRule, validateRule, validateRowMeta, goalOf, validateDue } from './model.js';
 import { isValidZone, localDate, periodAt } from './calendar.js';
 import { validateRoutines, MAX_NOTE } from './extras.js';
+import { validateTodoFields } from './todos.js';
 
 export const BACKUP_APP = 'bead-board';
 export const BACKUP_FORMAT = 1;
@@ -98,6 +99,9 @@ export function readBackup(text) {
     else rowIds.add(r.id);
     for (const p of validateRowMeta(r)) problems.push(`${where}: ${p}`);
     if (!isNum(r.order)) problems.push(`${where} has no board position.`);
+    if (r.todo !== undefined && typeof r.todo !== 'boolean') problems.push(`${where} has a damaged to-do mark.`);
+    if (validateDue(r.due).length) problems.push(`${where} has a damaged due date.`);
+    for (const p of validateTodoFields(r)) problems.push(`${where} has a ${p}.`);
     if (!Array.isArray(r.revisions) || !r.revisions.length) { problems.push(`${where} has no goal.`); return; }
     const nums = new Set();
     for (const rev of r.revisions) {
