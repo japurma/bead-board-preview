@@ -1,0 +1,95 @@
+// Bead Board M3: backup file format and validation (pure). A backup is checked completely
+// before anything on the device changes; every problem is listed in plain words.
+import { normalizeRule, validateRule, validateRowMeta } from './model.js';
+import { isValidZone } from './calendar.js';
+
+export const BACKUP_APP = 'bead-board';
+export const BACKUP_FORMAT = 1;
+export const MAX_BACKUP_BYTES = 20 * 1024 * 1024;
+const KV_KEYS = ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone'];
+
+export function makeBackup({ rows, events, kv }, now, appVersion) {
+  const keep = {};
+  for (const k of KV_KEYS) if (kv[k] !== undefined) keep[k] = kv[k];
+  return {
+    app: BACKUP_APP, format: BACKUP_FORMAT, appVersion, exportedAt: new Date(now).toISOString(),
+    rows: JSON.parse(JSON.stringify(rows)), events: JSON.parse(JSON.stringify(events)), kv: keep,
+  };
+}
+
+export function backupFileName(dateKey) { return `bead-board-backup-${dateKey}.json`; }
+
+const isStr = v => typeof v === 'string' && v.length > 0;
+const isNum = v => typeof v === 'number' && isFinite(v);
+const isPosInt = n => Number.isInteger(n) && n > 0;
+
+/**
+ * Parses and checks a backup file's text. Returns {ok, problems, data, summary}.
+ * data is a clean copy safe to write; nothing is written here.
+ */
+export function readBackup(text) {
+  const problems = [];
+  const fail = msg => ({ ok: false, problems: [msg], data: null, summary: null });
+  if (typeof text !== 'string' || !text.trim()) return fail('The file is empty.');
+  if (text.length > MAX_BACKUP_BYTES) return fail('The file is too large to be a Bead Board backup.');
+  let raw;
+  try { raw = JSON.parse(text); } catch { return fail('This file is not a Bead Board backup (it is not readable as a backup file).'); }
+  if (!raw || typeof raw !== 'object' || raw.app !== BACKUP_APP) return fail('This file is not a Bead Board backup.');
+  if (raw.format !== BACKUP_FORMAT) return fail(`This backup was made by a newer or unknown version (format ${raw.format}). Update the app and try again.`);
+  if (!Array.isArray(raw.rows) || !Array.isArray(raw.events)) return fail('The backup is missing its rows or logs.');
+  const kv = raw.kv && typeof raw.kv === 'object' ? raw.kv : {};
+  if (!isValidZone(kv.zone)) problems.push('The backup has no valid board time zone.');
+
+  const rowIds = new Set();
+  const revs = new Map();
+  raw.rows.forEach((r, i) => {
+    const where = `Row ${i + 1}${r && isStr(r.name) ? ` (${r.name})` : ''}`;
+    if (!r || typeof r !== 'object') { problems.push(`${where} is not readable.`); return; }
+    if (!isStr(r.id)) problems.push(`${where} has no ID.`);
+    else if (rowIds.has(r.id)) problems.push(`${where} repeats another row's ID.`);
+    else rowIds.add(r.id);
+    for (const p of validateRowMeta(r)) problems.push(`${where}: ${p}`);
+    if (!isNum(r.order)) problems.push(`${where} has no board position.`);
+    if (!Array.isArray(r.revisions) || !r.revisions.length) { problems.push(`${where} has no goal.`); return; }
+    const nums = new Set();
+    for (const rev of r.revisions) {
+      if (!rev || !isPosInt(rev.revision) || nums.has(rev.revision)) { problems.push(`${where} has a damaged goal record.`); continue; }
+      nums.add(rev.revision);
+      if (!isNum(rev.effectiveFrom)) problems.push(`${where} has a goal with no start time.`);
+      for (const p of validateRule(normalizeRule(rev.rule || {}))) problems.push(`${where}: ${p}`);
+    }
+    revs.set(r.id, nums);
+  });
+
+  const eventIds = new Set();
+  const logIds = new Set();
+  raw.events.forEach((e, i) => {
+    const where = `Log ${i + 1}`;
+    if (!e || typeof e !== 'object' || !isStr(e.id)) { problems.push(`${where} is not readable.`); return; }
+    if (eventIds.has(e.id)) { problems.push(`${where} repeats another log's ID.`); return; }
+    eventIds.add(e.id);
+    if (!rowIds.has(e.rowId)) { problems.push(`${where} belongs to a row that is not in the backup.`); return; }
+    if (!revs.get(e.rowId).has(e.revision)) problems.push(`${where} refers to a goal that is not in the backup.`);
+    if (!isStr(e.at) || !isFinite(Date.parse(e.at))) problems.push(`${where} has no valid time.`);
+    if (e.type === 'log') {
+      if (!isPosInt(e.amount)) problems.push(`${where} has an invalid amount.`);
+      logIds.add(e.id);
+    } else if (e.type !== 'undo') problems.push(`${where} has an unknown kind.`);
+  });
+  raw.events.forEach((e, i) => {
+    if (e && e.type === 'undo' && !logIds.has(e.target)) problems.push(`Log ${i + 1} undoes a log that is not in the backup.`);
+  });
+  if (problems.length > 12) problems.splice(12, problems.length - 12, `…and ${problems.length - 12} more problems.`);
+  if (problems.length) return { ok: false, problems, data: null, summary: null };
+
+  const logs = raw.events.filter(e => e.type === 'log').length;
+  const data = {
+    rows: JSON.parse(JSON.stringify(raw.rows)),
+    events: JSON.parse(JSON.stringify(raw.events)),
+    kv: Object.fromEntries(KV_KEYS.filter(k => kv[k] !== undefined).map(k => [k, kv[k]])),
+  };
+  return {
+    ok: true, problems: [], data,
+    summary: { rows: raw.rows.length, archived: raw.rows.filter(r => r.archived).length, logs, events: raw.events.length, exportedAt: raw.exportedAt || null, zone: kv.zone, appVersion: raw.appVersion || null },
+  };
+}

@@ -66,6 +66,29 @@ h3 { font-size: 1rem; margin: 14px 0 6px; color: var(--muted); font-weight: 600;
 .focus-controls > div { flex: 1 1 140px; min-width: 0; }
 .focus-controls label { margin: 4px 0 2px; font-size: .9rem; }
 .focus-controls select { width: 100%; }
+.notice { background: var(--accent-soft); border-radius: 12px; padding: 10px 12px; margin: 6px 0; font-weight: 600; }
+.small { font-size: .95rem; }
+.note { color: var(--ok); }
+.pin-tag { color: var(--accent); font-weight: 700; font-size: .9rem; }
+.check { display: flex; align-items: center; gap: 10px; min-height: 48px; font-weight: 500; }
+.check input { width: 26px; height: 26px; min-height: 0; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.file-btn { display: inline-flex; align-items: center; margin: 0; }
+.import-box { border: 2px solid var(--line); border-radius: 12px; padding: 10px; margin-top: 10px; }
+.import-box.bad { border-color: var(--error); }
+.import-box ul { margin: 6px 0; padding-left: 20px; }
+.week-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
+.week-nav h2 { margin: 0; text-align: center; font-size: 1.05rem; }
+.review-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 10px 0; }
+.review-card .row-name { display: flex; justify-content: space-between; gap: 8px; }
+.review-head { margin: 4px 0 8px; }
+.review-card[data-state="complete"] .review-head { color: var(--ok); font-weight: 600; }
+.strip { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.day { text-align: center; border: 1px solid var(--line); border-radius: 8px; padding: 4px 0; font-size: .9rem; min-width: 0; }
+.day b { display: block; font-size: .8rem; color: var(--muted); }
+.day.hit { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.day.hit b { color: var(--accent-ink); }
+.day.off { opacity: .45; }
 .history-period { font-weight: 600; margin: 10px 0 2px; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .row-more { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }

@@ -245,6 +245,87 @@ class Store {
     return row;
   }
 
+  /** Pause or resume a row. Goal and logs are kept; pauses are recorded with their times. */
+  async setPaused(rowId, paused) {
+    const t = this.db.transaction('rows', 'readwrite');
+    const s = t.objectStore('rows');
+    const row = await req(s.get(rowId));
+    if (!row) { t.abort(); throw new Error('That row no longer exists.'); }
+    const now = this.now();
+    if (!!row.paused !== paused) {
+      row.paused = paused;
+      row.pauses = row.pauses || [];
+      if (paused) row.pauses.push({ from: now, to: null });
+      else { const open = row.pauses[row.pauses.length - 1]; if (open && open.to === null) open.to = now; }
+      row.updatedAt = new Date(now).toISOString();
+      s.put(row);
+    }
+    await finished(t);
+    return row;
+  }
+
+  /** Pin or unpin a row (at most `max` pinned rows). */
+  async setPinned(rowId, pinned, max) {
+    const t = this.db.transaction('rows', 'readwrite');
+    const s = t.objectStore('rows');
+    const rows = await req(s.getAll());
+    const row = rows.find(r => r.id === rowId);
+    if (!row) { t.abort(); throw new Error('That row no longer exists.'); }
+    if (pinned && !row.pinned && rows.filter(r => r.pinned && !r.archived).length >= max) {
+      t.abort(); await finished(t).catch(() => {});
+      throw fail('pin-limit', `You can pin up to ${max} rows. Unpin one first.`);
+    }
+    row.pinned = pinned;
+    s.put(row);
+    await finished(t);
+    return row;
+  }
+
+  /**
+   * Replaces the whole board with checked backup data in one transaction. The board as it
+   * was just before is kept in kv 'preRestore', so the restore itself can be put back.
+   * Returns counts of what was written.
+   */
+  async restoreData(data, { keepSafetyCopy = true } = {}) {
+    const t = this.db.transaction(['rows', 'events', 'kv'], 'readwrite');
+    const rowsStore = t.objectStore('rows');
+    const evStore = t.objectStore('events');
+    const kv = t.objectStore('kv');
+    if (keepSafetyCopy) {
+      const [rows, events, keys, values] = await Promise.all([
+        req(rowsStore.getAll()), req(evStore.getAll()), req(kv.getAllKeys()), req(kv.getAll()),
+      ]);
+      const cur = Object.fromEntries(keys.map((k, i) => [k, values[i]]).filter(([k]) => ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone'].includes(k)));
+      kv.put({ savedAt: new Date(this.now()).toISOString(), data: { rows, events, kv: cur } }, 'preRestore');
+    }
+    rowsStore.clear();
+    evStore.clear();
+    for (const r of data.rows) rowsStore.put(r);
+    for (const e of data.events) evStore.put(e);
+    for (const k of ['zone', 'weekStart', 'seq', 'collapsed', 'settings']) {
+      if (data.kv[k] !== undefined) kv.put(data.kv[k], k); else if (k !== 'zone' && k !== 'weekStart') kv.delete(k);
+    }
+    const maxSeq = data.events.reduce((m, e) => Math.max(m, e.seq || 0), 0);
+    kv.put(Math.max(maxSeq, data.kv.seq || 0), 'seq');
+    kv.put(true, 'setupDone');
+    kv.delete('undo');
+    await finished(t);
+    return { rows: data.rows.length, events: data.events.length };
+  }
+
+  /** Puts back the board saved just before the last restore. */
+  async undoRestore() {
+    const t = this.db.transaction('kv', 'readonly');
+    const saved = await req(t.objectStore('kv').get('preRestore'));
+    await finished(t);
+    if (!saved) throw new Error('There is no earlier board to put back.');
+    const result = await this.restoreData(saved.data, { keepSafetyCopy: false });
+    const t2 = this.db.transaction('kv', 'readwrite');
+    t2.objectStore('kv').delete('preRestore');
+    await finished(t2);
+    return result;
+  }
+
   /**
    * Records one intentional log. actionId is created once per tap; replaying the same
    * actionId with the same input returns the earlier result and changes nothing. The tap
@@ -274,6 +355,7 @@ class Store {
     }
     if (!row) return reject('That row no longer exists.');
     if (row.archived) return reject('This row is archived. Restore it to log.');
+    if (row.paused) return reject('This row is paused. Resume it to log.');
     if (!st.started) return reject(`This row ${st.note.charAt(0).toLowerCase() + st.note.slice(1)}.`);
     if (st.rev.revision !== revision) return reject('This row’s goal changed. The board has been refreshed.');
     if (periodKey !== undefined && st.period.key !== periodKey) return reject('A new period has started. The board has been refreshed.');

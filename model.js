@@ -196,13 +196,14 @@ export function rowState(row, events, now, zone, undone = undoneIds(events)) {
     const first = pending;
     const rule = normalizeRule(first.rule);
     const startDate = localDate(first.effectiveFrom, zone);
-    return {
+    const ns = {
       row, rev: null, rule, pending: null, started: false, total: 0, goal: goalOf(rule), left: goalOf(rule),
       fills: beadFill(0, rule), preset: 0, ready: false, reached: false, countedToday, dayUsed: false,
       beadsLeft: rule.beads, nextReset: first.effectiveFrom, period: null, lastDay: false,
       status: 'not-started', note: `Starts ${dateLabel(startDate, zone)}, with a full ${periodNoun(rule.period)}`,
       waitUntil: first.effectiveFrom,
     };
+    return row.paused ? pausedState(ns) : ns;
   }
   const rule = normalizeRule(rev.rule);
   const period = periodAt(rule.period, now, zone, rev.revision);
@@ -233,11 +234,18 @@ export function rowState(row, events, now, zone, undone = undoneIds(events)) {
       ? `Only ${daysLeft} ${unitWord('days', daysLeft)} left this ${periodNoun(rule.period)} · resets ${dateLabel(period.endDate, zone)}`
       : `Resets ${dateLabel(period.endDate, zone)}`;
   }
-  return {
+  const out = {
     row, rev, rule, pending, started: true, period, total, goal, left, fills: beadFill(total, rule),
     preset: ready ? presetAmount(total, rule) : 0, ready, reached, countedToday, dayUsed, lastDay,
     beadsLeft: rule.beads - Math.floor(total / rule.perBead), nextReset: period.end, status, note, waitUntil,
   };
+  return row.paused ? pausedState(out) : out;
+}
+
+/** Pause blocks new logs while the calendar keeps going; goal and logs are kept. */
+function pausedState(s) {
+  return { ...s, ready: false, preset: 0, status: 'paused', waitUntil: null,
+    note: s.reached ? 'Paused · goal reached this period' : 'Paused · tap More › Resume to log again' };
 }
 
 /** Rows in board order, grouped by category then workout subgroup. Archived rows excluded. */
@@ -287,12 +295,101 @@ export function focusList(states, opts) {
   if (opts.category === 'Workouts' && opts.subgroup) list = list.filter(s => (s.row.subgroup || null) === opts.subgroup);
   if (opts.period) list = list.filter(s => s.rule.period === opts.period);
   const byBoard = (a, b) => order.get(a.row.id) - order.get(b.row.id);
+  // Pinned rows come first (they still respect the filters), then the chosen sort.
+  const pins = (a, b) => (b.row.pinned ? 1 : 0) - (a.row.pinned ? 1 : 0);
   const sort = opts.sort || 'board';
-  if (sort === 'reset') list.sort((a, b) => (a.nextReset === b.nextReset ? 0 : a.nextReset < b.nextReset ? -1 : 1) || byBoard(a, b));
-  else if (sort === 'beads') list.sort((a, b) => (a.beadsLeft - b.beadsLeft) || byBoard(a, b));
-  else list.sort(byBoard);
+  if (sort === 'reset') list.sort((a, b) => pins(a, b) || (a.nextReset === b.nextReset ? 0 : a.nextReset < b.nextReset ? -1 : 1) || byBoard(a, b));
+  else if (sort === 'beads') list.sort((a, b) => pins(a, b) || (a.beadsLeft - b.beadsLeft) || byBoard(a, b));
+  else list.sort((a, b) => pins(a, b) || byBoard(a, b));
   return list;
 }
+
+export const MAX_PINS = 5;
+
+// ---------- weekly review ----------
+
+/** Monday date key of the week containing date key. */
+export function weekStartOf(key) { return windowDates('week', key).startDate; }
+
+/**
+ * Weekly review for one row: actual progress beside the goal, with this week's dated
+ * activity. Completed and partial periods come from the saved, dated logs, so past weeks
+ * stay readable. `today` limits what counts as "so far".
+ */
+export function rowWeekReview(row, events, weekStart, today, zone, undone = undoneIds(events)) {
+  const days = [];
+  for (let i = 0; i < 7; i++) days.push(addDays(weekStart, i));
+  const live = events.filter(e => e.type === 'log' && e.rowId === row.id && !undone.has(e.id));
+  const dateOf = e => e.boardDate || localDate(Date.parse(e.at), zone);
+  const keyOf = e => e.periodKey || 'once:' + e.revision;
+  const created = localDate(Math.min(...row.revisions.map(r => r.effectiveFrom), Date.parse(row.createdAt) || Infinity), zone);
+  const refDate = today < days[6] ? today : days[6];
+  const ref = revisionAt(row, startOfDate(addDays(refDate, 1), zone) - 1) || row.revisions[0];
+  const rule = normalizeRule(ref.rule);
+  const unitOf = (r, n) => unitWord(normalizeRule(r).unit, n);
+  const strip = days.map(d => {
+    const amount = live.filter(e => dateOf(e) === d).reduce((s, e) => s + e.amount, 0);
+    return { date: d, amount, future: d > today, before: d < created, reached: null };
+  });
+  let headline = '';
+  let state = 'none';
+  if (rule.period === 'day') {
+    let reachedDays = 0, counted = 0;
+    for (const cell of strip) {
+      if (cell.future || cell.before) continue;
+      const rev = revisionAt(row, startOfDate(addDays(cell.date, 1), zone) - 1);
+      if (!rev) continue;
+      const r = normalizeRule(rev.rule);
+      const total = live.filter(e => keyOf(e) === 'd:' + cell.date && e.revision === rev.revision).reduce((s, e) => s + e.amount, 0);
+      cell.reached = total >= goalOf(r);
+      counted++;
+      if (cell.reached) reachedDays++;
+    }
+    const sum = strip.reduce((s, c) => s + c.amount, 0);
+    headline = counted
+      ? `Goal reached on ${reachedDays} of ${counted} ${unitWord('days', counted)}${today < days[6] && today >= days[0] ? ' so far' : ''} · ${sum} ${unitOf(rule, sum)} this week`
+      : 'Not started yet this week';
+    state = counted && reachedDays === counted ? 'complete' : sum > 0 ? 'partial' : 'none';
+  } else {
+    const pkey = rule.period === 'once' ? 'once:' + ref.revision : periodAt(rule.period, startOfDate(refDate, zone), zone, ref.revision).key;
+    const total = live.filter(e => keyOf(e) === pkey && e.revision === ref.revision).reduce((s, e) => s + e.amount, 0);
+    const goal = goalOf(rule);
+    const what = rule.counting === 'distinct-day' ? `${unitWord('days', goal)}` : unitOf(rule, goal);
+    const label = rule.period === 'week' ? 'This week' : rule.period === 'once' ? 'So far' : rule.period === 'month' ? 'This month' : 'This quarter';
+    const weekSum = strip.reduce((s, c) => s + c.amount, 0);
+    headline = `${label}: ${total} of ${goal} ${what}${total >= goal ? ' ✓' : ''}`;
+    if (rule.period !== 'week') headline += ` · ${weekSum} ${unitOf(rule, weekSum)} this week`;
+    state = total >= goal ? 'complete' : total > 0 || weekSum > 0 ? 'partial' : 'none';
+  }
+  return { row, rule, headline, state, strip, paused: !!row.paused };
+}
+
+/** Whole-board review for the week starting weekStart (active rows, board order). */
+export function weekReview(rows, events, weekStart, today, zone) {
+  const undone = undoneIds(events);
+  const weekEnd = addDays(weekStart, 7);
+  return boardOrder(rows)
+    .filter(r => localDate(Math.min(...r.revisions.map(x => x.effectiveFrom)), zone) < weekEnd || r.revisions.some(x => x.effectiveFrom <= 0))
+    .map(r => rowWeekReview(r, events, weekStart, today, zone, undone));
+}
+
+/**
+ * Days since the last surviving log before `today` anywhere on the board, or null when
+ * there is none. Used for the small "welcome back" after a break.
+ */
+export function daysSinceLastLog(events, today, zone, excludeId) {
+  const undone = undoneIds(events);
+  let last = null;
+  for (const e of events) {
+    if (e.type !== 'log' || undone.has(e.id) || e.id === excludeId) continue;
+    const d = e.boardDate || localDate(Date.parse(e.at), zone);
+    if (d >= today) return 0; // already logged today: no break
+    if (!last || d > last) last = d;
+  }
+  if (!last) return null;
+  return Math.round((Date.UTC(...today.split('-').map((n, i) => i === 1 ? n - 1 : +n)) - Date.UTC(...last.split('-').map((n, i) => i === 1 ? n - 1 : +n))) / 86400000);
+}
+export const WELCOME_BACK_DAYS = 3;
 
 /**
  * Swap a row with its neighbour inside the same category/subgroup list.

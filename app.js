@@ -3,13 +3,15 @@
 import {
   UNITS, AMOUNT_UNITS, PERIODS, COUNTING, CATEGORIES, WORKOUT_GROUPS, MAX_BEADS, goalOf, presetLabel,
   explainRule, progressText, checkLogAmount, groupRows, moveRow, unitWord, undoneIds, validateRule, validateRowMeta,
-  rowState, focusList, normalizeRule, revisionAt, pendingRevision,
+  rowState, focusList, normalizeRule, revisionAt, pendingRevision, MAX_PINS, weekReview, weekStartOf,
+  daysSinceLastLog, WELCOME_BACK_DAYS,
 } from './model.js';
 import { openStore, newId, undoStillValid } from './store.js';
 import { deviceZone, localDate, addDays, startOfDate, dateLabel, instantLabel } from './calendar.js';
 import { STARTERS, FIRST_STARTER } from './templates.js';
+import { makeBackup, readBackup, backupFileName } from './backup.js';
 
-export const APP_VERSION = 'm2-2026-12-01.1';
+export const APP_VERSION = 'm3-2026-12-02.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -17,6 +19,7 @@ let state = { rows: [], events: [], kv: {}, zone: 'UTC' };
 let states = [];
 const ui = {
   view: 'focus', exactFor: null, moreFor: null, rowMsg: {}, pop: null, archivedOpen: false, nextChange: Infinity,
+  notice: '', reviewWeek: null, pendingImport: null,
   focus: { filter: 'ready', category: '', subgroup: '', period: '', sort: 'board' },
 };
 
@@ -80,12 +83,15 @@ function render() {
   $('add-row').hidden = showSetup;
   $('tabs').hidden = showSetup;
   if (showSetup && !$('setup-form').childElementCount) renderSetup();
-  $('tab-focus').setAttribute('aria-pressed', String(ui.view === 'focus'));
-  $('tab-board').setAttribute('aria-pressed', String(ui.view === 'board'));
+  for (const v of ['focus', 'board', 'review']) $('tab-' + v).setAttribute('aria-pressed', String(ui.view === v));
   $('focus').hidden = showSetup || ui.view !== 'focus';
   $('board-view').hidden = showSetup || ui.view !== 'board';
+  $('review').hidden = showSetup || ui.view !== 'review';
+  $('notice').hidden = !ui.notice;
+  $('notice').textContent = ui.notice;
   if (!$('focus').hidden) renderFocus(); else $('focus-list').replaceChildren();
   if (!$('board-view').hidden) { renderBoard(); renderArchived(); } else { $('board').replaceChildren(); $('archived-list').replaceChildren(); }
+  if (!$('review').hidden) renderReview(); else $('review-list').replaceChildren();
   renderUndo();
   renderZone();
   // When the next day, reset or waiting row comes due, refresh by itself.
@@ -135,6 +141,31 @@ function renderFocus() {
   for (const s of list) box.append(rowCard(s, null));
 }
 
+function renderReview() {
+  const today = localDate(now(), state.zone);
+  const thisWeek = weekStartOf(today);
+  const week = ui.reviewWeek || thisWeek;
+  const end = addDays(week, 6);
+  $('week-title').textContent = week === thisWeek ? 'This week' : `Week of ${dateLabel(week, state.zone)}`;
+  $('week-title').dataset.week = week;
+  $('week-next').disabled = week >= thisWeek;
+  const list = $('review-list');
+  list.replaceChildren();
+  const items = weekReview(state.rows, state.events, week, today, state.zone);
+  if (!items.length) { list.append(h('p', { class: 'muted', text: 'No rows to review for this week.' })); return; }
+  list.append(h('p', { class: 'muted small', text: `${dateLabel(week, state.zone)} – ${dateLabel(end, state.zone)}` }));
+  const letters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+  for (const it of items) {
+    list.append(h('article', { class: 'review-card', 'data-row': it.row.id, 'data-name': it.row.name, 'data-state': it.state },
+      h('p', { class: 'row-name' }, h('span', { text: it.row.name }), it.paused ? h('span', { class: 'row-sched', text: 'Paused' }) : null),
+      h('p', { class: 'review-head', text: it.headline }),
+      h('div', { class: 'strip' }, it.strip.map((c, i) => h('span', {
+        class: 'day' + (c.reached || (c.reached === null && c.amount > 0) ? ' hit' : '') + (c.future || c.before ? ' off' : ''),
+        'data-date': c.date, 'data-amount': String(c.amount), title: dateLabel(c.date, state.zone),
+      }, h('b', { text: letters[i] }), c.future || c.before ? '–' : c.reached ? '✓' : String(c.amount))))));
+  }
+}
+
 function whenLabel(t) {
   const today = localDate(now(), state.zone);
   const d = localDate(t, state.zone);
@@ -176,6 +207,7 @@ function rowCard(st, peers) {
     })));
   let label;
   if (st.ready) label = presetLabel(st.preset, rule.unit);
+  else if (st.status === 'paused') label = 'Paused';
   else if (st.reached) label = 'Goal reached ✓';
   else if (st.dayUsed) label = 'Counted today ✓';
   else label = 'Not started yet';
@@ -196,6 +228,7 @@ function rowCard(st, peers) {
   const schedule = rule.period === 'once' ? 'One-time' : PERIODS[rule.period].label + (distinct ? ' · separate days' : '');
   const card = h('article', { class: 'row-card', 'data-row': row.id, 'data-name': row.name, 'data-status': st.status },
     h('div', { class: 'row-head' }, h('p', { class: 'row-name', text: row.name }), h('span', { class: 'row-sched', text: schedule })),
+    row.pinned ? h('p', { class: 'pin-tag', 'data-pinned': 'true', text: 'Pinned' }) : null,
     h('p', { class: 'row-progress' + (st.reached ? ' done' : ''), 'data-progress': String(total), text: progressText(total, rule) }),
     st.note ? h('p', { class: 'row-status', 'data-status': st.status, text: st.note }) : null,
     st.pending ? h('p', { class: 'row-pending', text: `New goal from ${dateLabel(localDate(st.pending.effectiveFrom, state.zone), state.zone)}: ${ruleSummary(st.pending.rule)}` }) : null,
@@ -221,6 +254,8 @@ function rowCard(st, peers) {
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'edit', text: 'Edit', onclick: () => openEditor(row) }),
       peers ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'up', text: 'Move up', disabled: idx <= 0, onclick: () => move(row, 'up') }) : null,
       peers ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'down', text: 'Move down', disabled: idx >= peers.length - 1, onclick: () => move(row, 'down') }) : null,
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'pin', text: row.pinned ? 'Unpin' : 'Pin', onclick: () => pin(row, !row.pinned) }),
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'pause', text: row.paused ? 'Resume' : 'Pause', onclick: () => pause(row, !row.paused) }),
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'history', text: 'History', onclick: () => openHistory(row) }),
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'archive', text: 'Archive', onclick: () => archive(row, true) })));
   }
@@ -265,9 +300,13 @@ function renderZone() {
 async function logAmount(st, amount) {
   const row = st.row;
   ui.rowMsg[row.id] = null;
+  ui.notice = '';
   const result = await store.commitLog({ actionId: newId(), rowId: row.id, revision: st.rev.revision, periodKey: st.period.key, amount });
   if (result.status === 'committed') {
     ui.exactFor = null;
+    feedback();
+    const gap = daysSinceLastLog(state.events, result.event.boardDate, state.zone, result.event.id);
+    if (gap !== null && gap >= WELCOME_BACK_DAYS) ui.notice = `Welcome back! Your first log in ${gap} days. ${row.name}: ${progressText(result.total, st.rule)}.`;
     const filledAfter = Math.ceil(result.total / st.rule.perBead) - 1;
     ui.pop = { rowId: row.id, index: Math.max(0, filledAfter) };
     setTimeout(() => {
@@ -291,6 +330,168 @@ async function undoLast() {
   } else {
     announce(result.reason || 'Nothing to undo.');
   }
+}
+
+async function pin(row, pinned) {
+  ui.notice = '';
+  try {
+    await store.setPinned(row.id, pinned, MAX_PINS);
+    ui.moreFor = null;
+    announce(pinned ? `${row.name} pinned to the top of Focus.` : `${row.name} unpinned.`);
+  } catch (err) {
+    ui.rowMsg[row.id] = { text: err.message, error: true };
+  }
+  await reload();
+}
+
+async function pause(row, paused) {
+  ui.notice = '';
+  await store.setPaused(row.id, paused);
+  ui.moreFor = null;
+  await reload();
+  const st = stateOf(row.id);
+  const text = paused
+    ? `${row.name} is paused. Its goal and logs are kept; it’s off Ready now until you resume it.`
+    : `Welcome back to ${row.name}. ${st.started ? progressText(st.total, st.rule) + (st.period && st.period.endDate ? ` this ${({ d: 'day', w: 'week', m: 'month', q: 'quarter' })[st.period.key[0]]}` : '') + '.' : st.note + '.'}`;
+  ui.rowMsg[row.id] = { text };
+  ui.notice = paused ? '' : text;
+  announce(text);
+  render();
+}
+
+// ---------- sound and buzz (optional; fail quietly where unsupported) ----------
+let audio = null;
+function feedback() {
+  const s = state.kv.settings || {};
+  if (s.sound) {
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === 'suspended') audio.resume();
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.type = 'sine'; o.frequency.value = 880;
+      g.gain.setValueAtTime(0.0001, audio.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.15, audio.currentTime + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.12);
+      o.connect(g).connect(audio.destination);
+      o.start(); o.stop(audio.currentTime + 0.13);
+    } catch { /* no sound available: stay quiet */ }
+  }
+  if (s.buzz) {
+    try { if (typeof navigator.vibrate === 'function') navigator.vibrate(25); } catch { /* not allowed: stay quiet */ }
+  }
+}
+const canBuzz = () => typeof navigator.vibrate === 'function';
+
+// ---------- settings, export and restore ----------
+function openSettings() {
+  const s = state.kv.settings || {};
+  $('set-sound').checked = !!s.sound;
+  $('set-buzz').checked = !!s.buzz;
+  $('buzz-note').hidden = canBuzz();
+  $('export-msg').textContent = state.kv.lastExport
+    ? `Last backup: ${instantLabel(Date.parse(state.kv.lastExport), state.zone)}.`
+    : 'No backup saved from this board yet.';
+  $('import-result').replaceChildren();
+  $('import-file').value = '';
+  ui.pendingImport = null;
+  $('share-backup').hidden = !(navigator.canShare && navigator.canShare({ files: [new File(['{}'], 'x.json', { type: 'application/json' })] }));
+  renderPutBack();
+  $('settings-zone').textContent = `Board time zone: ${state.zone}. Weeks start Monday. ${APP_VERSION}.`;
+  $('settings').showModal();
+}
+
+function renderPutBack() {
+  const pre = state.kv.preRestore;
+  $('put-back').hidden = !pre;
+  if (pre) $('put-back-text').textContent = `The board from before your last restore was kept (${pre.data.rows.length} rows, ${pre.data.events.filter(e => e.type === 'log').length} logs, saved ${instantLabel(Date.parse(pre.savedAt), state.zone)}).`;
+}
+
+async function saveSettings() {
+  const settings = { sound: $('set-sound').checked, buzz: $('set-buzz').checked };
+  await store.setKv('settings', settings);
+  await reload();
+  if (settings.sound || settings.buzz) feedback();
+}
+
+function backupBlob() {
+  const data = makeBackup(state, now(), APP_VERSION);
+  const name = backupFileName(localDate(now(), state.zone));
+  const logs = data.events.filter(e => e.type === 'log').length;
+  return { name, logs, rows: data.rows.length, blob: new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }) };
+}
+
+async function exportBackup() {
+  await reload();
+  const b = backupBlob();
+  const url = URL.createObjectURL(b.blob);
+  const a = h('a', { href: url, download: b.name, hidden: true });
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 4000);
+  $('export-msg').textContent = `Backup ready: ${b.name} (${b.rows} rows, ${b.logs} logs). On iPhone, choose where to save it, such as Files.`;
+  await store.setKv('lastExport', new Date(now()).toISOString());
+}
+
+async function shareBackup() {
+  await reload();
+  const b = backupBlob();
+  try {
+    await navigator.share({ files: [new File([b.blob], b.name, { type: 'application/json' })], title: 'Bead Board backup' });
+    $('export-msg').textContent = `Backup shared: ${b.name}.`;
+    await store.setKv('lastExport', new Date(now()).toISOString());
+  } catch (e) {
+    if (e && e.name !== 'AbortError') $('export-msg').textContent = 'Sharing didn’t work here. Use “Save a backup file” instead.';
+  }
+}
+
+async function chooseImport() {
+  const file = $('import-file').files[0];
+  const box = $('import-result');
+  box.replaceChildren();
+  ui.pendingImport = null;
+  if (!file) return;
+  let text = '';
+  try { text = await file.text(); } catch { text = ''; }
+  const res = readBackup(text);
+  if (!res.ok) {
+    box.append(h('div', { class: 'import-box bad', 'data-import': 'invalid' },
+      h('p', { class: 'error', text: `This file can’t be restored. Nothing was changed.` }),
+      h('ul', {}, res.problems.map(p => h('li', { text: p })))));
+    return;
+  }
+  ui.pendingImport = res;
+  const curLogs = state.events.filter(e => e.type === 'log').length;
+  const s = res.summary;
+  const zoneNote = s.zone !== state.zone ? ` Its days follow ${s.zone}.` : '';
+  box.append(h('div', { class: 'import-box', 'data-import': 'valid' },
+    h('p', { text: `Backup from ${s.exportedAt ? instantLabel(Date.parse(s.exportedAt), state.zone) : 'an unknown date'}: ${s.rows} rows (${s.archived} archived) and ${s.logs} logs.${zoneNote}` }),
+    h('p', { class: 'small', text: `Restoring replaces this board (${state.rows.length} rows, ${curLogs} logs). This board is kept, so you can put it back afterwards.` }),
+    h('div', { class: 'row-actions' },
+      h('button', { class: 'btn', type: 'button', id: 'import-confirm', text: 'Replace with this backup', onclick: confirmImport }),
+      h('button', { class: 'btn btn-light', type: 'button', id: 'import-cancel', text: 'Cancel', onclick: () => { ui.pendingImport = null; box.replaceChildren(); $('import-file').value = ''; } }))));
+}
+
+async function confirmImport() {
+  const res = ui.pendingImport;
+  if (!res) return;
+  ui.pendingImport = null;
+  const counts = await store.restoreData(res.data);
+  $('import-file').value = '';
+  ui.moreFor = null; ui.exactFor = null; ui.rowMsg = {};
+  await reload();
+  $('import-result').replaceChildren(h('p', { class: 'note', 'data-import': 'done', text: `Restored ${counts.rows} rows and ${res.summary.logs} logs.` }));
+  renderPutBack();
+  ui.notice = `Board restored from backup: ${counts.rows} rows and ${res.summary.logs} logs.`;
+  render();
+}
+
+async function putBack() {
+  const counts = await store.undoRestore();
+  await reload();
+  $('import-result').replaceChildren(h('p', { class: 'note', 'data-import': 'put-back', text: `Put back the earlier board (${counts.rows} rows).` }));
+  renderPutBack();
+  ui.notice = 'The board from before the restore is back.';
+  render();
 }
 
 async function toggleCategory(category) {
@@ -487,8 +688,17 @@ function setupFocusControls() {
     render();
   });
   bind('f-filter', 'filter'); bind('f-category', 'category'); bind('f-subgroup', 'subgroup'); bind('f-period', 'period'); bind('f-sort', 'sort');
-  $('tab-focus').addEventListener('click', () => { ui.view = 'focus'; ui.moreFor = null; ui.exactFor = null; render(); });
-  $('tab-board').addEventListener('click', () => { ui.view = 'board'; ui.moreFor = null; ui.exactFor = null; render(); });
+  for (const v of ['focus', 'board', 'review']) {
+    $('tab-' + v).addEventListener('click', () => { ui.view = v; ui.moreFor = null; ui.exactFor = null; ui.notice = ''; ui.reviewWeek = null; render(); });
+  }
+  const shiftWeek = n => {
+    const thisWeek = weekStartOf(localDate(now(), state.zone));
+    const next = addDays(ui.reviewWeek || thisWeek, 7 * n);
+    ui.reviewWeek = next >= thisWeek ? null : next;
+    render();
+  };
+  $('week-prev').addEventListener('click', () => shiftWeek(-1));
+  $('week-next').addEventListener('click', () => shiftWeek(1));
 }
 
 // ---------- offline + start ----------
@@ -531,6 +741,16 @@ async function main() {
   $('history-close').addEventListener('click', () => $('history').close());
   $('archived-toggle').addEventListener('click', () => { ui.archivedOpen = !ui.archivedOpen; render(); });
   setupFocusControls();
+  $('open-settings').addEventListener('click', openSettings);
+  $('settings-close').addEventListener('click', () => $('settings').close());
+  $('set-sound').addEventListener('change', saveSettings);
+  $('set-buzz').addEventListener('change', saveSettings);
+  $('export').addEventListener('click', exportBackup);
+  $('share-backup').addEventListener('click', shareBackup);
+  $('import-file').addEventListener('change', chooseImport);
+  $('put-back-btn').addEventListener('click', putBack);
+  // Ask the browser to keep this board's storage even when space runs low (quiet if refused).
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch { /* ignore */ }
   // Another tab changed the board, or time passed while hidden: refresh when this one comes back.
   document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
   // A day or period ended while the board was open: refresh by itself.

@@ -32,7 +32,19 @@
   <nav id="tabs" class="tabs" hidden aria-label="Views">
     <button id="tab-focus" class="tab" type="button" aria-pressed="true">Focus</button>
     <button id="tab-board" class="tab" type="button" aria-pressed="false">Board</button>
+    <button id="tab-review" class="tab" type="button" aria-pressed="false">Review</button>
   </nav>
+
+  <p id="notice" class="notice" hidden></p>
+
+  <section id="review" hidden aria-label="Weekly review">
+    <div class="week-nav">
+      <button id="week-prev" class="btn btn-light" type="button" aria-label="Previous week">‹ Earlier</button>
+      <h2 id="week-title">This week</h2>
+      <button id="week-next" class="btn btn-light" type="button" aria-label="Next week">Later ›</button>
+    </div>
+    <div id="review-list"></div>
+  </section>
 
   <section id="focus" hidden aria-label="Focus">
     <div class="focus-controls">
@@ -99,7 +111,35 @@
   </div>
 </dialog>
 
-<footer class="foot"><small id="zone" class="muted"></small><br><small id="version" class="muted"></small> <small id="offline" class="muted"></small></footer>
+<dialog id="settings" aria-labelledby="settings-title">
+  <h2 id="settings-title">Settings and backup</h2>
+  <h3>Feedback</h3>
+  <label class="check"><input type="checkbox" id="set-sound"> Play a short sound when I log</label>
+  <label class="check"><input type="checkbox" id="set-buzz"> Buzz when I log</label>
+  <p id="buzz-note" class="muted small" hidden>This phone’s browser doesn’t allow buzzing (iPhone Safari doesn’t), so nothing will buzz here.</p>
+  <h3>Backup</h3>
+  <p class="muted small">A backup file holds every row and every log. Keep one somewhere safe, like Files or iCloud Drive.</p>
+  <div class="row-actions">
+    <button id="export" class="btn" type="button">Save a backup file</button>
+    <button id="share-backup" class="btn btn-light" type="button" hidden>Share backup…</button>
+  </div>
+  <p id="export-msg" class="note small" role="status"></p>
+  <h3>Restore</h3>
+  <p class="muted small">Choose a backup file. You’ll see what’s in it before anything changes.</p>
+  <label for="import-file" class="btn btn-light file-btn">Choose backup file</label>
+  <input id="import-file" type="file" accept=".json,application/json" class="visually-hidden">
+  <div id="import-result" role="alert"></div>
+  <div id="put-back" hidden>
+    <p class="muted small" id="put-back-text"></p>
+    <button id="put-back-btn" class="btn btn-light" type="button">Put back the earlier board</button>
+  </div>
+  <p class="muted small" id="settings-zone"></p>
+  <div class="dialog-actions">
+    <button type="button" class="btn btn-light" id="settings-close">Close</button>
+  </div>
+</dialog>
+
+<footer class="foot"><button id="open-settings" class="link-btn" type="button">Settings and backup</button><br><small id="zone" class="muted"></small><br><small id="version" class="muted"></small> <small id="offline" class="muted"></small></footer>
 <script type="module" src="app.js"></script>
 </body>
 </html>
