@@ -82,8 +82,11 @@ export async function openStore(name = DB_NAME) {
     open.transaction.objectStore('kv').put(SCHEMA, 'schema');
   };
   const db = await req(open);
-  db.onversionchange = () => db.close();
-  return new Store(db);
+  const store = new Store(db);
+  // A newer version of the app opened this board: let go of it and tell the page,
+  // which reloads so the new version runs (review F1).
+  db.onversionchange = () => { db.close(); store.closed = true; if (store.onVersionChange) store.onVersionChange(); };
+  return store;
 }
 
 const fail = (code, message) => { const e = new Error(message); e.code = code; return e; };
@@ -175,7 +178,11 @@ class Store {
     const latest = pending || cur;
     let outcome = 'updated';
     let effectiveFrom = null;
-    if (!sameRule(latest.rule, rule)) {
+    if (pending && cur && sameRule(cur.rule, rule)) {
+      // Changed back to the goal already in force: drop the waiting change (review F6).
+      row.revisions = row.revisions.filter(r => r !== pending);
+      outcome = 'cancelled';
+    } else if (!sameRule(latest.rule, rule)) {
       const events = await req(t.objectStore('events').index('rowId').getAll(rowId));
       const undone = undoneIds(events);
       const nextRevision = Math.max(...row.revisions.map(r => r.revision)) + 1;
@@ -192,11 +199,17 @@ class Store {
         const liveThisPeriod = liveLogs(events, rowId, cur.revision, period.key, undone).length > 0;
         if (!everLogged) {
           row.revisions = keepStarted();
-          // Nothing was ever logged under this rule, so it is simply replaced.
+          // Nothing was ever logged under this rule. If the new rule starts now it simply
+          // replaces it; if it starts later, the current rule stays in force until then and
+          // the new one waits as a pending revision (review F2).
           const start = ruleStart(rule, now, zone);
-          cur.rule = rule; cur.startedAt = iso;
-          if (start > now) { cur.effectiveFrom = start; outcome = 'pending'; }
-          effectiveFrom = cur.effectiveFrom;
+          if (start > now) {
+            row.revisions.push({ revision: pending ? pending.revision : nextRevision, rule, startedAt: iso, effectiveFrom: start });
+            outcome = 'pending';
+          } else {
+            cur.rule = rule; cur.startedAt = iso;
+          }
+          effectiveFrom = start > now ? start : cur.effectiveFrom;
         } else if (curRule.period === 'once') {
           if (!startFresh && liveThisPeriod) return abort(fail('needs-fresh-start', 'needs-fresh-start'));
           row.revisions = keepStarted();
@@ -243,6 +256,24 @@ class Store {
     s.put(row);
     await finished(t);
     return row;
+  }
+
+  /**
+   * Changes the board time zone from now on (review F4). Saved logs keep their board dates
+   * and periods; days and resets follow the new zone from this moment.
+   */
+  async setZone(zone) {
+    if (!isValidZone(zone)) throw new Error('That time zone isn’t recognized.');
+    const t = this.db.transaction('kv', 'readwrite');
+    const kv = t.objectStore('kv');
+    const old = await req(kv.get('zone'));
+    if (old !== zone) {
+      const hist = (await req(kv.get('zoneHistory'))) || [];
+      hist.push({ from: old || null, to: zone, at: new Date(this.now()).toISOString() });
+      kv.put(hist, 'zoneHistory');
+      kv.put(zone, 'zone');
+    }
+    await finished(t);
   }
 
   /** Pause or resume a row. Goal and logs are kept; pauses are recorded with their times. */
@@ -295,14 +326,14 @@ class Store {
       const [rows, events, keys, values] = await Promise.all([
         req(rowsStore.getAll()), req(evStore.getAll()), req(kv.getAllKeys()), req(kv.getAll()),
       ]);
-      const cur = Object.fromEntries(keys.map((k, i) => [k, values[i]]).filter(([k]) => ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone'].includes(k)));
+      const cur = Object.fromEntries(keys.map((k, i) => [k, values[i]]).filter(([k]) => ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone', 'zoneHistory', 'lastExport'].includes(k)));
       kv.put({ savedAt: new Date(this.now()).toISOString(), data: { rows, events, kv: cur } }, 'preRestore');
     }
     rowsStore.clear();
     evStore.clear();
     for (const r of data.rows) rowsStore.put(r);
     for (const e of data.events) evStore.put(e);
-    for (const k of ['zone', 'weekStart', 'seq', 'collapsed', 'settings']) {
+    for (const k of ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'zoneHistory']) {
       if (data.kv[k] !== undefined) kv.put(data.kv[k], k); else if (k !== 'zone' && k !== 'weekStart') kv.delete(k);
     }
     const maxSeq = data.events.reduce((m, e) => Math.max(m, e.seq || 0), 0);
@@ -377,7 +408,7 @@ class Store {
    * Reverses the latest committed log, once, while its period and rule are still in force.
    * undoId is created once per Undo tap; a replay of the same undoId has no second effect.
    */
-  async commitUndo({ undoId }) {
+  async commitUndo({ undoId, expectedEventId }) {
     const t = this.db.transaction(['events', 'kv', 'rows'], 'readwrite');
     const evStore = t.objectStore('events');
     const kv = t.objectStore('kv');
@@ -385,6 +416,11 @@ class Store {
     if (existing) { t.abort(); await finished(t).catch(() => {}); return { status: existing.type === 'undo' ? 'replay' : 'rejected', event: existing }; }
     const undo = await req(kv.get('undo'));
     if (!undo) { t.abort(); await finished(t).catch(() => {}); return { status: 'rejected', reason: 'Nothing to undo.' }; }
+    if (expectedEventId && undo.eventId !== expectedEventId) {
+      // Another tab logged since this Undo bar was drawn (review F3).
+      t.abort(); await finished(t).catch(() => {});
+      return { status: 'rejected', reason: 'The board changed. Check Undo again.' };
+    }
     const target = await req(evStore.get(undo.eventId));
     const row = await req(t.objectStore('rows').get(undo.rowId));
     const zone = await this.#zone(kv);

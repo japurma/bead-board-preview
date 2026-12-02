@@ -1,7 +1,7 @@
 'use strict';
 // Bead Board service worker: cache the app shell so the board opens offline.
 // Bump CACHE with every release so phones pick up the new files.
-const CACHE = 'bead-board-m3-2026-12-02.1';
+const CACHE = 'bead-board-m3-2026-12-02.2';
 const SHELL = [
   './', './index.html', './styles.css', './app.js', './model.js', './calendar.js', './store.js', './templates.js', './backup.js',
   './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
@@ -25,5 +25,6 @@ self.addEventListener('fetch', event => {
       (await cache.match('./index.html')) || fetch(request)));
     return;
   }
-  event.respondWith(caches.match(request, { ignoreSearch: true }).then(hit => hit || fetch(request)));
+  // Only this version's cache, so an update never mixes files from two versions (review F5).
+  event.respondWith(caches.open(CACHE).then(cache => cache.match(request, { ignoreSearch: true })).then(hit => hit || fetch(request)));
 });

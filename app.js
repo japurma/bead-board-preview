@@ -11,7 +11,7 @@ import { deviceZone, localDate, addDays, startOfDate, dateLabel, instantLabel } 
 import { STARTERS, FIRST_STARTER } from './templates.js';
 import { makeBackup, readBackup, backupFileName } from './backup.js';
 
-export const APP_VERSION = 'm3-2026-12-02.1';
+export const APP_VERSION = 'm3-2026-12-02.2';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -45,6 +45,21 @@ function announce(text) {
 }
 
 const now = () => store.now();
+
+/**
+ * Runs a save. If it fails, nothing pretends to have worked: the row (or the page) says
+ * "Not saved. Try again." and the board is redrawn from what is really stored (review F1).
+ */
+async function guarded(rowId, fn) {
+  try { return await fn(); }
+  catch (err) {
+    const text = store.closed ? 'A newer version is ready. Reloading…' : 'Not saved. Try again.';
+    if (rowId) ui.rowMsg[rowId] = { text, error: true }; else ui.notice = text;
+    announce(text);
+    try { await reload(); } catch { render(); }
+    return undefined;
+  }
+}
 
 async function reload() {
   state = await store.loadAll();
@@ -111,7 +126,7 @@ function renderSetup() {
     const data = readForm(f);
     const problems = [...validateRowMeta(data), ...validateRule(data.rule)];
     if (problems.length) { err.textContent = problems.join(' '); return; }
-    await store.addRow(data);
+    try { await store.addRow(data); } catch { err.textContent = 'Not saved. Try again.'; return; }
     announce(`${data.name} added. ${explainRule(data.rule)}`);
     await reload();
   } }, form, err, h('div', { class: 'dialog-actions' }, other, start));
@@ -301,7 +316,8 @@ async function logAmount(st, amount) {
   const row = st.row;
   ui.rowMsg[row.id] = null;
   ui.notice = '';
-  const result = await store.commitLog({ actionId: newId(), rowId: row.id, revision: st.rev.revision, periodKey: st.period.key, amount });
+  const result = await guarded(row.id, () => store.commitLog({ actionId: newId(), rowId: row.id, revision: st.rev.revision, periodKey: st.period.key, amount }));
+  if (!result) return;
   if (result.status === 'committed') {
     ui.exactFor = null;
     feedback();
@@ -322,13 +338,17 @@ async function logAmount(st, amount) {
 }
 
 async function undoLast() {
-  const result = await store.commitUndo({ undoId: newId() });
+  const expectedEventId = state.kv.undo && state.kv.undo.eventId;
+  const result = await guarded(null, () => store.commitUndo({ undoId: newId(), expectedEventId }));
+  if (!result) return;
   await reload();
   if (result.status === 'committed') {
     const st = stateOf(result.target.rowId);
     announce(`Undone. ${st ? st.row.name + ': ' + progressText(st.total, st.rule) : ''}`);
   } else {
-    announce(result.reason || 'Nothing to undo.');
+    ui.notice = result.reason || 'Nothing to undo.';
+    announce(ui.notice);
+    render();
   }
 }
 
@@ -339,14 +359,14 @@ async function pin(row, pinned) {
     ui.moreFor = null;
     announce(pinned ? `${row.name} pinned to the top of Focus.` : `${row.name} unpinned.`);
   } catch (err) {
-    ui.rowMsg[row.id] = { text: err.message, error: true };
+    ui.rowMsg[row.id] = { text: err.code === 'pin-limit' ? err.message : 'Not saved. Try again.', error: true };
   }
   await reload();
 }
 
 async function pause(row, paused) {
   ui.notice = '';
-  await store.setPaused(row.id, paused);
+  if (!(await guarded(row.id, () => store.setPaused(row.id, paused)))) return;
   ui.moreFor = null;
   await reload();
   const st = stateOf(row.id);
@@ -396,8 +416,28 @@ function openSettings() {
   ui.pendingImport = null;
   $('share-backup').hidden = !(navigator.canShare && navigator.canShare({ files: [new File(['{}'], 'x.json', { type: 'application/json' })] }));
   renderPutBack();
-  $('settings-zone').textContent = `Board time zone: ${state.zone}. Weeks start Monday. ${APP_VERSION}.`;
+  renderZoneSetting();
+  $('zone-msg').textContent = '';
+  $('settings-zone').textContent = `Weeks start Monday. ${APP_VERSION}.`;
   $('settings').showModal();
+}
+
+function renderZoneSetting() {
+  const dz = deviceZone();
+  let zones = [];
+  try { zones = Intl.supportedValuesOf('timeZone'); } catch { zones = []; }
+  zones = [...new Set([state.zone, dz, ...zones])];
+  const opt = z => h('option', { value: z, text: z === dz ? `${z} (this phone)` : z, selected: z === state.zone });
+  $('set-zone').replaceChildren(...zones.map(opt));
+}
+
+async function changeZone() {
+  const zone = $('set-zone').value;
+  if (zone === state.zone) return;
+  if (!confirm(`Make days follow ${zone} from now on? Saved logs keep their dates.`)) { renderZoneSetting(); return; }
+  if ((await guarded(null, () => store.setZone(zone).then(() => true))) === undefined) { renderZoneSetting(); return; }
+  await reload();
+  $('zone-msg').textContent = `Days now follow ${zone}.`;
 }
 
 function renderPutBack() {
@@ -407,8 +447,8 @@ function renderPutBack() {
 }
 
 async function saveSettings() {
-  const settings = { sound: $('set-sound').checked, buzz: $('set-buzz').checked };
-  await store.setKv('settings', settings);
+  const settings = { ...(state.kv.settings || {}), sound: $('set-sound').checked, buzz: $('set-buzz').checked };
+  if ((await guarded(null, () => store.setKv('settings', settings).then(() => true))) === undefined) return;
   await reload();
   if (settings.sound || settings.buzz) feedback();
 }
@@ -475,7 +515,13 @@ async function confirmImport() {
   const res = ui.pendingImport;
   if (!res) return;
   ui.pendingImport = null;
-  const counts = await store.restoreData(res.data);
+  let counts;
+  try { counts = await store.restoreData(res.data); }
+  catch {
+    $('import-result').replaceChildren(h('p', { class: 'error', 'data-import': 'failed', text: 'Restore didn’t finish, so nothing was changed. Try again.' }));
+    await reload().catch(() => {});
+    return;
+  }
   $('import-file').value = '';
   ui.moreFor = null; ui.exactFor = null; ui.rowMsg = {};
   await reload();
@@ -486,7 +532,9 @@ async function confirmImport() {
 }
 
 async function putBack() {
-  const counts = await store.undoRestore();
+  let counts;
+  try { counts = await store.undoRestore(); }
+  catch { $('import-result').replaceChildren(h('p', { class: 'error', text: 'Not saved. Try again.' })); return; }
   await reload();
   $('import-result').replaceChildren(h('p', { class: 'note', 'data-import': 'put-back', text: `Put back the earlier board (${counts.rows} rows).` }));
   renderPutBack();
@@ -497,20 +545,20 @@ async function putBack() {
 async function toggleCategory(category) {
   const collapsed = { ...(state.kv.collapsed || {}) };
   collapsed[category] = !collapsed[category];
-  await store.setKv('collapsed', collapsed);
+  if ((await guarded(null, () => store.setKv('collapsed', collapsed).then(() => true))) === undefined) return;
   await reload();
 }
 
 async function move(row, direction) {
   const updates = moveRow(state.rows, row.id, direction);
   if (!updates.length) return;
-  await store.setOrders(updates);
+  if ((await guarded(row.id, () => store.setOrders(updates).then(() => true))) === undefined) return;
   announce(`${row.name} moved ${direction}.`);
   await reload();
 }
 
 async function archive(row, archived) {
-  await store.setArchived(row.id, archived);
+  if (!(await guarded(row.id, () => store.setArchived(row.id, archived)))) return;
   ui.moreFor = null;
   announce(archived ? `${row.name} archived. Its history is kept.` : `${row.name} restored.`);
   await reload();
@@ -614,7 +662,8 @@ async function saveEditor(e) {
       }
       const text = result.outcome === 'pending'
         ? `Saved. The new goal starts ${result.effectiveLabel}. Until then the current goal stays.`
-        : result.outcome === 'new-revision' ? 'Saved. The new goal starts now; earlier logs keep their original goal in History.' : 'Saved.';
+        : result.outcome === 'new-revision' ? 'Saved. The new goal starts now; earlier logs keep their original goal in History.'
+        : result.outcome === 'cancelled' ? 'Change cancelled. The current goal stays.' : 'Saved.';
       ui.rowMsg[editorTarget.rowId] = { text };
       announce(`${data.name}: ${text}`);
     }
@@ -622,7 +671,9 @@ async function saveEditor(e) {
     ui.moreFor = null;
     await reload();
   } catch (err) {
-    $('editor-error').textContent = err.message;
+    // Validation problems come back as plain sentences; anything else is a failed save.
+    $('editor-error').textContent = store.closed ? 'A newer version is ready. Reloading…'
+      : err instanceof DOMException || !err.message ? 'Not saved. Try again.' : err.message;
   }
 }
 
@@ -717,7 +768,7 @@ async function registerWorker() {
       // A newer version took over: reload once so the new files run (nothing open is lost;
       // every log is already saved).
       if (hadController && !document.querySelector('dialog[open]') && !ui.exactFor) location.reload();
-      else ok();
+      else { if (hadController) ui.reloadWanted = true; ok(); } // retried when the dialog closes (review F1)
     });
     await ok();
   } catch (e) {
@@ -754,7 +805,18 @@ async function main() {
   // Another tab changed the board, or time passed while hidden: refresh when this one comes back.
   document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
   // A day or period ended while the board was open: refresh by itself.
-  setInterval(() => { if (now() >= ui.nextChange && !document.querySelector('dialog[open]')) reload(); }, 10000);
+  setInterval(() => {
+    const busy = document.querySelector('dialog[open]') || ui.exactFor;
+    if (ui.reloadWanted && !busy) { location.reload(); return; }
+    if (now() >= ui.nextChange && !document.querySelector('dialog[open]')) reload();
+  }, 10000);
+  // Another tab opened a newer version of the board: reload so this one runs it too.
+  store.onVersionChange = () => {
+    ui.notice = 'A newer version is ready. Reloading…';
+    try { $('notice').hidden = false; $('notice').textContent = ui.notice; } catch { /* ignore */ }
+    setTimeout(() => location.reload(), 800);
+  };
+  $('set-zone').addEventListener('change', changeZone);
   await reload();
   window.__bb = { store, reload, state: () => state, states: () => states, ui, version: APP_VERSION };
   document.documentElement.dataset.ready = 'true';

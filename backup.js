@@ -6,7 +6,7 @@ import { isValidZone } from './calendar.js';
 export const BACKUP_APP = 'bead-board';
 export const BACKUP_FORMAT = 1;
 export const MAX_BACKUP_BYTES = 20 * 1024 * 1024;
-const KV_KEYS = ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone'];
+const KV_KEYS = ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone', 'zoneHistory', 'lastExport'];
 
 export function makeBackup({ rows, events, kv }, now, appVersion) {
   const keep = {};
