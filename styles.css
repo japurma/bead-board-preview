@@ -141,6 +141,10 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
   background: var(--ink); color: var(--bg); border-radius: 14px; padding: 8px 8px 8px 14px; box-shadow: 0 4px 16px rgb(0 0 0 / .25);
 }
 .undo-bar p { margin: 0; }
+/* The bar shrinks after a few seconds to a small pill in the same corner, while Undo is valid. */
+.undo-bar.mini { left: auto; background: transparent; box-shadow: none; padding: 0; }
+.undo-bar.mini p, .undo-bar.mini #undo-note { display: none; }
+.undo-bar.mini #undo { min-height: 48px; padding: 6px 18px; border-radius: 24px; white-space: nowrap; background: var(--ink); color: var(--bg); border-color: var(--bg); box-shadow: 0 4px 16px rgb(0 0 0 / .3); }
 .undo-bar .btn-light { color: var(--bg); border-color: var(--bg); }
 .sr-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .foot { text-align: center; margin-top: 24px; }

@@ -22,7 +22,7 @@ import {
   FUN_FEATURES, funOn, computeRewards, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff,
 } from './rewards.js';
 
-export const APP_VERSION = 'm3.9-2026-12-02.3';
+export const APP_VERSION = 'm3.9-2026-12-02.5';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -80,6 +80,7 @@ async function reload() {
     try { state.kv.settings = await store.stampFunOff(today); } catch { /* tried again next time */ }
   }
   await ensurePicks();
+  pruneAlerts();
   render();
 }
 
@@ -281,6 +282,48 @@ const ALERTS = [[0, 'At that time'], [15, '15 minutes before'], [60, '1 hour bef
 // On an iPhone, a "15 minutes before" alert from this file was kept; an at-the-time alert was
 // not seen to be (it may have been missed by hand), so "before" is the default.
 const DEFAULT_ALERT = 15;
+// A3: the alert chosen for a to-do is remembered on this device (not in the board or its
+// backups), so the panel shows it again after Save, after a Calendar file, and after a reload.
+const ALERT_KEY = 'bead-board-alerts';
+const alertMap = () => { try { const m = JSON.parse(localStorage.getItem(ALERT_KEY) || '{}'); return m && typeof m === 'object' && !Array.isArray(m) ? m : {}; } catch { return {}; } };
+function alertFor(rowId) {
+  const m = alertMap();
+  // A repeating to-do's next occurrence starts with the alert chosen for the one it came from.
+  let id = rowId;
+  for (let i = 0; i < 50 && id; i++) {
+    if (ALERTS.some(([n]) => n === m[id])) return m[id];
+    const row = state.rows.find(r => r.id === id);
+    const from = row && row.spawnedBy ? state.events.find(e => e.id === row.spawnedBy) : null;
+    id = from ? from.rowId : null;
+  }
+  return DEFAULT_ALERT;
+}
+const alertKept = id => state.rows.some(r => r.id === id && r.todo && !r.archived);
+function rememberAlert(rowId, minutes) {
+  if (!ALERTS.some(([n]) => n === minutes)) return;
+  try {
+    const m = alertMap();
+    for (const id of Object.keys(m)) if (!alertKept(id)) delete m[id];
+    m[rowId] = minutes;
+    localStorage.setItem(ALERT_KEY, JSON.stringify(m));
+  } catch { /* private mode: the choice then lasts until the panel closes */ }
+}
+/** Drops the remembered alert of every to-do that is no longer on the board. */
+function pruneAlerts() {
+  try {
+    const m = alertMap();
+    const gone = Object.keys(m).filter(id => !alertKept(id));
+    if (!gone.length) return;
+    for (const id of gone) delete m[id];
+    if (Object.keys(m).length) localStorage.setItem(ALERT_KEY, JSON.stringify(m)); else localStorage.removeItem(ALERT_KEY);
+  } catch { /* nothing to clean */ }
+}
+/** The alert a Calendar file really holds, in minutes before the event (read from the file). */
+function alertInFile(text) {
+  const m = /^TRIGGER:(?:-PT(\d+)M|PT0S)\s*$/m.exec(text);
+  return m ? Number(m[1] || 0) : null;
+}
+const alertWords = minutes => { const t = (ALERTS.find(([n]) => n === minutes) || ALERTS[0])[1]; return t.charAt(0).toLowerCase() + t.slice(1); };
 const canShareIcs = () => {
   try { return !!(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.ics', { type: 'text/calendar' })] })); } catch { return false; }
 };
@@ -291,7 +334,7 @@ function whenPanel(row, due) {
   const draft = ui.remindDraft || (ui.remindDraft = {
     date: due ? due.date : '', time: (due && due.time) || '',
     showDays: Number.isInteger(row.showDays) ? row.showDays : DEFAULT_SHOW_DAYS,
-    every: row.repeat ? String(row.repeat.every) : '', unit: row.repeat ? row.repeat.unit : 'days', alert: DEFAULT_ALERT,
+    every: row.repeat ? String(row.repeat.every) : '', unit: row.repeat ? row.repeat.unit : 'days', alert: alertFor(row.id),
   });
   const bind = (el, key, num) => { el.addEventListener('input', () => { draft[key] = num ? Number(el.value) : el.value; }); el.addEventListener('change', () => { draft[key] = num ? Number(el.value) : el.value; }); return el; };
   const date = bind(h('input', { type: 'date', id: 'remind-date', value: draft.date }), 'date');
@@ -301,6 +344,7 @@ function whenPanel(row, due) {
   const every = bind(h('input', { type: 'number', id: 'repeat-every', inputmode: 'numeric', min: '1', max: String(MAX_REPEAT), step: '1', value: draft.every, placeholder: 'No repeat' }), 'every');
   const unit = bind(h('select', { id: 'repeat-unit' }, Object.keys(REPEAT_UNITS).map(u => h('option', { value: u, selected: u === draft.unit, text: u }))), 'unit');
   const alert = bind(h('select', { id: 'remind-alert' }, ALERTS.map(([n, t]) => h('option', { value: String(n), selected: n === draft.alert, text: t }))), 'alert', true);
+  alert.addEventListener('change', () => rememberAlert(row.id, Number(alert.value)));
   const close = () => { ui.remindFor = null; ui.remindDraft = null; ui.rowMsg[row.id] = null; render(); };
   return h('div', { class: 'todo-panel', 'data-panel': 'remind' },
     h('div', { class: 'field-row' },
@@ -379,9 +423,11 @@ async function saveReminder(row, how) {
   // The wording never promises an alert: it asks the user to check the event in Calendar.
   const checkAlert = ' Then check the “Alert” line on the event in Calendar.';
   let handed = `Open ${name} and tap “Add to Calendar”.` + checkAlert;
+  let made = true;
+  rememberAlert(row.id, alertMinutes);
   if (how === 'share') {
     try { await navigator.share({ files: [new File([blob], name, { type: 'text/calendar' })], title: row.name }); handed = 'Choose Calendar, or open the file and tap “Add to Calendar”.' + checkAlert; }
-    catch (e) { handed = e && e.name === 'AbortError' ? 'The Calendar file wasn’t shared, so there is no alert yet.' : 'Sharing didn’t work here. Use “Get Calendar file” instead.'; }
+    catch (e) { made = false; handed = e && e.name === 'AbortError' ? 'The Calendar file wasn’t shared, so there is no alert yet.' : 'Sharing didn’t work here. Use “Get Calendar file” instead.'; }
   } else {
     const url = URL.createObjectURL(blob);
     const a = h('a', { href: url, download: name, hidden: true });
@@ -390,7 +436,9 @@ async function saveReminder(row, how) {
   }
   const saved = await guarded(row.id, () => store.setTodo(row.id, { ...v, due: next }));
   if (!saved) return;
-  const text = `Due ${dueLabel(saved.due, state.zone)}. ${handed} Bead Board itself won’t alert you.` + whereNow(saved);
+  // A7: a receipt that repeats what the file holds: the to-do, its date and time, and the alert.
+  const text = (made ? `Calendar file created · ${row.name} · ${dueLabel(saved.due, state.zone)} · alert ${alertWords(alertInFile(ics.text) ?? alertMinutes)}. ` : `Due ${dueLabel(saved.due, state.zone)}. `)
+    + `${handed} Bead Board itself won’t alert you.` + whereNow(saved);
   ui.remindDraft = null;
   ui.rowMsg[row.id] = { text };
   announce(text);
@@ -780,7 +828,8 @@ function renderRoutinePanel() {
   const idx = prog.current ? prog.steps.indexOf(prog.current) + 1 : prog.steps.length;
   box.hidden = false;
   box.className = 'routine';
-  box.replaceChildren(
+  // A1: only real elements go in (replaceChildren would print an empty slot as the word "null").
+  box.replaceChildren(...[
     h('h2', { id: 'routine-title', text: prog.finished ? `${routine.name}: all done!` : `${routine.name} · step ${idx} of ${prog.steps.length}` }),
     h('ol', {}, prog.steps.map(s => h('li', {
       class: s.done ? 'done' : prog.current && s.id === prog.current.id ? 'current' : '', 'data-step': s.id,
@@ -789,7 +838,10 @@ function renderRoutinePanel() {
     prog.current ? h('div', { id: 'routine-current' }, rowCard(prog.current.state, null)) : null,
     h('div', { class: 'row-actions' },
       prog.current ? h('button', { class: 'btn btn-light', type: 'button', id: 'routine-skip', text: 'Skip this step', onclick: () => { run.skipped.push(prog.current.id); render(); } }) : null,
-      h('button', { class: 'btn btn-light', type: 'button', id: 'routine-end', text: prog.finished ? 'Close routine' : 'End routine', onclick: () => { ui.routineRun = null; render(); } })));
+      h('button', { class: 'btn btn-light', type: 'button', id: 'routine-end', text: prog.finished ? 'Close routine' : 'End routine', onclick: () => { ui.routineRun = null; render(); } })),
+  ].filter(Boolean));
+  // A4: a routine that was just started is brought into view.
+  if (run.justStarted) { run.justStarted = false; box.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }
   if (prog.finished && !run.celebrated) { run.celebrated = true; bigCelebration(`${routine.name} done. Nice work!`); }
 }
 
@@ -797,7 +849,7 @@ function openRoutines() {
   const list = state.kv.routines || [];
   const items = list.length ? list.map(r => h('div', { class: 'routine-row', 'data-routine': r.id },
     h('span', { text: `${r.name} (${r.rowIds.length} ${r.rowIds.length === 1 ? 'row' : 'rows'})` }),
-    h('button', { class: 'btn', type: 'button', 'data-action': 'start', text: 'Start', onclick: () => { ui.routineRun = { id: r.id, skipped: [] }; ui.view = 'focus'; $('routines').close(); render(); } }),
+    h('button', { class: 'btn', type: 'button', 'data-action': 'start', text: 'Start', onclick: () => { ui.routineRun = { id: r.id, skipped: [], justStarted: true }; ui.view = 'focus'; $('routines').close(); render(); } }),
     h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'edit', text: 'Edit', onclick: () => editRoutine(r) })))
     : [h('p', { class: 'muted', text: 'No routines yet.' })];
   $('routines-list').replaceChildren(...items);
@@ -907,6 +959,22 @@ async function saveNote(e) {
   if ($('history').open && historyRow) openHistory(historyRow);
 }
 
+/** The daily-bonus message, worded for how many picks there were (a small board has fewer than three). */
+function bonusNote(picks) {
+  const what = picks >= 3 ? 'Today’s three are all logged' : picks === 2 ? 'both of today’s picks are logged' : 'today’s pick is logged';
+  return `Daily bonus earned: ${what}. A bonus bead went into your jar.`;
+}
+
+// The colour of each bead style's dot in Review (the seasonal ones included).
+const STYLE_DOTS = { classic: 'var(--accent)', sunrise: '#d4622a', ocean: '#127a88', forest: '#2f6e2d', galaxy: '#6a46b8', winter: '#4f86c6', spring: '#4f9a54', summer: '#d79a1f', autumn: '#b4542a' };
+
+/** A2: a bead style's name, with how to get it while it is locked (a bead count, or its season). */
+function styleLabel(s) {
+  if (s.unlocked) return s.name;
+  if (Number.isFinite(s.need)) return `${s.name} · at ${s.need} beads`;
+  return s.season ? `${s.name} · log in ${s.season}` : s.name;
+}
+
 function renderThree() {
   const box = $('three');
   const th = rewards && rewards.three;
@@ -920,7 +988,7 @@ function renderThree() {
       const done = th.done.includes(r.id);
       return h('li', { class: done ? 'done' : '', 'data-pick': r.id, 'data-done': String(done), text: `${done ? '✓' : '○'} ${r.name}` });
     })),
-    h('p', { class: 'muted small', id: 'three-status', text: th.complete ? 'All done today. Bonus bead added to your jar ✓' : `Log each of these today for a bonus bead (${th.done.length} of ${names.length} done).` }));
+    h('p', { class: 'muted small', id: 'three-status', text: th.complete ? `Daily bonus earned · ${names.length} of ${names.length} logged today. Bonus bead added to your jar ✓` : `Log each of these today for a bonus bead (${th.done.length} of ${names.length} logged).` }));
 }
 
 function jarSvg(count, size = 1) {
@@ -974,8 +1042,8 @@ function renderRewards() {
       h('div', { class: 'styles' }, full.styles.map(s => h('button', {
         class: 'style-btn', type: 'button', 'data-style': s.key, disabled: !s.unlocked, 'aria-pressed': String(cur === s.key),
         onclick: () => chooseStyle(s.key),
-      }, h('span', { class: 'style-dot', style: `background:${({ classic: 'var(--accent)', sunrise: '#d4622a', ocean: '#127a88', forest: '#2f6e2d', galaxy: '#6a46b8' })[s.key]}` }),
-        h('span', { text: s.unlocked ? s.name : `${s.name} · at ${s.need} beads` }))))));
+      }, h('span', { class: 'style-dot', style: `background:${STYLE_DOTS[s.key] || 'var(--accent)'}` }),
+        h('span', { text: styleLabel(s) }))))));
   }
   if (fun('badges')) {
     box.append(h('section', { class: 'reward-block', id: 'badges' },
@@ -1240,12 +1308,32 @@ function renderUndo() {
   const bar = $('undo-bar');
   const target = undo && state.events.find(e => e.id === undo.eventId);
   const row = undo && rowById(undo.rowId);
-  if (!undoStillValid(undo, target, row, now(), state.zone)) { bar.hidden = true; return; }
+  const btn = $('undo');
+  clearTimeout(renderUndo.timer);
+  if (!undoStillValid(undo, target, row, now(), state.zone)) {
+    bar.hidden = true;
+    bar.classList.remove('mini');
+    btn.textContent = 'Undo';
+    btn.removeAttribute('aria-label');
+    return;
+  }
+  // A6: the bar shows for a few seconds after a log, then shrinks to a small "Undo last" pill
+  // in the same corner of the screen, for as long as Undo is still valid. The button itself
+  // never moves in the page, so it stays in view when the page is scrolled and keeps keyboard
+  // or VoiceOver focus. The Undo rules don't change.
+  if (ui.undoFor !== undo.eventId) { ui.undoFor = undo.eventId; ui.undoBarUntil = performance.now() + UNDO_BAR_MS; }
+  const left = ui.undoBarUntil - performance.now();
+  const mini = left <= 0;
   bar.hidden = false;
+  bar.classList.toggle('mini', mini);
+  if (mini) { btn.textContent = 'Undo last'; btn.setAttribute('aria-label', 'Undo the last log'); }
+  else { btn.textContent = 'Undo'; btn.removeAttribute('aria-label'); renderUndo.timer = setTimeout(renderUndo, left + 40); }
   $('undo-text').textContent = row.todo ? `Done: ${row.name}.`
     : target.item !== undefined ? `Ticked ${itemNameOf(target, row)} on ${row.name}.`
       : `Logged ${target.amount} ${unitWord(target.unit, target.amount)} to ${row.name}.`;
 }
+
+const UNDO_BAR_MS = 8000;
 
 /** The name a checklist item had when this log was made (from the log's own goal). */
 function itemNameOf(e, row) {
@@ -1310,10 +1398,10 @@ async function logAmount(st, amount, itemId) {
     if (before.rewards && rewards) {
       const newBadges = rewards.badges.filter(b => b.earned && !before.rewards.badges.find(x => x.key === b.key && x.earned));
       const newStyles = rewards.styles.filter(s => s.unlocked && !before.rewards.styles.find(x => x.key === s.key && x.unlocked));
-      if (fun('three') && rewards.three.complete && !before.rewards.three.complete) notes.push('Today’s three are done! A bonus bead went into your jar.');
+      if (fun('three') && rewards.three.complete && !before.rewards.three.complete) notes.push(bonusNote(rewards.three.ids.length));
       if (fun('jar') && rewards.jars > before.rewards.jars) notes.push('Your bead jar is full! It moved to the shelf and a new jar started.');
       if (fun('styles')) for (const s of newStyles) notes.push(`New bead style unlocked: ${s.name}. Pick it in Review.`);
-      if (fun('badges')) for (const b of newBadges) notes.push(`New badge: ${b.name}!`);
+      if (fun('badges')) for (const b of newBadges) notes.push(`New badge: ${b.name}${/[!?.]$/.test(b.name) ? '' : '!'}`);
     }
     ui.notice = notes.join(' ');
     if (fun('celebrate')) {
