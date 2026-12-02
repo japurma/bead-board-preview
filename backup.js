@@ -68,6 +68,8 @@ function ruleChecks(rows, events, kv) {
     const sum = list.reduce((s, e) => s + e.amount, 0);
     if (sum > goalOf(rule)) problems.push(`${row.name}: the logs in one period add up to more than its goal.`);
     if (rule.counting === 'distinct-day' && new Set(list.map(e => e.boardDate)).size !== list.length) problems.push(`${row.name}: a separate-days goal counts the same day twice.`);
+    const named = list.filter(e => 'item' in e).map(e => e.item);
+    if (rule.items && new Set(named).size !== named.length) problems.push(`${row.name}: a checklist item is ticked twice in one period.`);
   }
   return problems;
 }
@@ -91,6 +93,7 @@ export function readBackup(text) {
 
   const rowIds = new Set();
   const revs = new Map();
+  const itemsOf = new Map();
   raw.rows.forEach((r, i) => {
     const where = `Row ${i + 1}${r && isStr(r.name) ? ` (${r.name})` : ''}`;
     if (!r || typeof r !== 'object') { problems.push(`${where} is not readable.`); return; }
@@ -109,6 +112,8 @@ export function readBackup(text) {
       nums.add(rev.revision);
       if (!isNum(rev.effectiveFrom)) problems.push(`${where} has a goal with no start time.`);
       for (const p of validateRule(normalizeRule(rev.rule || {}))) problems.push(`${where}: ${p}`);
+      // A checklist goal: remember its item IDs, to check each log against the list it was made under.
+      if (rev.rule && Array.isArray(rev.rule.items)) itemsOf.set(`${r.id}|${rev.revision}`, new Set(rev.rule.items.map(it => it && it.id)));
     }
     revs.set(r.id, nums);
   });
@@ -121,11 +126,24 @@ export function readBackup(text) {
     if (eventIds.has(e.id)) { problems.push(`${where} repeats another log's ID.`); return; }
     eventIds.add(e.id);
     if (!rowIds.has(e.rowId)) { problems.push(`${where} belongs to a row that is not in the backup.`); return; }
-    if (!revs.get(e.rowId).has(e.revision)) problems.push(`${where} refers to a goal that is not in the backup.`);
+    if (!(revs.get(e.rowId) || new Set()).has(e.revision)) problems.push(`${where} refers to a goal that is not in the backup.`);
     if (!isStr(e.at) || !isFinite(Date.parse(e.at))) problems.push(`${where} has no valid time.`);
     if (e.type === 'log') {
       if (!isPosInt(e.amount)) problems.push(`${where} has an invalid amount.`);
       if (e.note !== undefined && (typeof e.note !== 'string' || e.note.length > MAX_NOTE)) problems.push(`${where} has a damaged note.`);
+      // A log on a checklist goal names one item of that goal's own list; other logs name none.
+      // One exception is allowed: a log on a checklist goal with no `item` field at all. That
+      // is what an older version of the app writes if someone taps the row after a rollback.
+      // It is kept as a tick without a name. Everything else about it is still checked: its
+      // row, goal, time, date and period, a whole positive amount, and (below) that the period
+      // does not add up to more than its goal. A log that does carry `item` must name a real
+      // item of its own goal, exactly once.
+      const items = itemsOf.get(`${e.rowId}|${e.revision}`);
+      if (items) {
+        if (!('item' in e)) { /* a tick without a name: tolerated */ }
+        else if (!isStr(e.item) || !items.has(e.item)) problems.push(`${where} ticks an item that is not on its checklist.`);
+        else if (e.amount !== 1) problems.push(`${where} ticks a checklist item more than once.`);
+      } else if (e.item !== undefined) problems.push(`${where} ticks an item, but its row is not a checklist.`);
       logIds.add(e.id);
     } else if (e.type === 'undo') {
       if (e.why !== undefined && !['removed', 'reset'].includes(e.why)) problems.push(`${where} has an unknown kind of correction.`);

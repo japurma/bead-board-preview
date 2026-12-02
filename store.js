@@ -169,6 +169,21 @@ class Store {
     await finished(t);
   }
 
+  /**
+   * Sets one key of the saved open/closed map (categories, and checklist rows' item lists).
+   * The map is read and written in one transaction, so a tab holding an older copy of the
+   * map cannot wipe a choice made in another tab.
+   */
+  async setCollapsed(key, value) {
+    const t = this.db.transaction('kv', 'readwrite');
+    const kv = t.objectStore('kv');
+    const map = { ...((await req(kv.get('collapsed'))) || {}) };
+    map[key] = !!value;
+    kv.put(map, 'collapsed');
+    await finished(t);
+    return map;
+  }
+
   async #zone(kvStore) {
     const z = await req(kvStore.get('zone'));
     if (isValidZone(z)) return z;
@@ -281,9 +296,11 @@ class Store {
    * same kind of entry as Undo, marked 'removed' or 'reset'), so History shows what happened
    * and rewards, which are worked out from the logs, follow. Past periods are never touched.
    * actionId is made once per tap, so a replay changes nothing; `expectedTotal` is the total
-   * the user was shown, so a change made in another tab since then is refused.
+   * the user was shown, `expectedLast` the ID of the log shown as the last one and
+   * `expectedLogs` how many logs were counted, so a change made in another tab since then
+   * is refused.
    */
-  async correct(rowId, { actionId, kind, expectedTotal }) {
+  async correct(rowId, { actionId, kind, expectedTotal, expectedLast, expectedLogs }) {
     const t = this.db.transaction(['rows', 'events', 'kv'], 'readwrite');
     const evStore = t.objectStore('events');
     const kv = t.objectStore('kv');
@@ -300,7 +317,12 @@ class Store {
     if (!st.started) return stop({ status: 'rejected', reason: 'This row hasn’t started yet.' });
     const logs = liveLogs(events, rowId, st.rev.revision, st.period.key).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
     if (!logs.length) return stop({ status: 'rejected', reason: 'There is nothing logged in this period.' });
-    if (expectedTotal !== undefined && st.total !== expectedTotal) return stop({ status: 'rejected', reason: 'The board changed. Check the numbers and try again.' });
+    // The same total can hide a different set of logs (another tab undid one tick and made
+    // another), so the caller also says which log it showed as the last one and how many
+    // logs it counted. Any difference is refused: the confirm named something else.
+    if ((expectedTotal !== undefined && st.total !== expectedTotal)
+      || (expectedLast !== undefined && logs[logs.length - 1].id !== expectedLast)
+      || (expectedLogs !== undefined && logs.length !== expectedLogs)) return stop({ status: 'rejected', reason: 'The board changed. Check the numbers and try again.' });
     const targets = kind === 'reset' ? logs : [logs[logs.length - 1]];
     const iso = new Date(now).toISOString();
     let i = 0;
@@ -620,6 +642,14 @@ class Store {
     const t = this.db.transaction(['rows', 'kv'], 'readwrite');
     const rows = await req(t.objectStore('rows').getAll());
     const problems = validateRoutines(list, new Set(rows.map(r => r.id)));
+    // A routine may not list the same row twice. One saved that way by an older build or a
+    // hand-made backup is left alone as long as its steps are not changed here.
+    const saved = (await req(t.objectStore('kv').get('routines'))) || [];
+    (Array.isArray(list) ? list : []).forEach(r => {
+      if (!r || !Array.isArray(r.rowIds) || new Set(r.rowIds).size === r.rowIds.length) return;
+      const was = saved.find(x => x && x.id === r.id);
+      if (!was || JSON.stringify(was.rowIds) !== JSON.stringify(r.rowIds)) problems.push(`The routine “${r.name}” lists the same row twice.`);
+    });
     if (problems.length) { t.abort(); await finished(t).catch(() => {}); throw new Error(problems.join(' ')); }
     t.objectStore('kv').put(list, 'routines');
     await finished(t);
@@ -722,7 +752,7 @@ class Store {
    * between, it is refused and the board refreshes.
    * Result: {status:'committed'|'replay'|'rejected', event?, reason?, total}
    */
-  async commitLog({ actionId, rowId, revision, periodKey, amount }) {
+  async commitLog({ actionId, rowId, revision, periodKey, amount, item }) {
     const t = this.db.transaction(['rows', 'events', 'kv'], 'readwrite');
     const evStore = t.objectStore('events');
     const kv = t.objectStore('kv');
@@ -736,7 +766,7 @@ class Store {
     const reject = reason => { t.abort(); return finished(t).catch(() => {}).then(() => ({ status: 'rejected', reason, total: totalNow })); };
     if (existing) {
       if (existing.type === 'log' && existing.rowId === rowId && existing.revision === revision && existing.amount === amount
-        && (periodKey === undefined || existing.periodKey === periodKey)) {
+        && existing.item === item && (periodKey === undefined || existing.periodKey === periodKey)) {
         t.abort(); await finished(t).catch(() => {});
         return { status: 'replay', event: existing, total: totalNow };
       }
@@ -751,11 +781,24 @@ class Store {
     if (st.dayUsed && !st.reached) return reject(`Already counted today. ${st.note.split(' · ').slice(-1)[0].replace(/^next/, 'Next')}.`);
     const problem = checkLogAmount(st.total, st.rule, amount);
     if (problem) return reject(problem);
+    // A checklist row logs one named item, once per period. This check and the save are one
+    // write, so two tabs tapping the same item make one log.
+    if (st.items) {
+      const it = typeof item === 'string' ? st.items.find(i => i.id === item) : null;
+      if (item === undefined) return reject('Choose which item to tick.');
+      if (!it) return reject('That item is no longer on this row. The board has been refreshed.');
+      if (amount !== 1) return reject('A checklist item counts once.');
+      if (it.done) return reject(`${it.name} is already done for this ${st.rule.period === 'once' ? 'row' : st.rule.period}.`);
+    } else if (item !== undefined) return reject('This row has no items to tick. The board has been refreshed.');
     const seq = await this.#nextSeq(kv);
+    // The log keeps the numbers of its goal. A checklist's item names stay on the row's goal
+    // record (kept for good once it has logs), so each log carries only the item's ID.
+    const { items: _names, ...ruleAtLog } = st.rule;
     const event = {
-      id: actionId, type: 'log', seq, rowId, revision, amount, unit: st.rule.unit, rule: { ...st.rule },
+      id: actionId, type: 'log', seq, rowId, revision, amount, unit: st.rule.unit, rule: ruleAtLog,
       at: new Date(now).toISOString(), atMs: now, boardDate: localDate(now, zone), periodKey: st.period.key,
     };
+    if (st.items) event.item = item;
     evStore.add(event);
     kv.put({ eventId: event.id, rowId, revision, periodKey: st.period.key }, 'undo');
     // A to-do finished again shows in the Done list again, even if an earlier finish of it

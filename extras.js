@@ -69,10 +69,15 @@ export function chartSeries(row, events, today, mode = 'week', count = 12) {
   return { mode, unit: useBeads ? 'beads' : ([...units][0] || normalizeRule(row.revisions[row.revisions.length - 1].rule).unit), points };
 }
 
-/** Routine progress today: steps in order; the current step is the first not done or skipped. */
+/**
+ * Routine progress today: steps in order; the current step is the first not done or skipped.
+ * A checklist row is done only when every item is ticked for its period, so the routine
+ * stays on it (showing its next item) until then. Any other row is done once logged today.
+ */
 export function routineProgress(routine, states, skipped = []) {
-  const steps = routine.rowIds.map(id => states.find(s => s.row.id === id)).filter(s => s && !s.row.archived)
-    .map(s => ({ id: s.row.id, name: s.row.name, done: s.countedToday || s.reached, skipped: skipped.includes(s.row.id), state: s }));
+  // A row listed twice (only possible from a hand-made routine or backup) is one step.
+  const steps = [...new Set(routine.rowIds)].map(id => states.find(s => s.row.id === id)).filter(s => s && !s.row.archived)
+    .map(s => ({ id: s.row.id, name: s.row.name, done: s.items ? s.reached : (s.countedToday || s.reached), skipped: skipped.includes(s.row.id), state: s }));
   const current = steps.find(s => !s.done && !s.skipped) || null;
   return { steps, current, finished: !current, doneCount: steps.filter(s => s.done).length };
 }

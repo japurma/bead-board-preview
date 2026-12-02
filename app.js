@@ -4,13 +4,13 @@ import {
   UNITS, AMOUNT_UNITS, PERIODS, COUNTING, CATEGORIES, WORKOUT_GROUPS, MAX_BEADS, goalOf, presetLabel,
   explainRule, progressText, checkLogAmount, groupRows, moveRow, unitWord, undoneIds, liveLogs, validateRule, validateRowMeta,
   rowState, focusList, normalizeRule, revisionAt, pendingRevision, MAX_PINS, weekReview, weekStartOf, boardOrder,
-  daysSinceLastLog, WELCOME_BACK_DAYS, isWelcomeBack,
+  daysSinceLastLog, WELCOME_BACK_DAYS, isWelcomeBack, isChecklist, checklistRule, MAX_ITEM_NAME,
   TODOS_LABEL, MAX_TODO_TITLE, validateDue, dueInstant, dueLabel, doneTodos,
 } from './model.js';
 import { openStore, newId, undoStillValid, safetyStack, boardSummary, SAFETY_COPIES } from './store.js';
 import { deviceZone, localDate, addDays, startOfDate, dateLabel, instantLabel, isDateKey, isClockTime, zonedTime } from './calendar.js';
 import { buildIcs, icsFileName } from './ics.js';
-import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, packSelection } from './packs.js';
+import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, hasSeparate, packSelection, routinesOffNote } from './packs.js';
 import {
   readyTodos, comingUp, todoReady, showDate, whenText, repeatText, validateRepeat, taskMessage, readTaskLink,
   DEFAULT_SHOW_DAYS, SHOW_CHOICES, REPEAT_UNITS, MAX_REPEAT,
@@ -22,7 +22,7 @@ import {
   FUN_FEATURES, funOn, computeRewards, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff,
 } from './rewards.js';
 
-export const APP_VERSION = 'm3.8-2026-12-02.3';
+export const APP_VERSION = 'm3.9-2026-12-02.3';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -107,7 +107,9 @@ const stateOf = id => states.find(s => s.row.id === id);
 function ruleSummary(rule) {
   const r = normalizeRule(rule);
   const goal = goalOf(r);
-  const amount = r.counting === 'distinct-day' ? `${goal} separate ${unitWord('days', goal)}` : `${goal} ${unitWord(r.unit, goal)}`;
+  // A checklist is described by its own list, so History keeps each earlier list readable.
+  const amount = r.items ? `checklist (${r.items.map(i => i.name).join(', ')})`
+    : r.counting === 'distinct-day' ? `${goal} separate ${unitWord('days', goal)}` : `${goal} ${unitWord(r.unit, goal)}`;
   return r.period === 'once' ? `${amount}, one time` : `${amount} ${PERIODS[r.period].every}`;
 }
 
@@ -583,13 +585,13 @@ async function correctRow(st, kind) {
   if (!logs.length) return;
   const last = logs[logs.length - 1];
   const after = kind === 'reset' ? 0 : st.total - last.amount;
-  const what = `${row.name}${PERIOD_NOW[rule.period]}: ${st.total} → ${after} ${unitWord(rule.unit, after)}`;
-  const lastText = last.unit === 'days' ? 'the day counted' : `+${last.amount} ${unitWord(last.unit, last.amount)}`;
+  const what = `${row.name}${PERIOD_NOW[rule.period]}: ${st.total} → ${after} ${st.items ? 'done' : unitWord(rule.unit, after)}`;
+  const lastText = last.item !== undefined ? `the tick on ${itemNameOf(last, row)}` : last.unit === 'days' ? 'the day counted' : `+${last.amount} ${unitWord(last.unit, last.amount)}`;
   const text = kind === 'reset'
     ? `Reset to zero?\n\n${what}\n\nThis takes back ${logs.length} ${logs.length === 1 ? 'log' : 'logs'} from this period only. Earlier periods are not touched, and History keeps a record.`
     : `Remove the last log?\n\n${what}\n\nThis takes back ${lastText} from ${instantLabel(last.atMs ?? Date.parse(last.at), state.zone)}. History keeps a record.`;
   if (!confirm(text)) return;
-  const res = await guarded(row.id, () => store.correct(row.id, { actionId: newId(), kind, expectedTotal: st.total }));
+  const res = await guarded(row.id, () => store.correct(row.id, { actionId: newId(), kind, expectedTotal: st.total, expectedLast: last.id, expectedLogs: logs.length }));
   if (!res) return;
   ui.moreFor = null;
   ui.notice = '';
@@ -638,7 +640,7 @@ function openPacks() {
 
 function choosePack(pack) {
   const have = onBoard(state.rows, state.events, state.kv.routines);
-  packView = { pack, level: DEFAULT_LEVEL, dates: {}, ticked: new Set(pack.items.filter(it => it.on && !isOnBoard(it, have)).map(itemKey)) };
+  packView = { pack, level: DEFAULT_LEVEL, dates: {}, ticked: new Set(pack.items.filter(it => it.on && !isOnBoard(it, have) && !hasSeparate(it, have)).map(itemKey)) };
   renderPacks();
 }
 
@@ -699,7 +701,8 @@ function renderPacks() {
     const blocked = it.kind === 'routine' && !exists && nSteps === 0;
     const box = h('input', { type: 'checkbox', 'data-tick': k, checked: v.ticked.has(k) && !exists && !blocked, disabled: exists || blocked });
     box.addEventListener('change', () => { if (box.checked) v.ticked.add(k); else v.ticked.delete(k); renderPacks(); });
-    const line = exists ? 'Already on your board' : blocked ? 'Tick at least one of its rows first' : itemLine(it, v.level, nSteps);
+    const line = exists ? 'Already on your board' : blocked ? 'Tick at least one of its rows first'
+      : itemLine(it, v.level, nSteps) + (hasSeparate(it, have) ? ' · You already have these as separate rows.' : '');
     const item = h('div', { class: 'pack-item', 'data-item': k, 'data-have': exists ? 'true' : null },
       h('label', { class: 'check' }, box, h('span', { class: 'pack-text' }, h('strong', { text: it.name }), h('small', { 'data-line': '', text: line }))));
     if (it.kind === 'todo' && it.askDate && v.ticked.has(k) && !exists) {
@@ -741,7 +744,7 @@ async function addPackNow() {
     // A routine whose rows aren't on the board, and routines added while the Routines
     // feature is switched off, each get their own plain line (review N1).
     + ((res.noRows || []).length ? ` Not added, because none of its rows are on your board: ${res.noRows.join(', ')}.` : '')
-    + (res.routines.length && !fun('routines') ? ' Routines are switched off in Settings, so the new routine stays hidden until you switch them on.' : '')
+    + (fun('routines') ? '' : routinesOffNote(res.routines.length))
     + (added ? ' Change or remove any of them whenever you like.' : '');
   announce(ui.notice);
   await reload();
@@ -762,7 +765,7 @@ function renderQuick() {
   box.hidden = false;
   box.replaceChildren(h('h2', { text: 'Quick log' }), ...ids.map(id => {
     const st = stateOf(id);
-    const label = st.ready ? `${st.row.name} ${presetLabel(st.preset, st.rule.unit)}` : `${st.row.name} ✓`;
+    const label = !st.ready ? `${st.row.name} ✓` : st.items ? `${st.row.name}: ${st.nextItem.name}` : `${st.row.name} ${presetLabel(st.preset, st.rule.unit)}`;
     return h('button', { class: 'btn btn-light', type: 'button', 'data-quick': id, disabled: !st.ready, text: label, onclick: () => logAmount(st, st.preset) });
   }));
 }
@@ -1123,13 +1126,35 @@ function rowCard(st, peers) {
   const { row, rule, total } = st;
   const goal = st.goal;
   const distinct = rule.counting === 'distinct-day';
-  const beads = h('div', { class: 'beads', 'aria-hidden': 'true' },
-    st.fills.map((f, i) => h('span', {
-      class: 'bead' + (ui.pop && ui.pop.rowId === row.id && ui.pop.index === i ? ' pop' : ''),
-      style: `--fill:${f.toFixed(4)}`, 'data-fill': f.toFixed(4),
-    })));
+  const popped = i => (ui.pop && ui.pop.rowId === row.id && ui.pop.index === i ? ' pop' : '');
+  // A checklist shows each bead with its name: tap an open one to tick it (in any order).
+  // A ticked one stays ticked; Undo and More › Remove last log take a tick back.
+  // To stay about as tall as any other row, a checklist starts compact: one line of small
+  // bead dots (filled and open) that opens the full list of named beads when tapped. Short
+  // lists start open. The choice is remembered for each row.
+  const itemsOpen = st.items ? itemsShown(row, st.items.length) : false;
+  const dots = small => h('span', { class: 'beads' + (small ? ' beads-small' : ''), 'aria-hidden': 'true' },
+    st.fills.map((f, i) => h('span', { class: 'bead' + (itemsOpen && small ? '' : popped(i)), style: `--fill:${f.toFixed(4)}`, 'data-fill': f.toFixed(4) })));
+  const beads = st.items
+    ? h('div', { class: 'checklist', 'data-open': String(itemsOpen) },
+      h('button', { class: 'items-toggle', type: 'button', 'data-action': 'items-toggle', 'aria-expanded': String(itemsOpen),
+        'aria-label': `${itemsOpen ? 'Hide' : 'Show'} the ${st.items.length} items of ${row.name}`, onclick: () => toggleItems(row, !itemsOpen) },
+      dots(true), h('span', { class: 'items-toggle-text', text: 'Names' })),
+      itemsOpen ? h('div', { class: 'items', 'data-items': String(st.items.length) }, st.items.map((it, i) => h('button', {
+        class: 'item-chip' + popped(i), type: 'button', 'data-item': it.id, 'data-done': String(it.done), 'aria-pressed': String(it.done),
+        'aria-label': `${it.name}: ${it.done ? 'done' : 'not done'}`, disabled: !it.done && !st.ready,
+        onclick: () => {
+          if (!it.done) return logAmount(st, 1, it.id);
+          ui.rowMsg[row.id] = { text: `${it.name} is already done. Undo, or More › Remove last log, takes a tick back.` };
+          render();
+        },
+      }, h('span', { class: 'item-mark', 'aria-hidden': 'true', text: it.done ? '✓' : '○' }), h('span', { text: it.name })))) : null,
+      // Ticks made in an older version of the app carry no item name: they count, and say so.
+      st.unnamed ? h('p', { class: 'row-status', 'data-unnamed': String(st.unnamed), text: `${st.unnamed} ${st.unnamed === 1 ? 'tick' : 'ticks'} without a name, made in an older version. ${st.unnamed === 1 ? 'It counts' : 'They count'} toward the total.` }) : null)
+    : dots(false);
   let label;
-  if (st.ready) label = presetLabel(st.preset, rule.unit);
+  if (st.ready && st.items) label = `Next: ${st.nextItem.name} · ${total + 1} of ${goal}`;
+  else if (st.ready) label = presetLabel(st.preset, rule.unit);
   else if (st.status === 'paused') label = 'Paused';
   else if (st.reached) label = 'Goal reached ✓';
   else if (st.dayUsed) label = 'Counted today ✓';
@@ -1138,7 +1163,7 @@ function rowCard(st, peers) {
     class: 'btn btn-big', type: 'button', 'data-action': 'preset', disabled: !st.ready,
     'aria-label': `${row.name}: ${label}`, text: label, onclick: () => logAmount(st, st.preset),
   });
-  const exactToggle = distinct ? null : h('button', {
+  const exactToggle = distinct || st.items ? null : h('button', {
     class: 'btn btn-light', type: 'button', 'data-action': 'exact-toggle', disabled: !st.ready,
     'aria-expanded': String(ui.exactFor === row.id), text: 'Other amount',
     onclick: () => { ui.exactFor = ui.exactFor === row.id ? null : row.id; ui.rowMsg[row.id] = null; render(); if (ui.exactFor) setTimeout(() => document.querySelector(`[data-row="${row.id}"] input[name=amount]`)?.focus(), 0); },
@@ -1148,8 +1173,8 @@ function rowCard(st, peers) {
     'aria-label': `More for ${row.name}`, text: 'More',
     onclick: () => { ui.moreFor = ui.moreFor === row.id ? null : row.id; render(); },
   });
-  const schedule = rule.period === 'once' ? 'One-time' : PERIODS[rule.period].label + (distinct ? ' · separate days' : '');
-  const card = h('article', { class: 'row-card', 'data-row': row.id, 'data-name': row.name, 'data-status': st.status },
+  const schedule = (rule.period === 'once' ? 'One-time' : PERIODS[rule.period].label + (distinct ? ' · separate days' : '')) + (st.items ? ' · checklist' : '');
+  const card = h('article', { class: 'row-card', 'data-row': row.id, 'data-checklist': st.items ? 'true' : null, 'data-name': row.name, 'data-status': st.status },
     h('div', { class: 'row-head' }, h('p', { class: 'row-name', text: row.name }), h('span', { class: 'row-sched', text: schedule })),
     row.pinned ? h('p', { class: 'pin-tag', 'data-pinned': 'true', text: 'Pinned' }) : null,
     h('p', { class: 'row-progress' + (st.reached ? ' done' : ''), 'data-progress': String(total), text: progressText(total, rule) }),
@@ -1217,7 +1242,17 @@ function renderUndo() {
   const row = undo && rowById(undo.rowId);
   if (!undoStillValid(undo, target, row, now(), state.zone)) { bar.hidden = true; return; }
   bar.hidden = false;
-  $('undo-text').textContent = row.todo ? `Done: ${row.name}.` : `Logged ${target.amount} ${unitWord(target.unit, target.amount)} to ${row.name}.`;
+  $('undo-text').textContent = row.todo ? `Done: ${row.name}.`
+    : target.item !== undefined ? `Ticked ${itemNameOf(target, row)} on ${row.name}.`
+      : `Logged ${target.amount} ${unitWord(target.unit, target.amount)} to ${row.name}.`;
+}
+
+/** The name a checklist item had when this log was made (from the log's own goal). */
+function itemNameOf(e, row) {
+  const rev = row && row.revisions.find(r => r.revision === e.revision);
+  const items = (e.rule && e.rule.items) || (rev && rev.rule && rev.rule.items) || [];
+  const it = items.find(i => i.id === e.item);
+  return it ? it.name : 'an item';
 }
 
 function renderZone() {
@@ -1227,11 +1262,15 @@ function renderZone() {
 }
 
 // ---------- actions ----------
-async function logAmount(st, amount) {
+async function logAmount(st, amount, itemId) {
   const row = st.row;
   ui.rowMsg[row.id] = null;
   ui.notice = '';
-  const result = await guarded(row.id, () => store.commitLog({ actionId: newId(), rowId: row.id, revision: st.rev.revision, periodKey: st.period.key, amount }));
+  // A checklist row logs one named item: the one tapped, or the next open one in order
+  // (the main button, Quick log and routines).
+  const item = st.items ? (itemId || (st.nextItem && st.nextItem.id)) : undefined;
+  const itemLabel = st.items ? (st.items.find(i => i.id === item) || {}).name : null;
+  const result = await guarded(row.id, () => store.commitLog({ actionId: newId(), rowId: row.id, revision: st.rev.revision, periodKey: st.period.key, amount, item }));
   if (!result) return;
   if (result.status === 'committed') {
     ui.exactFor = null;
@@ -1242,7 +1281,7 @@ async function logAmount(st, amount) {
     if (isWelcomeBack(gap)) {
       notes.push(`Welcome back! Your first log in ${gap} days.` + (fun('welcome') ? ' A bonus bead went into your jar.' : '') + ` ${row.name}: ${progressText(result.total, st.rule)}.`);
     }
-    announce(row.todo ? `Done: ${row.name}.` : `Logged ${amount}. ${row.name}: ${progressText(result.total, st.rule)}.`);
+    announce(row.todo ? `Done: ${row.name}.` : st.items ? `Ticked ${itemLabel}. ${row.name}: ${progressText(result.total, st.rule)}.` : `Logged ${amount}. ${row.name}: ${progressText(result.total, st.rule)}.`);
     // Load and work out the rewards first, then draw once, so a quick next tap is never
     // lost to a second redraw.
     state = await store.loadAll();
@@ -1279,9 +1318,9 @@ async function logAmount(st, amount) {
     ui.notice = notes.join(' ');
     if (fun('celebrate')) {
       // The newest bead bounces once; the bounce starts with this single redraw.
-      const filledAfter = Math.ceil(result.total / st.rule.perBead) - 1;
+      const filledAfter = st.items ? st.items.findIndex(i => i.id === item) : Math.ceil(result.total / st.rule.perBead) - 1;
       ui.pop = { rowId: row.id, index: Math.max(0, filledAfter) };
-      setTimeout(() => { ui.pop = null; document.querySelectorAll('.bead.pop').forEach(b => b.classList.remove('pop')); }, 380);
+      setTimeout(() => { ui.pop = null; document.querySelectorAll('.bead.pop, .item-chip.pop').forEach(b => b.classList.remove('pop')); }, 380);
     }
     render();
     feedback(allDone ? 'all' : goalNow ? 'goal' : 'drop');
@@ -1556,10 +1595,23 @@ async function putBack(copy) {
   render();
 }
 
+// Whether a checklist row shows its named beads. Remembered per row in the same saved map
+// as the collapsed categories ("items:<row id>": true = compact). Not set yet: lists of up
+// to four items start open, longer ones start compact.
+const SHORT_LIST = 4;
+function itemsShown(row, count) {
+  const v = (state.kv.collapsed || {})['items:' + row.id];
+  return v === undefined ? count <= SHORT_LIST : !v;
+}
+async function toggleItems(row, open) {
+  if ((await guarded(row.id, () => store.setCollapsed('items:' + row.id, !open).then(() => true))) === undefined) return;
+  await reload();
+}
+
 async function toggleCategory(category) {
-  const collapsed = { ...(state.kv.collapsed || {}) };
-  collapsed[category] = !collapsed[category];
-  if ((await guarded(null, () => store.setKv('collapsed', collapsed).then(() => true))) === undefined) return;
+  // Only this one key changes, inside the store, so another tab's choices are kept.
+  const next = !(state.kv.collapsed || {})[category];
+  if ((await guarded(null, () => store.setCollapsed(category, next).then(() => true))) === undefined) return;
   await reload();
 }
 
@@ -1597,19 +1649,73 @@ function rowForm(values, prefix) {
   const amountWrap = h('div', {}, h('label', { for: id('perBead'), text: 'Amount per bead' }), perBead);
   const unitWrap = h('div', {}, h('label', { for: id('unit'), text: 'Unit' }), unit);
   const preview = h('p', { class: 'preview', 'data-preview': '' });
+  // Kind: a count (taps add up), or a checklist (each bead has its own name).
+  const startsAsList = isChecklist(rule);
+  const kind = h('select', { id: id('kind'), name: 'kind' },
+    h('option', { value: 'count', text: 'Count (taps add up)', selected: !startsAsList }),
+    h('option', { value: 'checklist', text: 'Checklist (each bead has a name)', selected: startsAsList }));
+  // The items being edited. Each keeps its ID, so renaming or reordering one never changes
+  // what an earlier log meant. A new line gets a new ID.
+  const draft = startsAsList ? rule.items.map(i => ({ id: i.id, name: i.name })) : [];
+  const freshId = () => { let x; do { x = 'i' + Math.random().toString(36).slice(2, 8); } while (draft.some(d => d.id === x)); return x; };
+  if (!draft.length) for (let i = 0; i < 3; i++) draft.push({ id: freshId(), name: '' });
+  const itemList = h('div', { class: 'item-edit-list', 'data-item-list': '' });
+  const addItem = h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'item-add', text: 'Add item' });
+  const itemsWrap = h('div', { 'data-items-editor': '' },
+    h('p', { class: 'field-label', id: id('items-label'), text: `Items (up to ${MAX_BEADS}, one bead each)` }), itemList, addItem,
+    h('p', { class: 'muted small', text: 'Tip: paste a list with one item per line into any box.' }));
+  const countingWrap = h('div', {}, h('label', { for: id('counting'), text: 'Counts' }), counting);
+  const countRow = h('div', { class: 'field-row' }, h('div', {}, beadsLabel, beads), amountWrap, unitWrap);
+  let update = () => {};
+  const drawItems = focusAt => {
+    itemList.replaceChildren(...draft.map((d, i) => {
+      const input = h('input', { type: 'text', name: 'item', 'data-id': d.id, maxlength: String(MAX_ITEM_NAME), value: d.name, autocomplete: 'off', 'aria-label': `Item ${i + 1}`, enterkeyhint: 'next' });
+      input.addEventListener('input', () => { d.name = input.value; update(); });
+      input.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();            // Enter moves to a new line; it never saves the form
+        if (draft.length < MAX_BEADS) { draft.splice(i + 1, 0, { id: freshId(), name: '' }); drawItems(i + 1); update(); }
+      });
+      input.addEventListener('paste', e => {
+        const text = (e.clipboardData || window.clipboardData).getData('text') || '';
+        const lines = text.split(/\r?\n/).map(s => s.trim().slice(0, MAX_ITEM_NAME)).filter(Boolean);
+        if (lines.length < 2) return;
+        e.preventDefault();
+        d.name = lines[0];
+        const room = MAX_BEADS - draft.length;
+        draft.splice(i + 1, 0, ...lines.slice(1, 1 + Math.max(0, room)).map(n => ({ id: freshId(), name: n })));
+        drawItems(); update();
+      });
+      const mv = dir => () => { const j = i + dir; if (j < 0 || j >= draft.length) return; [draft[i], draft[j]] = [draft[j], draft[i]]; drawItems(); update(); };
+      return h('div', { class: 'item-edit', 'data-item-row': d.id }, input,
+        h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'item-up', 'aria-label': `Move item ${i + 1} up`, text: '↑', disabled: i === 0, onclick: mv(-1) }),
+        h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'item-down', 'aria-label': `Move item ${i + 1} down`, text: '↓', disabled: i === draft.length - 1, onclick: mv(1) }),
+        h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'item-remove', 'aria-label': `Remove item ${i + 1}`, text: '✕', disabled: draft.length === 1,
+          onclick: () => { draft.splice(i, 1); drawItems(); update(); } }));
+    }));
+    addItem.disabled = draft.length >= MAX_BEADS;
+    if (focusAt !== undefined) itemList.querySelectorAll('input')[focusAt]?.focus();
+  };
+  addItem.addEventListener('click', () => { if (draft.length < MAX_BEADS) { draft.push({ id: freshId(), name: '' }); drawItems(draft.length - 1); update(); } });
+  drawItems();
   const wrap = h('div', {},
     h('label', { for: id('name'), text: 'Name' }), name,
+    h('label', { for: id('kind'), text: 'Kind' }), kind,
     h('div', { class: 'field-row' },
       h('div', {}, h('label', { for: id('category'), text: 'Category' }), category), subWrap),
     h('div', { class: 'field-row' },
-      h('div', {}, h('label', { for: id('period'), text: 'Repeats' }), period),
-      h('div', {}, h('label', { for: id('counting'), text: 'Counts' }), counting)),
-    h('div', { class: 'field-row' }, h('div', {}, beadsLabel, beads), amountWrap, unitWrap),
+      h('div', {}, h('label', { for: id('period'), text: 'Repeats' }), period), countingWrap),
+    countRow, itemsWrap,
     preview);
   if (rule.counting === 'distinct-day') { perBead.value = '1'; unit.value = 'times'; }
-  const update = () => {
+  if (startsAsList) { beads.value = '10'; perBead.value = '5'; unit.value = 'reps'; }   // sensible numbers if switched to a count
+  update = () => {
     subWrap.hidden = category.value !== 'Workouts';
-    const distinct = counting.value === 'distinct-day';
+    const list = kind.value === 'checklist';
+    const distinct = !list && counting.value === 'distinct-day';
+    countingWrap.hidden = list;
+    countRow.hidden = list;
+    itemsWrap.hidden = !list;
     amountWrap.hidden = distinct;
     unitWrap.hidden = distinct;
     beadsLabel.textContent = distinct ? `Days (1–${MAX_BEADS}, one bead each)` : `Beads (1–${MAX_BEADS})`;
@@ -1618,13 +1724,18 @@ function rowForm(values, prefix) {
     preview.textContent = problems.length ? problems.join(' ') : explainRule(r);
     preview.classList.toggle('error', problems.length > 0);
   };
-  for (const el of [category, period, counting, beads, perBead, unit]) { el.addEventListener('input', update); el.addEventListener('change', update); }
+  for (const el of [kind, category, period, counting, beads, perBead, unit]) { el.addEventListener('input', update); el.addEventListener('change', update); }
   update();
   return wrap;
 }
 
 function readRule(root) {
   const v = n => root.querySelector(`[name=${n}]`).value;
+  if (v('kind') === 'checklist') {
+    // Empty lines are left out; each kept line keeps its own ID.
+    const items = [...root.querySelectorAll('[data-item-list] input[name=item]')].map(el => ({ id: el.dataset.id, name: el.value.trim() })).filter(i => i.name);
+    return checklistRule(items, v('period'));
+  }
   const counting = v('counting');
   return counting === 'distinct-day'
     ? { beads: Number(v('beads')), perBead: 1, unit: 'days', period: v('period'), counting }
@@ -1698,6 +1809,10 @@ function openPicker() {
   const list = $('picker-list');
   const items = [h('button', { class: 'pick', type: 'button', 'data-starter': 'custom', onclick: () => { $('picker').close(); openEditor(null); } },
     h('span', { text: 'Custom row' }), h('small', { text: 'Start from blank' })),
+    h('button', { class: 'pick', type: 'button', 'data-starter': 'checklist', onclick: () => {
+      $('picker').close();
+      openEditor(null, { name: '', category: 'Habits', subgroup: null, rule: { beads: 0, perBead: 1, unit: 'times', period: 'day', counting: 'any', items: [] } });
+    } }, h('span', { text: 'Checklist row' }), h('small', { text: 'One row where each bead has a name, like ten stretches' })),
     h('button', { class: 'pick', type: 'button', 'data-starter': 'packs', onclick: () => { $('picker').close(); openPacks(); } },
       h('span', { text: 'Starter packs' }), h('small', { text: 'Ready-made sets: strength, skincare, home, appointments and more' }))];
   for (const cat of CATEGORIES) {
@@ -1738,7 +1853,9 @@ function openHistory(row) {
       for (const e of pLogs) {
         const isUndone = undone.has(e.id);
         items.push(h('div', { class: 'history-item' + (isUndone ? ' undone' : ''), 'data-event': e.id },
-          h('span', { class: 'amt', text: e.unit === 'days' ? 'Counted a day' : `+${e.amount} ${unitWord(e.unit, e.amount)}` }), ' ',
+          h('span', { class: 'amt', 'data-unnamed': e.item === undefined && isChecklist(rev.rule) ? 'true' : null,
+            text: e.item !== undefined ? `✓ ${itemNameOf(e, row)}`
+              : isChecklist(rev.rule) ? `Ticked without a name${e.amount > 1 ? ` (${e.amount})` : ''}` : e.unit === 'days' ? 'Counted a day' : `+${e.amount} ${unitWord(e.unit, e.amount)}` }), ' ',
           h('small', { class: 'muted', 'data-why': isUndone ? (whyUndone.get(e.id) || 'undone') : null,
             text: instantLabel(e.atMs ?? Date.parse(e.at), zone) + (isUndone ? ({ removed: ' · Removed', reset: ' · Reset' })[whyUndone.get(e.id)] || ' · undone' : '') }),
           isUndone ? null : h('button', { class: 'link-btn note-btn', type: 'button', 'data-action': 'note', 'aria-label': e.note ? 'Edit note' : 'Add note', text: e.note ? '✎ Edit note' : '✎ Note', onclick: () => openNote(e.id) }),

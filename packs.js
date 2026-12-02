@@ -2,15 +2,24 @@
 // ordinary rows, routines over those rows, and repeating to-dos. Nothing here is stored;
 // what the user ticks is saved as the same rows, routines and to-dos they could make by hand,
 // and everything stays editable afterwards. Targets are modest starting points, not advice.
-import { normalizeRule, goalOf, unitWord, PERIODS, validateRule, validateRowMeta, MAX_TODO_TITLE, undoneIds } from './model.js';
+import { normalizeRule, goalOf, unitWord, PERIODS, validateRule, validateRowMeta, MAX_TODO_TITLE, undoneIds, checklistRule, isChecklist } from './model.js';
 import { validateRepeat, repeatText } from './todos.js';
 
 const rule = (beads, perBead, unit, period = 'day', counting = 'any') => ({ beads, perBead, unit, period, counting });
 const days = (n, period = 'week') => rule(n, 1, 'days', period, 'distinct-day');
 const row = (name, category, r, extra = {}) => ({ kind: 'row', name, category, subgroup: null, rule: r, on: true, ...extra });
+const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+/** A checklist row: one bead per named item, with fixed item IDs made from the names. */
+const checklist = (name, category, names, period = 'day', extra = {}) =>
+  row(name, category, checklistRule(names.map(n => ({ id: slug(n), name: n })), period), extra);
 const workout = (name, subgroup, levels) => ({ kind: 'row', name, category: 'Workouts', subgroup, levels, on: true });
 const todo = (name, every, unit, extra = {}) => ({ kind: 'todo', name, repeat: { every, unit }, on: true, ...extra });
 const routine = (name, rowNames, extra = {}) => ({ kind: 'routine', name, rowNames, on: true, ...extra });
+
+const MONTHLY = 'Once each month';
+const QUARTERLY = 'Once each quarter (every 3 months)';
+// How many weeks read as in everyday words, for the line under a repeating to-do.
+const ABOUT = { 8: 'about 2 months', 13: 'about 3 months', 26: 'about 6 months', 52: 'about a year' };
 
 export const LEVELS = [['starting', 'Just starting'], ['some', 'Some experience'], ['strong', 'Strong']];
 export const DEFAULT_LEVEL = 'starting';
@@ -24,24 +33,43 @@ export const PACKS = [
     workout('Lunges', 'Lower body', { starting: rule(2, 5, 'reps-per-side'), some: rule(3, 8, 'reps-per-side'), strong: rule(4, 10, 'reps-per-side') }),
     routine('Strength', ['Squats', 'Push-ups', 'Lunges', 'Pull-ups', 'Plank (30-second hold)']),
   ] },
-  { key: 'skincare', name: 'Skincare', about: 'A morning and an evening routine, plus one weekly extra.', items: [
-    row('Cleanse (morning)', 'Habits', rule(1, 1, 'times')),
-    row('Moisturize (morning)', 'Habits', rule(1, 1, 'times')),
-    row('Sunscreen', 'Habits', rule(1, 1, 'times')),
-    row('Cleanse (evening)', 'Habits', rule(1, 1, 'times')),
-    row('Treat (evening)', 'Habits', rule(1, 1, 'times')),
-    row('Moisturize (evening)', 'Habits', rule(1, 1, 'times')),
+  // Each routine is one checklist row. `instead` names the separate rows an earlier version of
+  // this pack added: someone who has those is not pushed to add the same thing twice.
+  { key: 'skincare', name: 'Skincare', about: 'A morning and an evening checklist, plus one weekly extra.', items: [
+    checklist('Morning skincare', 'Habits', ['Cleanse', 'Moisturize', 'Sunscreen'], 'day', { instead: ['Cleanse (morning)', 'Moisturize (morning)', 'Sunscreen'] }),
+    checklist('Evening skincare', 'Habits', ['Cleanse', 'Treat', 'Moisturize'], 'day', { instead: ['Cleanse (evening)', 'Treat (evening)', 'Moisturize (evening)'] }),
     row('Mask or exfoliate', 'Habits', rule(1, 1, 'times', 'week')),
-    routine('Morning skincare', ['Cleanse (morning)', 'Moisturize (morning)', 'Sunscreen']),
-    routine('Evening skincare', ['Cleanse (evening)', 'Treat (evening)', 'Moisturize (evening)']),
   ] },
-  { key: 'home', name: 'Home maintenance', about: 'The jobs that are easy to forget. The yearly ones come back after you do them.', items: [
-    row('Replace air filter', 'Household', rule(1, 1, 'times', 'quarter'), { line: 'Once each quarter (every 3 months)' }),
-    row('Test smoke alarms', 'Household', rule(1, 1, 'times', 'month'), { line: 'Once each month' }),
+  // Home care comes in two packs. `aka` lists other names the same job has gone by (an
+  // earlier single "Home maintenance" pack used "Test smoke alarms"), so a row someone
+  // already has is recognised as "Already on your board" in both packs.
+  { key: 'home-house', name: 'Home care: house', about: 'The jobs a house needs that are easy to forget. The yearly ones come back after you do them.', items: [
+    row('Replace air filter', 'Household', rule(1, 1, 'times', 'quarter'), { line: QUARTERLY }),
+    row('Test smoke and CO alarms', 'Household', rule(1, 1, 'times', 'month'), { line: MONTHLY, aka: ['Test smoke alarms'] }),
     todo('HVAC service', 52, 'weeks', { askDate: true }),
     todo('Clean dryer vent', 52, 'weeks', { askDate: true }),
     todo('Clean gutters', 26, 'weeks', { askDate: true, on: false }),
     todo('Flush water heater', 52, 'weeks', { askDate: true, on: false }),
+    todo('Check roof and outside walls', 52, 'weeks', { askDate: true, on: false }),
+    todo('Sweep chimney', 52, 'weeks', { askDate: true, on: false }),
+  ] },
+  { key: 'home-apartment', name: 'Home care: apartment', about: 'The few jobs a rented place still needs. Untick what your landlord takes care of.', items: [
+    row('Test smoke and CO alarms', 'Household', rule(1, 1, 'times', 'month'), { line: MONTHLY, aka: ['Test smoke alarms'] }),
+    row('Clean range-hood filter', 'Household', rule(1, 1, 'times', 'quarter'), { line: QUARTERLY }),
+    todo('Deep clean', 26, 'weeks', { askDate: true }),
+    row('Clean AC or window-unit filter', 'Household', rule(1, 1, 'times', 'month'), { line: MONTHLY, on: false }),
+    row('Replace air filter', 'Household', rule(1, 1, 'times', 'quarter'), { line: QUARTERLY, on: false }),
+    todo('Clean dryer vent', 52, 'weeks', { askDate: true, on: false }),
+    todo('Check renter’s insurance', 52, 'weeks', { askDate: true, on: false }),
+  ] },
+  { key: 'filters', name: 'Filters and appliances', about: 'Filters and cleaning cycles. Typical timings. Check your manual and change any of them.', items: [
+    row('Clean dishwasher filter', 'Household', rule(1, 1, 'times', 'month'), { line: MONTHLY }),
+    row('Run washing-machine clean cycle', 'Household', rule(1, 1, 'times', 'month'), { line: MONTHLY }),
+    row('Clean range-hood filter', 'Household', rule(1, 1, 'times', 'quarter'), { line: QUARTERLY }),
+    todo('Replace fridge water filter', 26, 'weeks', { askDate: true }),
+    todo('Replace fridge air filter', 26, 'weeks', { askDate: true, on: false }),
+    todo('Clean vacuum filter', 13, 'weeks', { askDate: true, on: false }),
+    todo('Replace water-pitcher filter', 8, 'weeks', { askDate: true, on: false }),
   ] },
   { key: 'household', name: 'Weekly household', about: 'The weekly round. Untick what someone else does.', items: [
     row('Change bed sheets', 'Household', rule(1, 1, 'times', 'week')),
@@ -58,7 +86,7 @@ export const PACKS = [
     row('Daily walk', 'Habits', rule(1, 1, 'times')),
   ] },
   { key: 'movement', name: 'Movement', about: 'Gentle movement through the week.', items: [
-    row('Stretching', 'Habits', rule(1, 5, 'minutes')),
+    checklist('Stretching', 'Habits', ['Touch toes', 'Forward bend', 'Frog', 'Downward dog', 'Butterfly', 'Side bend', 'Shoulder rolls', 'Neck rolls', 'Quad stretch', 'Calf stretch']),
     row('Yoga or Pilates', 'Habits', days(2)),
     row('Walking', 'Habits', days(3)),
   ] },
@@ -68,12 +96,17 @@ export const PACKS = [
     row('Time outside', 'Habits', days(3)),
     row('Call a friend or family member', 'Habits', rule(1, 1, 'times', 'week')),
   ] },
+  { key: 'checkups', name: 'Health checkups', about: 'Each comes back after you mark it done. Common timings, not medical advice. Ask your doctor what’s right for you.', items: [
+    todo('Dentist', 26, 'weeks', { askDate: true }),
+    todo('Annual checkup', 52, 'weeks', { askDate: true }),
+    todo('Skin check', 52, 'weeks', { askDate: true, on: false }),
+    todo('Eye exam', 52, 'weeks', { askDate: true, on: false }),
+  ] },
   { key: 'appointments', name: 'Repeating appointments', about: 'Each comes back after you mark it done. Add the next date if you know it.', items: [
     todo('Haircut', 6, 'weeks', { askDate: true }),
-    todo('Dentist', 26, 'weeks', { askDate: true }),
-    todo('Annual checkup', 52, 'weeks', { askDate: true, on: false }),
-    todo('Eye exam', 52, 'weeks', { askDate: true, on: false }),
-    todo('Oil change', 26, 'weeks', { askDate: true, on: false }),
+    todo('Oil change', 26, 'weeks', { askDate: true }),
+    todo('Vehicle registration or inspection', 52, 'weeks', { askDate: true, on: false }),
+    todo('Vet visit', 52, 'weeks', { askDate: true, on: false }),
   ] },
 ];
 
@@ -86,10 +119,14 @@ export function itemRule(item, level = DEFAULT_LEVEL) {
 /** "50 reps each day", "3 separate days each week", "Once each month", "To-do · again 6 weeks after it’s done". */
 export function itemLine(item, level = DEFAULT_LEVEL, rowCount = 0) {
   if (item.kind === 'routine') return `Routine · ${rowCount || item.rowNames.length} steps in order`;
-  if (item.kind === 'todo') return `To-do · ${repeatText(item.repeat).replace(/^A/, 'a')}`;
+  if (item.kind === 'todo') {
+    const about = item.repeat.unit === 'weeks' && ABOUT[item.repeat.every] ? ` (${ABOUT[item.repeat.every]})` : '';
+    return `To-do · ${repeatText(item.repeat).replace(/^A/, 'a').replace(' after', `${about} after`)}`;
+  }
   if (item.line) return item.line;
   const r = itemRule(item, level);
   const goal = goalOf(r);
+  if (isChecklist(r)) return `Checklist ${PERIODS[r.period].every}: ${r.items.map(i => i.name).join(', ')}`;
   const amount = r.counting === 'distinct-day' ? `${goal} separate ${unitWord('days', goal)}` : `${goal} ${unitWord(r.unit, goal)}`;
   return `${amount} ${PERIODS[r.period].every}`;
 }
@@ -105,6 +142,7 @@ export function checkPacks(packs = PACKS) {
     const rowNames = new Set(p.items.filter(i => i.kind === 'row').map(i => i.name));
     for (const it of p.items) {
       const where = `${p.name} › ${it.name}`;
+      if (it.aka !== undefined && !(Array.isArray(it.aka) && it.aka.length && it.aka.every(n => typeof n === 'string' && n.trim()))) problems.push(`${where}: aka`);
       if (names.has(it.kind + ':' + it.name.toLowerCase())) problems.push(`${where}: repeated`);
       names.add(it.kind + ':' + it.name.toLowerCase());
       if (it.kind === 'row') {
@@ -113,6 +151,7 @@ export function checkPacks(packs = PACKS) {
           for (const x of validateRule(itemRule(it, lv))) problems.push(`${where} (${lv}): ${x}`);
         }
         for (const x of validateRowMeta(it)) problems.push(`${where}: ${x}`);
+        if (it.instead !== undefined && !(Array.isArray(it.instead) && it.instead.length && it.instead.every(n => typeof n === 'string' && n))) problems.push(`${where}: instead`);
       } else if (it.kind === 'todo') {
         if (!it.name.trim() || it.name.length > MAX_TODO_TITLE) problems.push(`${where}: title`);
         if (!it.repeat || validateRepeat(it.repeat).length) problems.push(`${where}: repeat`);
@@ -140,8 +179,20 @@ export function onBoard(rows, events, routines) {
     routines: new Set((Array.isArray(routines) ? routines : []).map(r => key(r.name))),
   };
 }
-export const isOnBoard = (item, have) =>
-  (item.kind === 'row' ? have.rows.has(key(item.name)) : item.kind === 'todo' ? have.todos.has(key(item.name)) : have.routines.has(key(item.name)));
+export const isOnBoard = (item, have) => [item.name, ...(Array.isArray(item.aka) ? item.aka : [])].some(n =>
+  (item.kind === 'row' ? have.rows.has(key(n)) : item.kind === 'todo' ? have.todos.has(key(n)) : have.routines.has(key(n))));
+/**
+ * True when the board already has this item in an earlier form: the separate rows a previous
+ * version of the pack added (`instead`). The item is then offered unticked, with a note, so
+ * nobody ends up with the same thing twice without choosing to.
+ */
+export const hasSeparate = (item, have) => Array.isArray(item.instead) && item.instead.some(n => have.rows.has(key(n)));
+
+/** What to say after a pack added routines while the Routines feature is switched off. */
+export function routinesOffNote(count) {
+  if (!count) return '';
+  return ` Routines are switched off in Settings, so the new ${count === 1 ? 'routine stays' : 'routines stay'} hidden until you switch them on.`;
+}
 
 /**
  * Turns the ticked items of a pack into what the store saves: {rows, todos, routines}.

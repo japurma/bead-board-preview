@@ -230,8 +230,8 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .style-dot { width: 20px; height: 20px; border-radius: 50%; display: inline-block; }
 
 @media (prefers-reduced-motion: reduce) {
-  .bead, .group-toggle::after { transition: none; }
-  .bead.pop { transform: none; animation: none; }
+  .bead, .item-chip, .group-toggle::after { transition: none; }
+  .bead.pop, .item-chip.pop { transform: none !important; animation: none; }
   .burst { display: none; }
 }
 
@@ -269,3 +269,41 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .pack-date label { margin: 2px 0 4px; font-weight: 500; font-size: .95rem; }
 .pack-date input { width: 100%; }
 #packs-body select { width: 100%; }
+
+/* Checklist rows: each bead is a named chip (48 px tall, wraps to as many lines as it needs) */
+.items { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.item-chip {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 48px; min-width: 48px; padding: 6px 10px; border-radius: 24px; font-size: .95rem;
+  border: 2px solid var(--accent); background: var(--bead-empty); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer;
+  touch-action: manipulation; transition: transform .25s ease; text-align: left; overflow-wrap: anywhere;
+}
+.item-chip[data-done="true"] { background: var(--accent); color: var(--accent-ink); }
+.item-chip:disabled { opacity: .5; cursor: default; }
+.item-chip.pop { transform: scale(1.08); }
+.item-chip:focus-visible { outline: 3px solid #e0a100; outline-offset: 2px; }
+.item-mark { font-weight: 700; }
+.field-label { font-weight: 600; margin: 10px 0 4px; }
+.item-edit { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+.item-edit input { flex: 1 1 auto; min-width: 0; }
+.item-edit .btn { padding: 10px 0; min-width: 48px; }
+
+/* Checklist rows, compact: a line of small bead dots that opens the named beads */
+.items-toggle {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 48px; margin: 4px 0 0;
+  background: none; border: none; padding: 4px 0; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; text-align: left;
+  touch-action: manipulation;
+}
+.items-toggle:focus-visible { outline: 3px solid #e0a100; outline-offset: 2px; }
+.items-toggle .beads { margin: 0; flex: 1 1 auto; }
+.beads-small { gap: 4px; }
+.beads-small .bead { width: 18px; height: 18px; }
+.items-toggle-text { white-space: nowrap; font-size: .95rem; }
+.items-toggle-text::after { content: " ▾"; }
+.items-toggle[aria-expanded="true"] .items-toggle-text::after { content: " ▴"; }
+.checklist .items { margin: 4px 0 10px; }
+.checklist .row-status { margin: 0 0 8px; color: var(--muted); }
+/* On narrow phones the dots get the whole line; the arrow alone shows it opens. */
+@media (max-width: 359px) {
+  .items-toggle-text { font-size: 0; }
+  .items-toggle-text::after { font-size: 1rem; }
+}

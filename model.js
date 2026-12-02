@@ -39,9 +39,62 @@ export function unitWord(unit, n) {
   return n === 1 ? u.one : u.many;
 }
 
-/** Fills in schedule fields for rules saved before M2 (one-time, any time). */
+// ---------- checklist rows ----------
+// A checklist row is a row whose beads each have a name: `rule.items = [{id, name}, …]`,
+// one bead per item (perBead 1, unit 'times', counting 'any'). A log on such a row carries
+// `item: <id>` and each item can be logged once per period. Item IDs are stable, so renaming
+// or reordering an item never changes what an earlier log means.
+export const MAX_ITEM_NAME = 40;
+export const isChecklist = rule => !!rule && Array.isArray(rule.items);
+const cleanItems = items => items.map(i => ({ id: i && i.id, name: i && i.name }));
+
+/** Fills in schedule fields for rules saved before M2 (one-time, any time). Keeps a checklist's items. */
 export function normalizeRule(rule) {
-  return { beads: rule.beads, perBead: rule.perBead, unit: rule.unit, period: rule.period || 'once', counting: rule.counting || 'any' };
+  const out = { beads: rule.beads, perBead: rule.perBead, unit: rule.unit, period: rule.period || 'once', counting: rule.counting || 'any' };
+  if (Array.isArray(rule.items)) out.items = cleanItems(rule.items);
+  return out;
+}
+
+/** Problems with a checklist's item list; empty when it is fine. */
+export function validateItems(rule) {
+  const items = rule.items;
+  const problems = [];
+  if (!Array.isArray(items) || !items.length) return ['Add at least one item.'];
+  if (items.length > MAX_BEADS) problems.push(`A checklist holds up to ${MAX_BEADS} items.`);
+  const ids = new Set(), names = new Set();
+  for (const it of items) {
+    const name = it && typeof it.name === 'string' ? it.name.trim() : '';
+    if (!it || typeof it.id !== 'string' || !it.id || ids.has(it.id)) problems.push('An item has no ID of its own.');
+    else ids.add(it.id);
+    if (!name || it.name !== name) problems.push('Give every item a name.');
+    else if (name.length > MAX_ITEM_NAME) problems.push(`Keep each item to ${MAX_ITEM_NAME} characters or fewer.`);
+    else if (names.has(name.toLowerCase())) problems.push(`“${name}” is listed twice.`);
+    names.add(name.toLowerCase());
+  }
+  if (rule.beads !== items.length || rule.perBead !== 1 || rule.unit !== 'times' || rule.counting !== 'any') problems.push('A checklist counts one bead per item.');
+  return [...new Set(problems)];
+}
+
+/** A checklist rule from an ordered item list and a period. */
+export function checklistRule(items, period) {
+  return { beads: items.length, perBead: 1, unit: 'times', period, counting: 'any', items: cleanItems(items) };
+}
+
+/**
+ * Bead fills for a checklist: each done item's own bead, plus one open bead (from the end)
+ * for every tick that has no item name, so the number of filled beads equals the total.
+ */
+export function checklistFills(items, unnamed = 0) {
+  const fills = items.map(i => (i.done ? 1 : 0));
+  for (let i = fills.length - 1, u = unnamed; i >= 0 && u > 0; i--) if (!fills[i]) { fills[i] = 1; u--; }
+  return fills;
+}
+
+/** Each item of a checklist with whether it is done in these (live, same-period) logs. */
+export function itemStates(rule, logs) {
+  if (!isChecklist(rule)) return null;
+  const done = new Set(logs.map(e => e.item));
+  return rule.items.map(it => ({ id: it.id, name: it.name, done: done.has(it.id) }));
 }
 
 /** Returns a list of problems with a row's rule; empty when valid. */
@@ -51,6 +104,7 @@ export function validateRule(rule) {
   if (!isPosInt(rule.beads) || rule.beads > MAX_BEADS) problems.push(`Beads must be a whole number from 1 to ${MAX_BEADS}.`);
   if (!PERIODS[rule.period]) problems.push('Choose how often it repeats.');
   if (!COUNTING[rule.counting]) problems.push('Choose how it counts.');
+  if (rule.items !== undefined) problems.push(...validateItems(rule));
   if (rule.counting === 'distinct-day') {
     if (rule.unit !== 'days' || rule.perBead !== 1) problems.push('A separate-days row counts one day per bead.');
     const max = MAX_DAYS[rule.period];
@@ -79,7 +133,8 @@ export function validateRowMeta(meta) {
 
 export function sameRule(a, b) {
   const x = normalizeRule(a), y = normalizeRule(b);
-  return x.beads === y.beads && x.perBead === y.perBead && x.unit === y.unit && x.period === y.period && x.counting === y.counting;
+  return x.beads === y.beads && x.perBead === y.perBead && x.unit === y.unit && x.period === y.period && x.counting === y.counting
+    && JSON.stringify(x.items || null) === JSON.stringify(y.items || null);
 }
 
 /** Set of log event ids that were reversed by an undo event. */
@@ -126,6 +181,10 @@ export function presetLabel(amount, unit) {
 export function explainRule(input) {
   const rule = normalizeRule(input);
   const goal = goalOf(rule);
+  if (isChecklist(rule)) {
+    const when = rule.period === 'once' ? '' : ` ${PERIODS[rule.period].every}`;
+    return `Each tap ticks one item, once${rule.period === 'once' ? '' : ` a ${PERIODS[rule.period].word}`}. Goal: all ${goal} ${goal === 1 ? 'item' : 'items'}${when}.`;
+  }
   if (rule.counting === 'distinct-day') {
     const when = rule.period === 'once' ? '' : ` ${PERIODS[rule.period].every}`;
     return `Each tap counts today, once a day. Goal: ${goal} separate ${unitWord('days', goal)}${when}.`;
@@ -141,7 +200,7 @@ export function explainRule(input) {
 export function progressText(total, rule) {
   const goal = goalOf(rule);
   const left = goal - total;
-  const base = `${total} of ${goal} ${unitWord(rule.unit, goal)}`;
+  const base = isChecklist(rule) ? `${total} of ${goal} done` : `${total} of ${goal} ${unitWord(rule.unit, goal)}`;
   return left > 0 ? `${base} · ${left} left` : `${base} · Goal reached`;
 }
 
@@ -198,6 +257,7 @@ export function rowState(row, events, now, zone, undone = undoneIds(events)) {
     const startDate = localDate(first.effectiveFrom, zone);
     const ns = {
       row, rev: null, rule, pending: null, started: false, total: 0, goal: goalOf(rule), left: goalOf(rule),
+      items: itemStates(rule, []), nextItem: null, unnamed: 0,
       fills: beadFill(0, rule), preset: 0, ready: false, reached: false, countedToday, dayUsed: false,
       beadsLeft: rule.beads, nextReset: first.effectiveFrom, period: null, lastDay: false,
       status: 'not-started', note: `Starts ${dateLabel(startDate, zone)}, with a full ${periodNoun(rule.period)}`,
@@ -214,6 +274,10 @@ export function rowState(row, events, now, zone, undone = undoneIds(events)) {
   const distinct = rule.counting === 'distinct-day';
   const dayUsed = distinct && logs.some(e => e.boardDate === today);
   const reached = left <= 0;
+  const items = itemStates(rule, logs);
+  // Ticks with no item name (made on this row by an older version of the app): they count
+  // toward the total, and no named bead is marked for them.
+  const unnamed = items ? logs.filter(e => e.item === undefined).reduce((s, e) => s + e.amount, 0) : 0;
   const lastDay = rule.period !== 'once' && addDays(today, 1) >= period.endDate;
   const ready = !row.archived && !reached && !dayUsed;
   let status = ready ? 'ready' : reached ? 'reached' : 'waiting';
@@ -235,7 +299,10 @@ export function rowState(row, events, now, zone, undone = undoneIds(events)) {
       : `Resets ${dateLabel(period.endDate, zone)}`;
   }
   const out = {
-    row, rev, rule, pending, started: true, period, total, goal, left, fills: beadFill(total, rule),
+    row, rev, rule, pending, started: true, period, total, goal, left,
+    // A checklist fills the bead of each item that is done (in any order); other rows fill from the left.
+    items, nextItem: items ? items.find(i => !i.done) || null : null, unnamed,
+    fills: items ? checklistFills(items, unnamed) : beadFill(total, rule),
     preset: ready ? presetAmount(total, rule) : 0, ready, reached, countedToday, dayUsed, lastDay,
     beadsLeft: rule.beads - Math.floor(total / rule.perBead), nextReset: period.end, status, note, waitUntil,
   };
@@ -381,7 +448,8 @@ export function rowWeekReview(row, events, weekStart, today, zone, undone = undo
   const started = localDate(Math.max(firstStart, -8.64e15), zone);
   const past = today > days[6];
   const refDate = past ? days[6] : today;
-  const unitOf = (r, n) => unitWord(normalizeRule(r).unit, n);
+  // A checklist row counts ticked items, so it says "8 items done", not "8 times".
+  const unitOf = (r, n) => (isChecklist(r) ? (n === 1 ? 'item done' : 'items done') : unitWord(normalizeRule(r).unit, n));
   // A paused day with nothing logged is neutral: shown as "–" and left out of counts (G4).
   const pausedOn = d => {
     const s = startOfDate(d, zone), e = startOfDate(addDays(d, 1), zone);
