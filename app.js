@@ -21,7 +21,7 @@ import {
   FUN_FEATURES, funOn, computeRewards, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff,
 } from './rewards.js';
 
-export const APP_VERSION = 'm3.7-2026-12-02.2';
+export const APP_VERSION = 'm3.7-2026-12-02.3';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -269,7 +269,7 @@ function todoCard(st, coming) {
   return card;
 }
 
-const REMIND_HONEST = 'Bead Board can’t alert you by itself. “Get Calendar file” makes a file for the date and time above: open it and tap “Add to Calendar”, and iPhone Calendar alerts you. The reminder then lives in Calendar, so change or delete it there.';
+const REMIND_HONEST = 'Bead Board can’t alert you by itself. “Get Calendar file” makes a file for the date and time above: open it and tap “Add to Calendar”. iPhone Calendar may not keep the alert, so after adding it, tap the event in Calendar and check “Alert”. The reminder then lives in Calendar, so change or delete it there.';
 const ALERTS = [[0, 'At that time'], [15, '15 minutes before'], [60, '1 hour before'], [1440, '1 day before']];
 const canShareIcs = () => {
   try { return !!(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.ics', { type: 'text/calendar' })] })); } catch { return false; }
@@ -366,9 +366,12 @@ async function saveReminder(row, how) {
   const ics = buildIcs({ uid: `${row.id}@bead-board`, title: row.name, date: next.date, time: next.time, zone: state.zone, now: now(), sequence, alertMinutes });
   const name = icsFileName(row.name);
   const blob = new Blob([ics.text], { type: 'text/calendar;charset=utf-8' });
-  let handed = `Open ${name} and tap “Add to Calendar” to get the alert.`;
+  // An iPhone has been seen to add the event at the right time but without its alert, so
+  // the wording never promises one: it asks the user to check it in Calendar.
+  const checkAlert = ' Then tap the event in Calendar and check “Alert”: iPhone may not keep it.';
+  let handed = `Open ${name} and tap “Add to Calendar”.` + checkAlert;
   if (how === 'share') {
-    try { await navigator.share({ files: [new File([blob], name, { type: 'text/calendar' })], title: row.name }); handed = 'Choose Calendar, or open the file and tap “Add to Calendar”, to get the alert.'; }
+    try { await navigator.share({ files: [new File([blob], name, { type: 'text/calendar' })], title: row.name }); handed = 'Choose Calendar, or open the file and tap “Add to Calendar”.' + checkAlert; }
     catch (e) { handed = e && e.name === 'AbortError' ? 'The Calendar file wasn’t shared, so there is no alert yet.' : 'Sharing didn’t work here. Use “Get Calendar file” instead.'; }
   } else {
     const url = URL.createObjectURL(blob);
