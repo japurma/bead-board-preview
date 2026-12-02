@@ -2,11 +2,12 @@
 // before anything on the device changes; every problem is listed in plain words.
 import { normalizeRule, validateRule, validateRowMeta } from './model.js';
 import { isValidZone } from './calendar.js';
+import { validateRoutines, MAX_NOTE } from './extras.js';
 
 export const BACKUP_APP = 'bead-board';
 export const BACKUP_FORMAT = 1;
 export const MAX_BACKUP_BYTES = 20 * 1024 * 1024;
-const KV_KEYS = ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone', 'zoneHistory', 'lastExport', 'picks'];
+const KV_KEYS = ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone', 'zoneHistory', 'lastExport', 'picks', 'routines'];
 
 export function makeBackup({ rows, events, kv }, now, appVersion) {
   const keep = {};
@@ -73,12 +74,14 @@ export function readBackup(text) {
     if (!isStr(e.at) || !isFinite(Date.parse(e.at))) problems.push(`${where} has no valid time.`);
     if (e.type === 'log') {
       if (!isPosInt(e.amount)) problems.push(`${where} has an invalid amount.`);
+      if (e.note !== undefined && (typeof e.note !== 'string' || e.note.length > MAX_NOTE)) problems.push(`${where} has a damaged note.`);
       logIds.add(e.id);
     } else if (e.type !== 'undo') problems.push(`${where} has an unknown kind.`);
   });
   raw.events.forEach((e, i) => {
     if (e && e.type === 'undo' && !logIds.has(e.target)) problems.push(`Log ${i + 1} undoes a log that is not in the backup.`);
   });
+  problems.push(...validateRoutines(kv.routines, rowIds));
   if (problems.length > 12) problems.splice(12, problems.length - 12, `…and ${problems.length - 12} more problems.`);
   if (problems.length) return { ok: false, problems, data: null, summary: null };
 

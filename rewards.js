@@ -17,6 +17,10 @@ export const FUN_FEATURES = {
   three: 'Today’s three',
   welcome: 'Welcome-back bonus',
   recap: 'Weekly recap card',
+  quick: 'Quick-log strip (most-used rows)',
+  bests: 'Personal bests',
+  charts: 'Progress charts in History',
+  routines: 'Routines',
 };
 export function funOn(settings, key) {
   const f = (settings && settings.fun) || {};
@@ -29,6 +33,14 @@ export const BEAD_STYLES = [
   { key: 'ocean', name: 'Ocean', need: 100 },
   { key: 'forest', name: 'Forest', need: 250 },
   { key: 'galaxy', name: 'Galaxy', need: 500 },
+];
+
+// Seasonal styles: unlocked by logging anything during that season, then kept.
+export const SEASONS = [
+  { key: 'winter', name: 'Winter', months: [12, 1, 2], hint: 'Dec–Feb' },
+  { key: 'spring', name: 'Spring', months: [3, 4, 5], hint: 'Mar–May' },
+  { key: 'summer', name: 'Summer', months: [6, 7, 8], hint: 'Jun–Aug' },
+  { key: 'autumn', name: 'Autumn', months: [9, 10, 11], hint: 'Sep–Nov' },
 ];
 
 const BADGES = [
@@ -159,7 +171,11 @@ export function computeRewards({ rows, events, kv }, today, zone, weeks = null) 
   return {
     beads, logBeads: Math.floor(logBeads + 1e-9), bonus, welcomeDates: welcome, threeDates,
     jars: Math.floor(beads / JAR_SIZE), inJar: beads % JAR_SIZE,
-    styles: BEAD_STYLES.map(st => ({ ...st, unlocked: beads >= st.need })),
+    styles: [
+      ...BEAD_STYLES.map(st => ({ ...st, unlocked: beads >= st.need })),
+      ...SEASONS.map(se => ({ key: se.key, name: se.name, need: null, season: se.hint,
+        unlocked: live.some(x => se.months.includes(Number(x.date.slice(5, 7)))) })),
+    ],
     badges: BADGES.filter(b => weeks || !b.key.startsWith('week')).map(b => ({ key: b.key, name: b.name, desc: b.desc, earned: b.test(metrics) })),
     three: threeStatus(kv.picks, today, live),
     metrics,

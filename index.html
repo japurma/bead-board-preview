@@ -48,7 +48,10 @@
   </section>
 
   <section id="focus" hidden aria-label="Focus">
+    <div id="quick" class="quick" hidden></div>
+    <div id="routine-panel" hidden></div>
     <div id="three" class="three" hidden></div>
+    <div class="row-actions" id="routines-bar" hidden><button id="open-routines" class="btn btn-light" type="button">Routines</button></div>
     <div class="focus-controls">
       <div><label for="f-filter">Show</label>
         <select id="f-filter">
@@ -81,8 +84,50 @@
 
 <div id="undo-bar" class="undo-bar" hidden>
   <p id="undo-text"></p>
+  <button id="undo-note" class="btn btn-light" type="button">Note</button>
   <button id="undo" class="btn btn-light" type="button">Undo</button>
 </div>
+<div id="rest-bar" class="rest-bar" hidden><span id="rest-text">Rest</span><button id="rest-skip" class="btn" type="button">Skip</button></div>
+
+<dialog id="note-dialog" aria-labelledby="note-title">
+  <form method="dialog" id="note-form" novalidate>
+    <h2 id="note-title">Note</h2>
+    <p class="muted small" id="note-for"></p>
+    <label for="note-text">Note (optional, up to 140 characters)</label>
+    <textarea id="note-text" maxlength="140" rows="3" class="full"></textarea>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-light" id="note-cancel">Cancel</button>
+      <button type="submit" class="btn" id="note-save">Save note</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="routines" aria-labelledby="routines-title">
+  <h2 id="routines-title">Routines</h2>
+  <p class="muted small">A routine is a list of rows you work through in order, like a workout.</p>
+  <div id="routines-list"></div>
+  <div class="dialog-actions">
+    <button type="button" class="btn btn-light" id="routines-close">Close</button>
+    <button type="button" class="btn" id="routine-new">New routine</button>
+  </div>
+</dialog>
+
+<dialog id="routine-edit" aria-labelledby="routine-edit-title">
+  <form method="dialog" id="routine-form" novalidate>
+    <h2 id="routine-edit-title">Routine</h2>
+    <label for="routine-name">Name</label>
+    <input id="routine-name" type="text" maxlength="40" class="full" autocomplete="off">
+    <p class="muted small">Tick the rows to include. Use ↑ ↓ to set the order.</p>
+    <div id="routine-rows"></div>
+    <p id="routine-error" class="error" role="alert"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-light" id="routine-delete" hidden>Delete</button>
+      <button type="button" class="btn btn-light" id="routine-cancel">Cancel</button>
+      <button type="submit" class="btn" id="routine-save">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <div id="celebrate" class="celebrate" hidden aria-hidden="true"><div class="celebrate-box"><p id="celebrate-text"></p></div></div>
 <p id="status" class="sr-status" role="status" aria-atomic="true"></p>
 
@@ -108,6 +153,7 @@
 
 <dialog id="history" aria-labelledby="history-title">
   <h2 id="history-title">History</h2>
+  <div id="history-extra"></div>
   <div id="history-list"></div>
   <div class="dialog-actions">
     <button type="button" class="btn btn-light" id="history-close">Close</button>
@@ -120,6 +166,17 @@
   <label class="check"><input type="checkbox" id="set-sound"> Play a short sound when I log</label>
   <label class="check"><input type="checkbox" id="set-buzz"> Buzz when I log</label>
   <p id="buzz-note" class="muted small" hidden>This phone’s browser doesn’t allow buzzing (iPhone Safari doesn’t), so nothing will buzz here.</p>
+  <h3>Look</h3>
+  <div class="field-row">
+    <div><label for="set-theme">Colors</label>
+      <select id="set-theme"><option value="auto">Match this phone</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
+    <div><label for="set-look">Board look</label>
+      <select id="set-look"><option value="plain">Plain</option><option value="wood">Wood</option><option value="slate">Slate</option><option value="pastel">Pastel</option></select></div>
+  </div>
+  <h3>Workouts</h3>
+  <label class="check"><input type="checkbox" id="set-rest"> Show a rest timer after each workout set</label>
+  <label for="set-rest-sec">Rest length</label>
+  <select id="set-rest-sec"><option value="15">15 seconds</option><option value="30">30 seconds</option><option value="45">45 seconds</option><option value="60">1 minute</option><option value="90">1½ minutes</option><option value="120">2 minutes</option></select>
   <h3>Fun extras</h3>
   <p class="muted small">Rewards are just for fun. They never change your counts or history.</p>
   <div id="fun-toggles"></div>

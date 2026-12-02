@@ -1,12 +1,27 @@
+/* Colors: light by default; dark follows the phone unless Settings picks Light or Dark
+   (html[data-theme]). Board looks (html[data-look]) restyle both. All drawn in CSS. */
 :root {
   --ink: #1d1d1b; --muted: #5d5850; --bg: #f6f1e8; --card: #fffdf8; --line: #ddd3c2;
   --accent: #0a5279; --accent-ink: #ffffff; --accent-soft: #dcebf3; --ok: #1f6b3a; --error: #9b1c1c;
   --bead-empty: #ffffff;
 }
+:root[data-look="wood"] { --bg: #efe3cf; --card: #fbf4e8; --line: #d4bd98; --accent: #7a4219; --accent-soft: #f0dcc2; --muted: #5f5141; }
+:root[data-look="slate"] { --bg: #e6eaee; --card: #f8fafc; --line: #c9d1d9; --accent: #2b4a6b; --accent-soft: #dbe5ef; --muted: #4f5a66; }
+:root[data-look="pastel"] { --bg: #f6edf5; --card: #fffafe; --line: #e3cfe0; --accent: #7a3f8f; --accent-soft: #f1e0f2; --muted: #67566a; }
 @media (prefers-color-scheme: dark) {
-  :root { --ink: #f1ede6; --muted: #b9b2a7; --bg: #1a1916; --card: #24221e; --line: #3d3a34;
+  :root:not([data-theme="light"]) { --ink: #f1ede6; --muted: #b9b2a7; --bg: #1a1916; --card: #24221e; --line: #3d3a34;
     --accent: #6fb3d9; --accent-ink: #0d1b24; --accent-soft: #23394a; --ok: #7fcf98; --error: #ff9b9b; --bead-empty: #2e2c27; }
+  :root[data-look="wood"]:not([data-theme="light"]) { --bg: #1f1812; --card: #2a2119; --line: #4a3a2a; --accent: #e0a86f; --accent-ink: #1f1308; --accent-soft: #3d2c1c; --muted: #c4b49d; --bead-empty: #33281e; }
+  :root[data-look="slate"]:not([data-theme="light"]) { --bg: #14191f; --card: #1d242c; --line: #36414c; --accent: #8fb6dd; --accent-ink: #0d1620; --accent-soft: #253546; --muted: #b0bac4; --bead-empty: #26303a; }
+  :root[data-look="pastel"]:not([data-theme="light"]) { --bg: #1d1720; --card: #281f2b; --line: #44364a; --accent: #d7a6e6; --accent-ink: #24122b; --accent-soft: #3a2a40; --muted: #c3b2c6; --bead-empty: #30263a; }
 }
+:root[data-theme="dark"] { --ink: #f1ede6; --muted: #b9b2a7; --bg: #1a1916; --card: #24221e; --line: #3d3a34;
+  --accent: #6fb3d9; --accent-ink: #0d1b24; --accent-soft: #23394a; --ok: #7fcf98; --error: #ff9b9b; --bead-empty: #2e2c27; }
+:root[data-theme="dark"][data-look="wood"] { --bg: #1f1812; --card: #2a2119; --line: #4a3a2a; --accent: #e0a86f; --accent-ink: #1f1308; --accent-soft: #3d2c1c; --muted: #c4b49d; --bead-empty: #33281e; }
+:root[data-theme="dark"][data-look="slate"] { --bg: #14191f; --card: #1d242c; --line: #36414c; --accent: #8fb6dd; --accent-ink: #0d1620; --accent-soft: #253546; --muted: #b0bac4; --bead-empty: #26303a; }
+:root[data-theme="dark"][data-look="pastel"] { --bg: #1d1720; --card: #281f2b; --line: #44364a; --accent: #d7a6e6; --accent-ink: #24122b; --accent-soft: #3a2a40; --muted: #c3b2c6; --bead-empty: #30263a; }
+:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
@@ -136,12 +151,48 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 :root[data-beads="ocean"] { --bead-color: #127a88; }
 :root[data-beads="forest"] { --bead-color: #2f6e2d; }
 :root[data-beads="galaxy"] { --bead-color: #6a46b8; }
+:root[data-beads="winter"] { --bead-color: #2f6f9f; }
+:root[data-beads="spring"] { --bead-color: #c2477e; }
+:root[data-beads="summer"] { --bead-color: #9a6200; }
+:root[data-beads="autumn"] { --bead-color: #b4501b; }
 @media (prefers-color-scheme: dark) {
-  :root[data-beads="sunrise"] { --bead-color: #f08a50; }
-  :root[data-beads="ocean"] { --bead-color: #3fb7c6; }
-  :root[data-beads="forest"] { --bead-color: #6cc069; }
-  :root[data-beads="galaxy"] { --bead-color: #a88cf0; }
+  :root[data-beads="sunrise"]:not([data-theme="light"]) { --bead-color: #f08a50; }
+  :root[data-beads="ocean"]:not([data-theme="light"]) { --bead-color: #3fb7c6; }
+  :root[data-beads="forest"]:not([data-theme="light"]) { --bead-color: #6cc069; }
+  :root[data-beads="galaxy"]:not([data-theme="light"]) { --bead-color: #a88cf0; }
+  :root[data-beads="winter"]:not([data-theme="light"]) { --bead-color: #8cc4ec; }
+  :root[data-beads="spring"]:not([data-theme="light"]) { --bead-color: #f29cc4; }
+  :root[data-beads="summer"]:not([data-theme="light"]) { --bead-color: #f5c542; }
+  :root[data-beads="autumn"]:not([data-theme="light"]) { --bead-color: #f0955a; }
 }
+:root[data-theme="dark"][data-beads="sunrise"] { --bead-color: #f08a50; }
+:root[data-theme="dark"][data-beads="ocean"] { --bead-color: #3fb7c6; }
+:root[data-theme="dark"][data-beads="forest"] { --bead-color: #6cc069; }
+:root[data-theme="dark"][data-beads="galaxy"] { --bead-color: #a88cf0; }
+:root[data-theme="dark"][data-beads="winter"] { --bead-color: #8cc4ec; }
+:root[data-theme="dark"][data-beads="spring"] { --bead-color: #f29cc4; }
+:root[data-theme="dark"][data-beads="summer"] { --bead-color: #f5c542; }
+:root[data-theme="dark"][data-beads="autumn"] { --bead-color: #f0955a; }
+/* ---------- M3.6 extras ---------- */
+.quick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 8px; }
+.quick h2 { font-size: 1rem; margin: 0; width: 100%; }
+.quick.flash { outline: 3px solid #e0a100; outline-offset: 3px; border-radius: 10px; }
+.rest-bar { position: fixed; left: 12px; right: 12px; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 5;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--accent); color: var(--accent-ink);
+  border-radius: 14px; padding: 8px 8px 8px 14px; font-weight: 700; }
+.rest-bar .btn { background: transparent; color: var(--accent-ink); border-color: var(--accent-ink); }
+.row-sets { margin: 2px 0 0; font-size: .95rem; color: var(--ink); }
+.note-text { display: block; font-style: italic; color: var(--ink); }
+.chart { width: 100%; height: auto; display: block; margin: 6px 0 10px; }
+.chart-tabs { display: flex; gap: 8px; margin: 8px 0 4px; }
+.routine { background: var(--card); border: 2px solid var(--accent); border-radius: 14px; padding: 10px 12px; margin: 6px 0 10px; }
+.routine h2 { font-size: 1.05rem; margin: 0 0 4px; }
+.routine ol { margin: 6px 0; padding-left: 22px; }
+.routine li.done { color: var(--ok); font-weight: 600; }
+.routine li.current { font-weight: 700; }
+.routine-row { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--line); padding: 4px 0; }
+.routine-row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.routine-row input { width: 26px; height: 26px; min-height: 0; }
 .bead { border-color: var(--bead-color);
   background: linear-gradient(to top, var(--bead-color) calc(var(--fill) * 100%), var(--bead-empty) calc(var(--fill) * 100%)); }
 .bead.pop { transform: none; animation: bead-bounce .4s ease; }

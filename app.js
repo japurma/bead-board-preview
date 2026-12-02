@@ -3,18 +3,19 @@
 import {
   UNITS, AMOUNT_UNITS, PERIODS, COUNTING, CATEGORIES, WORKOUT_GROUPS, MAX_BEADS, goalOf, presetLabel,
   explainRule, progressText, checkLogAmount, groupRows, moveRow, unitWord, undoneIds, validateRule, validateRowMeta,
-  rowState, focusList, normalizeRule, revisionAt, pendingRevision, MAX_PINS, weekReview, weekStartOf,
+  rowState, focusList, normalizeRule, revisionAt, pendingRevision, MAX_PINS, weekReview, weekStartOf, boardOrder,
   daysSinceLastLog, WELCOME_BACK_DAYS,
 } from './model.js';
 import { openStore, newId, undoStillValid } from './store.js';
 import { deviceZone, localDate, addDays, startOfDate, dateLabel, instantLabel } from './calendar.js';
 import { STARTERS, FIRST_STARTER } from './templates.js';
 import { makeBackup, readBackup, backupFileName } from './backup.js';
+import { mostUsed, setsToday, bestDay, chartSeries, routineProgress, MAX_NOTE } from './extras.js';
 import {
   FUN_FEATURES, funOn, computeRewards, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE,
 } from './rewards.js';
 
-export const APP_VERSION = 'm3.5-2026-12-02.1';
+export const APP_VERSION = 'm3.6-2026-12-02.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -123,6 +124,7 @@ function render() {
   derive();
   const t = now();
   document.documentElement.dataset.beads = fun('styles') ? activeStyle(settingsOf(), rewards) : 'classic';
+  applyLook();
   const hasRows = state.rows.length > 0;
   const showSetup = !hasRows && !state.kv.setupDone;
   $('setup').hidden = !showSetup;
@@ -172,6 +174,8 @@ function renderFocus() {
   $('f-subgroup').value = o.subgroup;
   $('f-period').value = o.period;
   $('f-sort').value = o.sort;
+  renderQuick();
+  renderRoutinePanel();
   renderThree();
   const list = focusList(states, o);
   const box = $('focus-list');
@@ -186,6 +190,163 @@ function renderFocus() {
     }
   }
   for (const s of list) box.append(rowCard(s, null));
+}
+
+// ---------- M3.6: look, quick log, routines ----------
+function applyLook() {
+  const s = settingsOf();
+  const root = document.documentElement;
+  if (s.theme === 'light' || s.theme === 'dark') root.dataset.theme = s.theme; else delete root.dataset.theme;
+  if (['wood', 'slate', 'pastel'].includes(s.look)) root.dataset.look = s.look; else delete root.dataset.look;
+}
+
+function renderQuick() {
+  const box = $('quick');
+  const ids = fun('quick') ? mostUsed(state.rows, state.events, localDate(now(), state.zone)) : [];
+  if (!ids.length) { box.hidden = true; box.replaceChildren(); return; }
+  box.hidden = false;
+  box.replaceChildren(h('h2', { text: 'Quick log' }), ...ids.map(id => {
+    const st = stateOf(id);
+    const label = st.ready ? `${st.row.name} ${presetLabel(st.preset, st.rule.unit)}` : `${st.row.name} ✓`;
+    return h('button', { class: 'btn btn-light', type: 'button', 'data-quick': id, disabled: !st.ready, text: label, onclick: () => logAmount(st, st.preset) });
+  }));
+}
+
+function renderRoutinePanel() {
+  $('routines-bar').hidden = !fun('routines') || !!ui.routineRun;
+  const box = $('routine-panel');
+  const run = ui.routineRun;
+  const routine = run && (state.kv.routines || []).find(r => r.id === run.id);
+  if (!fun('routines') || !routine) { box.hidden = true; box.replaceChildren(); if (run && !routine) ui.routineRun = null; return; }
+  const prog = routineProgress(routine, states, run.skipped);
+  const idx = prog.current ? prog.steps.indexOf(prog.current) + 1 : prog.steps.length;
+  box.hidden = false;
+  box.className = 'routine';
+  box.replaceChildren(
+    h('h2', { id: 'routine-title', text: prog.finished ? `${routine.name}: all done!` : `${routine.name} · step ${idx} of ${prog.steps.length}` }),
+    h('ol', {}, prog.steps.map(s => h('li', {
+      class: s.done ? 'done' : prog.current && s.id === prog.current.id ? 'current' : '', 'data-step': s.id,
+      text: `${s.done ? '✓ ' : s.skipped ? '↷ ' : prog.current && s.id === prog.current.id ? '→ ' : ''}${s.name}`,
+    }))),
+    prog.current ? h('div', { id: 'routine-current' }, rowCard(prog.current.state, null)) : null,
+    h('div', { class: 'row-actions' },
+      prog.current ? h('button', { class: 'btn btn-light', type: 'button', id: 'routine-skip', text: 'Skip this step', onclick: () => { run.skipped.push(prog.current.id); render(); } }) : null,
+      h('button', { class: 'btn btn-light', type: 'button', id: 'routine-end', text: prog.finished ? 'Close routine' : 'End routine', onclick: () => { ui.routineRun = null; render(); } })));
+  if (prog.finished && !run.celebrated) { run.celebrated = true; bigCelebration(`${routine.name} done. Nice work!`); }
+}
+
+function openRoutines() {
+  const list = state.kv.routines || [];
+  const items = list.length ? list.map(r => h('div', { class: 'routine-row', 'data-routine': r.id },
+    h('span', { text: `${r.name} (${r.rowIds.length} ${r.rowIds.length === 1 ? 'row' : 'rows'})` }),
+    h('button', { class: 'btn', type: 'button', 'data-action': 'start', text: 'Start', onclick: () => { ui.routineRun = { id: r.id, skipped: [] }; ui.view = 'focus'; $('routines').close(); render(); } }),
+    h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'edit', text: 'Edit', onclick: () => editRoutine(r) })))
+    : [h('p', { class: 'muted', text: 'No routines yet.' })];
+  $('routines-list').replaceChildren(...items);
+  if (!$('routines').open) $('routines').showModal();
+}
+
+let routineDraft = null;
+function editRoutine(routine) {
+  const active = boardOrder(state.rows); // board order, active rows only
+  const chosen = routine ? routine.rowIds.filter(id => active.some(r => r.id === id)) : [];
+  const rest = active.filter(r => !chosen.includes(r.id)).map(r => r.id);
+  routineDraft = { id: routine ? routine.id : newId(), isNew: !routine, order: [...chosen, ...rest], picked: new Set(chosen) };
+  $('routine-edit-title').textContent = routine ? `Edit ${routine.name}` : 'New routine';
+  $('routine-name').value = routine ? routine.name : '';
+  $('routine-error').textContent = '';
+  $('routine-delete').hidden = !routine;
+  renderRoutineRows();
+  $('routine-edit').showModal();
+}
+
+function renderRoutineRows() {
+  const d = routineDraft;
+  $('routine-rows').replaceChildren(...d.order.map((id, i) => {
+    const row = rowById(id);
+    const box = h('input', { type: 'checkbox', checked: d.picked.has(id), 'aria-label': `Include ${row.name}`, 'data-pick-row': id });
+    box.addEventListener('change', () => { if (box.checked) d.picked.add(id); else d.picked.delete(id); });
+    const mv = dir => () => { const j = i + dir; if (j < 0 || j >= d.order.length) return; [d.order[i], d.order[j]] = [d.order[j], d.order[i]]; renderRoutineRows(); };
+    return h('div', { class: 'routine-row', 'data-row-id': id }, box, h('span', { text: row.name }),
+      h('button', { class: 'btn btn-light', type: 'button', 'aria-label': `Move ${row.name} up`, text: '↑', disabled: i === 0, onclick: mv(-1) }),
+      h('button', { class: 'btn btn-light', type: 'button', 'aria-label': `Move ${row.name} down`, text: '↓', disabled: i === d.order.length - 1, onclick: mv(1) }));
+  }));
+}
+
+async function saveRoutine(e) {
+  e.preventDefault();
+  const d = routineDraft;
+  const name = $('routine-name').value.trim();
+  const rowIds = d.order.filter(id => d.picked.has(id));
+  if (!name) { $('routine-error').textContent = 'Give the routine a name.'; return; }
+  if (!rowIds.length) { $('routine-error').textContent = 'Tick at least one row.'; return; }
+  const list = [...(state.kv.routines || [])];
+  const item = { id: d.id, name, rowIds };
+  const i = list.findIndex(r => r.id === d.id);
+  if (i >= 0) list[i] = item; else list.push(item);
+  try { await store.saveRoutines(list); } catch (err) { $('routine-error').textContent = store.closed ? 'A newer version is ready. Reloading…' : 'Not saved. Try again.'; return; }
+  $('routine-edit').close();
+  await reload();
+  openRoutines();
+}
+
+async function deleteRoutine() {
+  const d = routineDraft;
+  if (!confirm('Delete this routine? Its rows and logs are not affected.')) return;
+  const list = (state.kv.routines || []).filter(r => r.id !== d.id);
+  try { await store.saveRoutines(list); } catch { $('routine-error').textContent = 'Not saved. Try again.'; return; }
+  if (ui.routineRun && ui.routineRun.id === d.id) ui.routineRun = null;
+  $('routine-edit').close();
+  await reload();
+  openRoutines();
+}
+
+// ---------- M3.6: rest timer (uses the real elapsed time, not the board clock) ----------
+const rest = { timer: null, end: 0 };
+function startRest() {
+  const s = settingsOf();
+  if (!s.rest || !s.rest.on) return;
+  const secs = Number(s.rest.seconds) || 60;
+  rest.end = performance.now() + secs * 1000;
+  clearInterval(rest.timer);
+  $('rest-bar').hidden = false;
+  $('rest-bar').dataset.state = 'running';
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((rest.end - performance.now()) / 1000));
+    if (left > 0) { $('rest-text').textContent = `Rest ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`; return; }
+    clearInterval(rest.timer);
+    $('rest-text').textContent = 'Rest over. Next set!';
+    $('rest-bar').dataset.state = 'done';
+    feedback('goal');
+    rest.timer = setTimeout(stopRest, 4000);
+  };
+  tick();
+  rest.timer = setInterval(tick, 250);
+}
+function stopRest() { clearInterval(rest.timer); clearTimeout(rest.timer); $('rest-bar').hidden = true; delete $('rest-bar').dataset.state; }
+
+// ---------- M3.6: notes ----------
+let noteTarget = null;
+function openNote(eventId) {
+  const ev = state.events.find(e => e.id === eventId && e.type === 'log');
+  if (!ev) return;
+  const row = rowById(ev.rowId);
+  noteTarget = eventId;
+  $('note-for').textContent = `${row ? row.name : ''}: ${ev.unit === 'days' ? 'counted a day' : `+${ev.amount} ${unitWord(ev.unit, ev.amount)}`}, ${instantLabel(ev.atMs ?? Date.parse(ev.at), state.zone)}`;
+  $('note-text').value = ev.note || '';
+  $('note-text').maxLength = MAX_NOTE;
+  $('note-dialog').showModal();
+}
+async function saveNote(e) {
+  e.preventDefault();
+  const id = noteTarget;
+  const text = $('note-text').value;
+  $('note-dialog').close();
+  if ((await guarded(null, () => store.setNote(id, text))) === undefined) return;
+  await reload();
+  ui.notice = text.trim() ? 'Note saved.' : 'Note removed.';
+  render();
+  if ($('history').open && historyRow) openHistory(historyRow);
 }
 
 function renderThree() {
@@ -437,6 +598,10 @@ function rowCard(st, peers) {
     h('p', { class: 'row-progress' + (st.reached ? ' done' : ''), 'data-progress': String(total), text: progressText(total, rule) }),
     st.note ? h('p', { class: 'row-status', 'data-status': st.status, text: st.note }) : null,
     st.pending ? h('p', { class: 'row-pending', text: `New goal from ${dateLabel(localDate(st.pending.effectiveFrom, state.zone), state.zone)}: ${ruleSummary(st.pending.rule)}` }) : null,
+    row.category === 'Workouts' ? (() => {
+      const n = setsToday(state.events, row.id, localDate(now(), state.zone));
+      return n ? h('p', { class: 'row-sets', 'data-sets': String(n), text: `${n} ${n === 1 ? 'set' : 'sets'} today` }) : null;
+    })() : null,
     beads,
     h('div', { class: 'row-actions' }, presetBtn, exactToggle, moreToggle));
   if (ui.exactFor === row.id && st.ready && !distinct) {
@@ -510,7 +675,8 @@ async function logAmount(st, amount) {
   if (!result) return;
   if (result.status === 'committed') {
     ui.exactFor = null;
-    const before = { ready: states.filter(s => s.ready).length, reached: st.reached, rewards };
+    const before = { ready: states.filter(s => s.ready).length, reached: st.reached, rewards,
+      best: bestDay(row, state.events, result.event.boardDate, now()) };
     const gap = daysSinceLastLog([...state.events, result.event], result.event.boardDate, state.zone, result.event.id);
     const notes = [];
     if (gap !== null && gap >= WELCOME_BACK_DAYS) {
@@ -526,6 +692,15 @@ async function logAmount(st, amount) {
     const goalNow = after && !before.reached && after.reached;
     const allDone = before.ready > 0 && states.filter(s => s.ready).length === 0;
     if (goalNow) notes.push(`Goal reached: ${row.name}!`);
+    let newBest = false;
+    if (fun('bests')) {
+      const prev = before.best.previous;
+      const nowBest = bestDay(after.row, state.events, result.event.boardDate, now());
+      if (prev && prev.amount > 0 && before.best.today <= prev.amount && nowBest.today > prev.amount) {
+        newBest = true;
+        notes.push(`New personal best for ${row.name}: ${nowBest.today} ${unitWord(nowBest.unit, nowBest.today)} in a day!`);
+      }
+    }
     if (before.rewards && rewards) {
       const newBadges = rewards.badges.filter(b => b.earned && !before.rewards.badges.find(x => x.key === b.key && x.earned));
       const newStyles = rewards.styles.filter(s => s.unlocked && !before.rewards.styles.find(x => x.key === s.key && x.unlocked));
@@ -544,7 +719,8 @@ async function logAmount(st, amount) {
     render();
     feedback(allDone ? 'all' : goalNow ? 'goal' : 'drop');
     if (allDone) bigCelebration('Everything ready is done for now!');
-    else if (goalNow) burst(document.querySelector(`[data-row="${row.id}"]`) || $('notice'));
+    else if (goalNow || newBest) burst(document.querySelector(`[data-row="${row.id}"]`) || $('notice'));
+    if (row.category === 'Workouts') startRest();
     return;
   } else if (result.status === 'rejected') {
     ui.rowMsg[row.id] = { text: result.reason, error: true };
@@ -635,6 +811,10 @@ function openSettings() {
   $('set-sound').checked = !!s.sound;
   $('set-buzz').checked = !!s.buzz;
   $('buzz-note').hidden = canBuzz();
+  $('set-theme').value = s.theme === 'light' || s.theme === 'dark' ? s.theme : 'auto';
+  $('set-look').value = ['wood', 'slate', 'pastel'].includes(s.look) ? s.look : 'plain';
+  $('set-rest').checked = !!(s.rest && s.rest.on);
+  $('set-rest-sec').value = String((s.rest && s.rest.seconds) || 60);
   $('fun-toggles').replaceChildren(...Object.entries(FUN_FEATURES).map(([key, label]) => {
     const box = h('input', { type: 'checkbox', id: 'fun-' + key, checked: funOn(s, key) });
     box.addEventListener('change', () => saveFun(key, box.checked));
@@ -958,12 +1138,53 @@ function openHistory(row) {
         const isUndone = undone.has(e.id);
         items.push(h('div', { class: 'history-item' + (isUndone ? ' undone' : ''), 'data-event': e.id },
           h('span', { class: 'amt', text: e.unit === 'days' ? 'Counted a day' : `+${e.amount} ${unitWord(e.unit, e.amount)}` }), ' ',
-          h('small', { class: 'muted', text: instantLabel(e.atMs ?? Date.parse(e.at), zone) + (isUndone ? ' · undone' : '') })));
+          h('small', { class: 'muted', text: instantLabel(e.atMs ?? Date.parse(e.at), zone) + (isUndone ? ' · undone' : '') }),
+          isUndone ? null : h('button', { class: 'link-btn note-btn', type: 'button', 'data-action': 'note', 'aria-label': e.note ? 'Edit note' : 'Add note', text: e.note ? '✎ Edit note' : '✎ Note', onclick: () => openNote(e.id) }),
+          e.note ? h('span', { class: 'note-text', 'data-note': '', text: e.note }) : null));
       }
     }
   }
+  historyRow = row;
   $('history-list').replaceChildren(...items);
-  $('history').showModal();
+  renderHistoryExtra(row);
+  if (!$('history').open) $('history').showModal();
+}
+
+let historyRow = null;
+let chartMode = 'week';
+function renderHistoryExtra(row) {
+  const box = $('history-extra');
+  box.replaceChildren();
+  const today = localDate(now(), state.zone);
+  if (fun('bests')) {
+    const b = bestDay(row, state.events, today, now());
+    if (b.best) box.append(h('p', { class: 'history-period', id: 'best-day', text: `Best day: ${b.best.amount} ${unitWord(b.unit, b.best.amount)} (${dateLabel(b.best.date, state.zone)})` }));
+  }
+  if (!fun('charts')) return;
+  const series = chartSeries(row, state.events, today, chartMode, 12);
+  const max = Math.max(1, ...series.points.map(p => p.value));
+  const W = 320, H = 150, bw = W / series.points.length;
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H + 18}`);
+  svg.setAttribute('class', 'chart');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', `${row.name} per ${chartMode}: ` + series.points.map(p => p.value).join(', '));
+  const el = (tag, attrs, text) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text) e.textContent = text; return e; };
+  svg.append(el('line', { x1: 0, y1: H, x2: W, y2: H, stroke: 'var(--line)', 'stroke-width': 2 }));
+  series.points.forEach((p, i) => {
+    const bh = Math.round((p.value / max) * (H - 16));
+    svg.append(el('rect', { x: i * bw + 3, y: H - bh, width: bw - 6, height: bh, rx: 3, fill: 'var(--bead-color)', 'data-value': String(p.value), 'data-start': p.start }));
+    if (i % 3 === 2 || i === series.points.length - 1) {
+      const lbl = chartMode === 'week' ? dateLabel(p.start, state.zone).replace(/^\w+, /, '') : new Date(p.start + 'T12:00:00Z').toLocaleString('en-US', { month: 'short', timeZone: 'UTC' });
+      const last = i === series.points.length - 1;
+      svg.append(el('text', { x: last ? W - 1 : i * bw + bw / 2, y: H + 14, 'text-anchor': last ? 'end' : 'middle', 'font-size': 10, fill: 'var(--muted)' }, lbl));
+    }
+  });
+  const tab = (mode, text) => h('button', { class: 'btn btn-light', type: 'button', 'data-chart': mode, 'aria-pressed': String(chartMode === mode), text,
+    onclick: () => { chartMode = mode; renderHistoryExtra(row); } });
+  box.append(h('div', { class: 'chart-tabs' }, tab('week', 'By week'), tab('month', 'By month')),
+    h('p', { class: 'muted small', id: 'chart-caption', text: `${series.unit === 'beads' ? 'Beads' : UNITS[series.unit] ? UNITS[series.unit].label[0].toUpperCase() + UNITS[series.unit].label.slice(1) : 'Total'} per ${chartMode}, last 12` }), svg);
 }
 
 // ---------- Focus controls ----------
@@ -1056,7 +1277,33 @@ async function main() {
     setTimeout(() => location.reload(), 800);
   };
   $('set-zone').addEventListener('change', changeZone);
+  // M3.6 controls.
+  $('open-routines').addEventListener('click', openRoutines);
+  $('routines-close').addEventListener('click', () => $('routines').close());
+  $('routine-new').addEventListener('click', () => editRoutine(null));
+  $('routine-form').addEventListener('submit', saveRoutine);
+  $('routine-cancel').addEventListener('click', () => $('routine-edit').close());
+  $('routine-delete').addEventListener('click', deleteRoutine);
+  $('note-form').addEventListener('submit', saveNote);
+  $('note-cancel').addEventListener('click', () => $('note-dialog').close());
+  $('undo-note').addEventListener('click', () => { if (state.kv.undo) openNote(state.kv.undo.eventId); });
+  $('rest-skip').addEventListener('click', stopRest);
+  const saveLook = async () => {
+    const restOn = $('set-rest').checked;
+    const settings = { ...settingsOf(), theme: $('set-theme').value, look: $('set-look').value,
+      rest: { on: restOn, seconds: Number($('set-rest-sec').value) } };
+    if ((await guarded(null, () => store.setKv('settings', settings).then(() => true))) === undefined) return;
+    await reload();
+  };
+  for (const id of ['set-theme', 'set-look', 'set-rest', 'set-rest-sec']) $(id).addEventListener('change', saveLook);
+  // Home Screen shortcuts: ?view=review opens the review; ?quick=1 shows the quick-log strip.
+  const params = new URLSearchParams(location.search);
+  if (params.get('view') === 'review') ui.view = 'review';
   await reload();
+  if (params.get('quick') === '1') {
+    const q = $('quick');
+    if (!q.hidden) { q.classList.add('flash'); q.scrollIntoView({ block: 'start' }); setTimeout(() => q.classList.remove('flash'), 3000); }
+  }
   window.__bb = { store, reload, state: () => state, states: () => states, rewards: () => rewards, ui, version: APP_VERSION };
   document.documentElement.dataset.ready = 'true';
   registerWorker();

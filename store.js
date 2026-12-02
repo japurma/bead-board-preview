@@ -6,6 +6,7 @@ import {
   rowState, revisionAt, ruleStart, unitWord,
 } from './model.js';
 import { deviceZone, isValidZone, localDate, periodAt, dateLabel, WEEK_START } from './calendar.js';
+import { validateRoutines, MAX_NOTE } from './extras.js';
 
 const DB_NAME = 'bead-board';
 const DB_VERSION = 2;
@@ -276,6 +277,29 @@ class Store {
     await finished(t);
   }
 
+  /** Adds, changes or clears the optional note on a log. The log's amount never changes. */
+  async setNote(eventId, note) {
+    const text = (note || '').trim().slice(0, MAX_NOTE);
+    const t = this.db.transaction('events', 'readwrite');
+    const s = t.objectStore('events');
+    const ev = await req(s.get(eventId));
+    if (!ev || ev.type !== 'log') { t.abort(); await finished(t).catch(() => {}); throw new Error('That log no longer exists.'); }
+    if (text) ev.note = text; else delete ev.note;
+    s.put(ev);
+    await finished(t);
+    return ev;
+  }
+
+  /** Saves the whole routines list (checked first). */
+  async saveRoutines(list) {
+    const t = this.db.transaction(['rows', 'kv'], 'readwrite');
+    const rows = await req(t.objectStore('rows').getAll());
+    const problems = validateRoutines(list, new Set(rows.map(r => r.id)));
+    if (problems.length) { t.abort(); await finished(t).catch(() => {}); throw new Error(problems.join(' ')); }
+    t.objectStore('kv').put(list, 'routines');
+    await finished(t);
+  }
+
   /** Pause or resume a row. Goal and logs are kept; pauses are recorded with their times. */
   async setPaused(rowId, paused) {
     const t = this.db.transaction('rows', 'readwrite');
@@ -326,14 +350,14 @@ class Store {
       const [rows, events, keys, values] = await Promise.all([
         req(rowsStore.getAll()), req(evStore.getAll()), req(kv.getAllKeys()), req(kv.getAll()),
       ]);
-      const cur = Object.fromEntries(keys.map((k, i) => [k, values[i]]).filter(([k]) => ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone', 'zoneHistory', 'lastExport', 'picks'].includes(k)));
+      const cur = Object.fromEntries(keys.map((k, i) => [k, values[i]]).filter(([k]) => ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone', 'zoneHistory', 'lastExport', 'picks', 'routines'].includes(k)));
       kv.put({ savedAt: new Date(this.now()).toISOString(), data: { rows, events, kv: cur } }, 'preRestore');
     }
     rowsStore.clear();
     evStore.clear();
     for (const r of data.rows) rowsStore.put(r);
     for (const e of data.events) evStore.put(e);
-    for (const k of ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'zoneHistory', 'picks']) {
+    for (const k of ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'zoneHistory', 'picks', 'routines']) {
       if (data.kv[k] !== undefined) kv.put(data.kv[k], k); else if (k !== 'zone' && k !== 'weekStart') kv.delete(k);
     }
     const maxSeq = data.events.reduce((m, e) => Math.max(m, e.seq || 0), 0);
