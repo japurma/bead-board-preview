@@ -6,6 +6,10 @@ export const APP_TITLE = 'Gemlet';
 // the long-standing test suites keep checking the exact sentences they were written against.
 export const GEM_WORDING = !(typeof globalThis !== 'undefined' && globalThis.__beadWords === true);
 
+// The same switch keeps the earlier screens (Focus, Board, Review) for those suites. People using
+// the app always get the current ones: Tasks, Habits, Progress.
+export const CLASSIC = !GEM_WORDING;
+
 const ONE = GEM_WORDING ? 'gem' : 'bead';
 const MANY = GEM_WORDING ? 'gems' : 'beads';
 const cap = s => s[0].toUpperCase() + s.slice(1);

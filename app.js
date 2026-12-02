@@ -11,7 +11,7 @@ import { openStore, newId, undoStillValid, safetyStack, boardSummary, SAFETY_COP
 import { deviceZone, localDate, addDays, startOfDate, dateLabel, instantLabel, isDateKey, isClockTime, zonedTime, partsIn } from './calendar.js';
 import { buildIcs, icsFileName } from './ics.js';
 import { IS_PREVIEW, CACHE_PREFIX, CHANNEL, DB_NAME } from './channel.js';
-import { APP_TITLE, W, gw } from './words.js';
+import { APP_TITLE, W, gw, CLASSIC } from './words.js';
 import { buildSample } from './sample.js';
 import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, hasSeparate, packSelection, routinesOffNote } from './packs.js';
 import {
@@ -26,14 +26,14 @@ import {
 } from './rewards.js';
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
 
-export const APP_VERSION = 'm4.1-2026-12-02.1';
+export const APP_VERSION = 'm4.2-2026-12-02.1';
 
 const $ = id => document.getElementById(id);
 let store;
 let state = { rows: [], events: [], kv: {}, zone: 'UTC' };
 let states = [];
 const ui = {
-  view: 'focus', exactFor: null, moreFor: null, rowMsg: {}, pop: null, archivedOpen: false, nextChange: Infinity,
+  view: 'focus', pane: 'habits', exactFor: null, moreFor: null, rowMsg: {}, pop: null, archivedOpen: false, nextChange: Infinity,
   notice: '', reviewWeek: null, pendingImport: null,
   focus: { filter: 'ready', category: '', subgroup: '', period: '', sort: 'board' },
 };
@@ -161,6 +161,7 @@ function render() {
   $('tabs').hidden = showSetup;
   if (showSetup && !$('setup-form').childElementCount) renderSetup();
   for (const v of ['focus', 'board', 'review']) $('tab-' + v).setAttribute('aria-pressed', String(ui.view === v));
+  renderNav(showSetup);
   renderHead(showSetup);
   // The preview copy says what it is until it has a board; after that the footer mark and Settings do.
   $('preview-box').hidden = !IS_PREVIEW || hasRows;
@@ -206,6 +207,7 @@ async function chooseFirst(c) {
   if (c.key === 'todos') {
     // A board with only to-dos: the first screen is done, and the to-do box is ready to type in.
     if ((await guarded(null, () => store.setKv('setupDone', true).then(() => true))) === undefined) return;
+    ui.view = 'focus'; ui.pane = 'tasks'; saveTab();
     await reload();
     $('todo-title')?.focus();
     return;
@@ -590,10 +592,7 @@ async function undoTomorrow() {
   if (back === undefined) return;
   ui.notice = back ? `${back.name} is back in today’s to-dos.` : 'That move can no longer be undone.';
   announce(ui.notice);
-  // Land at the top of Focus, where the new rows are.
-  ui.view = 'focus';
   await reload();
-  window.scrollTo(0, 0);
 }
 
 /** Send a to-do to someone as plain text with a link. One-way: nothing is synced back. */
@@ -653,7 +652,7 @@ async function addIncoming() {
   let row;
   try { row = await store.addTodo(task.title, { due: task.due }); }
   catch { ui.notice = store.closed ? 'A newer version is ready. Reloading…' : 'Not saved. Try again.'; render(); return; }
-  ui.view = 'focus';
+  ui.view = 'focus'; ui.pane = 'tasks';
   await reload();
   ui.notice = `Added: ${row.name}.` + (todoReady(row, todayKey()) ? '' : ' It’s in Coming up.');
   announce(ui.notice);
@@ -919,8 +918,10 @@ async function addPackNow() {
     + (fun('routines') ? '' : routinesOffNote(res.routines.length))
     + (added ? ' Change or remove any of them whenever you like.' : '');
   announce(ui.notice);
-  // Land at the top of Focus, where the new rows are.
+  // Land at the top of the tab that holds what was added: habits and routines, or tasks.
   ui.view = 'focus';
+  ui.pane = res.rows.length || res.routines.length || !res.todos.length ? 'habits' : 'tasks';
+  saveTab();
   await reload();
   window.scrollTo(0, 0);
 }
@@ -937,7 +938,7 @@ async function loadSample() {
   const data = buildSample(now(), state.zone);
   try { await store.restoreData(data, { reason: 'before-restore' }); }
   catch { ui.notice = 'The sample board could not be loaded. Nothing was changed.'; render(); return; }
-  ui.view = 'focus'; ui.moreFor = null; ui.exactFor = null; ui.rowMsg = {};
+  ui.view = 'focus'; ui.pane = 'habits'; ui.moreFor = null; ui.exactFor = null; ui.rowMsg = {};
   await reload();
   ui.notice = 'Sample board loaded. It is made-up data for trying the look.';
   render();
@@ -979,6 +980,59 @@ function applyLook() {
 const isCozy = () => document.documentElement.dataset.look === 'cozy';
 
 /** The heading for the cozy look: the screen's own title and a line under it. */
+// ---------- the bottom bar: Tasks | Habits | Progress | Settings ----------
+// Tasks holds everything one-off or dated; Habits holds everything repeating that is logged,
+// as Today (what is ready now) or All (every habit, grouped). The tab last used is remembered
+// on this device only.
+const TAB_KEY = DB_NAME + '-tab';
+function saveTab() {
+  if (CLASSIC) return;
+  try { localStorage.setItem(TAB_KEY, ui.view === 'review' ? 'progress' : ui.view === 'board' ? 'all' : ui.pane); } catch { /* not remembered */ }
+}
+function loadTab() {
+  let v = null;
+  try { v = localStorage.getItem(TAB_KEY); } catch { /* default below */ }
+  if (v === 'tasks') { ui.view = 'focus'; ui.pane = 'tasks'; }
+  else if (v === 'all') { ui.view = 'board'; ui.pane = 'habits'; }
+  else if (v === 'progress') { ui.view = 'review'; ui.pane = 'habits'; }
+  else { ui.view = 'focus'; ui.pane = 'habits'; }
+}
+function go(view, pane) {
+  ui.view = view; ui.pane = pane;
+  ui.moved = null; ui.moreFor = null; ui.exactFor = null; ui.notice = ''; ui.reviewWeek = null;
+  saveTab();
+  render();
+  window.scrollTo(0, 0);
+}
+function renderNav(showSetup) {
+  if (CLASSIC) return;
+  const tasks = ui.view === 'focus' && ui.pane === 'tasks';
+  const today = ui.view === 'focus' && ui.pane === 'habits';
+  const habits = today || ui.view === 'board';
+  $('tab-tasks').hidden = false;
+  $('tab-board').hidden = true;
+  $('tab-tasks').setAttribute('aria-pressed', String(tasks));
+  $('tab-focus').setAttribute('aria-pressed', String(habits));
+  $('focus').dataset.pane = ui.pane;
+  $('habits-switch').hidden = showSetup || !habits;
+  $('habits-today').setAttribute('aria-pressed', String(today));
+  $('habits-all').setAttribute('aria-pressed', String(ui.view === 'board'));
+  const day = todayKey();
+  const open = states.filter(s => s.row.todo && !s.row.archived && !s.reached && todoReady(s.row, day));
+  const due = open.filter(s => s.row.due && s.row.due.date <= day).length;
+  const left = states.filter(s => !s.row.todo && !s.row.archived && s.ready).length;
+  // A small, calm count on the Tasks tab when something is due today or overdue.
+  $('tasks-badge').hidden = !due;
+  $('tasks-badge').textContent = due ? String(due) : '';
+  $('tab-tasks').setAttribute('aria-label', due ? `Tasks, ${due} due today` : 'Tasks');
+  const hp = $('habits-pointer'), tp = $('tasks-pointer');
+  hp.hidden = showSetup || !tasks || !left;
+  hp.textContent = `${left} ${left === 1 ? 'habit' : 'habits'} left today ›`;
+  const n = due || open.length;
+  tp.hidden = showSetup || !today || !n;
+  tp.textContent = due ? `${due} ${due === 1 ? 'task' : 'tasks'} due today ›` : `${n} open ${n === 1 ? 'task' : 'tasks'} ›`;
+}
+
 function renderHead(showSetup) {
   const cozy = isCozy() && !showSetup;
   const t = now();
@@ -989,13 +1043,13 @@ function renderHead(showSetup) {
       const part = p.H < 12 ? 'morning' : p.H < 17 ? 'afternoon' : 'evening';
       const day = new Intl.DateTimeFormat('en-US', { timeZone: state.zone, weekday: 'long' }).format(t);
       const md = new Intl.DateTimeFormat('en-US', { timeZone: state.zone, month: 'short', day: 'numeric' }).format(t);
-      title = FOCUS_FILTERS[ui.focus.filter] || 'Ready now';
+      title = !CLASSIC && ui.pane === 'tasks' ? 'Tasks' : FOCUS_FILTERS[ui.focus.filter] || 'Ready now';
       sub = `${day} ${part}, ${md}`;
     } else if (ui.view === 'board') {
       const groups = groupRows(state.rows);
       const n = groups.reduce((a, g) => a + g.subgroups.reduce((b, s) => b + s.rows.length, 0), 0);
-      title = 'Board';
-      sub = `${n} ${n === 1 ? 'row' : 'rows'} in ${groups.length} ${groups.length === 1 ? 'group' : 'groups'}`;
+      title = CLASSIC ? 'Board' : 'All habits';
+      sub = `${n} ${CLASSIC ? (n === 1 ? 'row' : 'rows') : (n === 1 ? 'habit' : 'habits')} in ${groups.length} ${groups.length === 1 ? 'group' : 'groups'}`;
     } else {
       const today = localDate(t, state.zone), week = ui.reviewWeek || weekStartOf(today);
       title = week === weekStartOf(today) ? 'Your week' : 'An earlier week';
@@ -1007,7 +1061,7 @@ function renderHead(showSetup) {
   $('head-sub').textContent = sub;
   // The moon shows today's three at a glance.
   const th = rewards && rewards.three;
-  const moon = cozy && ui.view === 'focus' && fun('three') && th && th.ids.length;
+  const moon = cozy && ui.view === 'focus' && (CLASSIC || ui.pane === 'habits') && fun('three') && th && th.ids.length;
   $('moon').hidden = !moon;
   if (moon) {
     $('moon').replaceChildren(`${th.done.length} of ${th.ids.length}`, h('br'), 'today');
@@ -1063,7 +1117,7 @@ function openRoutines() {
   const list = state.kv.routines || [];
   const items = list.length ? list.map(r => h('div', { class: 'routine-row', 'data-routine': r.id },
     h('span', { text: `${r.name} (${r.rowIds.length} ${r.rowIds.length === 1 ? 'row' : 'rows'})` }),
-    h('button', { class: 'btn', type: 'button', 'data-action': 'start', text: 'Start', onclick: () => { ui.routineRun = { id: r.id, skipped: [], justStarted: true }; ui.view = 'focus'; $('routines').close(); render(); } }),
+    h('button', { class: 'btn', type: 'button', 'data-action': 'start', text: 'Start', onclick: () => { ui.routineRun = { id: r.id, skipped: [], justStarted: true }; ui.view = 'focus'; ui.pane = 'habits'; $('routines').close(); render(); } }),
     h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'edit', text: 'Edit', onclick: () => editRoutine(r) })))
     : [h('p', { class: 'muted', text: 'No routines yet.' })];
   $('routines-list').replaceChildren(...items);
@@ -2282,17 +2336,29 @@ async function saveEditor(e) {
   }
 }
 
+/** "+ Add" on the Tasks tab: a task, or a ready-made list of appointments or checkups. */
+function openTaskPicker() {
+  $('picker-title').textContent = 'Add to Tasks';
+  const pick = (key, title, sub, fn) => h('button', { class: 'pick', type: 'button', 'data-starter': key, onclick: () => { $('picker').close(); fn(); } }, h('span', { text: title }), h('small', { text: sub }));
+  $('picker-list').replaceChildren(
+    pick('task', 'A task', 'Something to do once, with or without a date', () => { window.scrollTo(0, 0); $('todo-title').focus(); }),
+    pick('appointments', 'Appointments', 'Haircut, oil change and other visits that come back', () => { openPacks(); choosePack(PACKS.find(p => p.key === 'appointments')); }),
+    pick('checkups', 'Health checkups', 'Dentist, annual checkup and others', () => { openPacks(); choosePack(PACKS.find(p => p.key === 'checkups')); }));
+  $('picker').showModal();
+}
+
 function openPicker() {
+  $('picker-title').textContent = CLASSIC ? 'Add a row' : 'Add a habit';
   const used = new Set(state.rows.filter(r => !r.archived).map(r => r.name.toLowerCase()));
   // The newest goal of each row on the board (a change that waits for the next reset counts).
   const mine = new Map(state.rows.filter(r => !r.archived && r.revisions && r.revisions.length).map(r => [r.name.toLowerCase(), r.revisions[r.revisions.length - 1].rule]));
   const list = $('picker-list');
   const items = [h('button', { class: 'pick', type: 'button', 'data-starter': 'custom', onclick: () => { $('picker').close(); openEditor(null); } },
-    h('span', { text: 'Custom row' }), h('small', { text: 'Start from blank' })),
+    h('span', { text: CLASSIC ? 'Custom row' : 'A habit of my own' }), h('small', { text: 'Start from blank' })),
     h('button', { class: 'pick', type: 'button', 'data-starter': 'checklist', onclick: () => {
       $('picker').close();
       openEditor(null, { name: '', category: 'Habits', subgroup: null, rule: { beads: 0, perBead: 1, unit: 'times', period: 'day', counting: 'any', items: [] } });
-    } }, h('span', { text: 'Checklist row' }), h('small', { text: gw('One row where each bead has a name, like ten stretches') })),
+    } }, h('span', { text: CLASSIC ? 'Checklist row' : 'A checklist' }), h('small', { text: gw('One row where each bead has a name, like ten stretches') })),
     h('button', { class: 'pick', type: 'button', 'data-starter': 'packs', onclick: () => { $('picker').close(); openPacks(); } },
       h('span', { text: 'Starter packs' }), h('small', { text: 'Ready-made sets: strength, skincare, home, appointments and more' }))];
   for (const cat of CATEGORIES) {
@@ -2414,7 +2480,19 @@ function setupFocusControls() {
   });
   bind('f-filter', 'filter'); bind('f-category', 'category'); bind('f-subgroup', 'subgroup'); bind('f-period', 'period'); bind('f-sort', 'sort');
   for (const v of ['focus', 'board', 'review']) {
-    $('tab-' + v).addEventListener('click', () => { ui.view = v; ui.moved = null; ui.moreFor = null; ui.exactFor = null; ui.notice = ''; ui.reviewWeek = null; render(); });
+    $('tab-' + v).addEventListener('click', () => { ui.view = v; if (v === 'focus') ui.pane = 'habits'; ui.moved = null; ui.moreFor = null; ui.exactFor = null; ui.notice = ''; ui.reviewWeek = null; saveTab(); render(); if (!CLASSIC) window.scrollTo(0, 0); });
+  }
+  if (!CLASSIC) {
+    $('tab-focus').querySelector('span').textContent = 'Habits';
+    $('tab-review').querySelector('span').textContent = 'Progress';
+    $('focus').setAttribute('aria-label', 'Tasks and habits');
+    $('board-view').setAttribute('aria-label', 'All habits');
+    $('review').setAttribute('aria-label', 'Progress');
+    $('tab-tasks').addEventListener('click', () => go('focus', 'tasks'));
+    $('habits-today').addEventListener('click', () => go('focus', 'habits'));
+    $('habits-all').addEventListener('click', () => go('board', 'habits'));
+    $('habits-pointer').addEventListener('click', () => go('focus', 'habits'));
+    $('tasks-pointer').addEventListener('click', () => go('focus', 'tasks'));
   }
   const shiftWeek = n => {
     const thisWeek = weekStartOf(localDate(now(), state.zone));
@@ -2464,7 +2542,7 @@ async function main() {
     $('boot').textContent = 'This browser could not open storage on this device, so logs cannot be saved here.';
     return;
   }
-  $('add-row').addEventListener('click', openPicker);
+  $('add-row').addEventListener('click', () => (!CLASSIC && ui.view === 'focus' && ui.pane === 'tasks' ? openTaskPicker() : openPicker()));
   $('todo-add').addEventListener('submit', addTodo);
   $('tab-settings').addEventListener('click', openSettings);
   $('f-toggle').addEventListener('click', () => { ui.filtersOpen = !ui.filtersOpen; render(); });
@@ -2532,6 +2610,7 @@ async function main() {
   for (const id of ['set-theme', 'set-look', 'set-rest', 'set-rest-sec']) $(id).addEventListener('change', saveLook);
   // Home Screen shortcuts: ?view=review opens the review; ?quick=1 shows the quick-log strip.
   const params = new URLSearchParams(location.search);
+  if (!CLASSIC) loadTab();
   if (params.get('view') === 'review') ui.view = 'review';
   wordPage();
   await reload();

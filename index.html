@@ -33,6 +33,7 @@
   </section>
 
   <nav id="tabs" class="tabs" hidden aria-label="Views">
+    <button id="tab-tasks" class="tab" type="button" aria-pressed="false" hidden><i aria-hidden="true"></i><span>Tasks</span><b id="tasks-badge" class="tab-badge" hidden></b></button>
     <button id="tab-focus" class="tab" type="button" aria-pressed="true"><i aria-hidden="true"></i><span>Focus</span></button>
     <button id="tab-board" class="tab" type="button" aria-pressed="false"><i aria-hidden="true"></i><span>Board</span></button>
     <button id="tab-review" class="tab" type="button" aria-pressed="false"><i aria-hidden="true"></i><span>Review</span></button>
@@ -40,6 +41,9 @@
   </nav>
 
   <p id="notice" class="notice" hidden></p>
+  <div id="habits-switch" class="seg" role="group" aria-label="Which habits to show" hidden><button id="habits-today" class="seg-btn" type="button" aria-pressed="true">Today</button><button id="habits-all" class="seg-btn" type="button" aria-pressed="false">All</button></div>
+  <button id="habits-pointer" class="pointer" type="button" hidden></button>
+  <button id="tasks-pointer" class="pointer" type="button" hidden></button>
 
   <section id="review" hidden aria-label="Weekly review">
     <div class="week-nav">
