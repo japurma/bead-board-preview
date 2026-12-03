@@ -6,7 +6,7 @@ import { validateRoutines, MAX_NOTE } from './extras.js';
 import { validateTodoFields } from './todos.js';
 import { CHANNEL } from './channel.js';
 import { validatePlan } from './plan.js';
-import { APP_TITLE, gw, hw } from './words.js';
+import { APP_TITLE, gw, hw, CLASSIC } from './words.js';
 
 export const BACKUP_APP = 'bead-board';
 export const BACKUP_FORMAT = 1;
@@ -117,7 +117,8 @@ export function readBackup(text, channel = CHANNEL) {
   const revs = new Map();
   const itemsOf = new Map();
   raw.rows.forEach((r, i) => {
-    const where = `${hw('Row')} ${i + 1}${r && isStr(r.name) ? ` (${r.name})` : ''}`;
+    // Review m4.6 N1: a to-do is called a task in restore messages, not a habit.
+    const where = `${r && r.todo === true && !CLASSIC ? 'Task' : hw('Row')} ${i + 1}${r && isStr(r.name) ? ` (${r.name})` : ''}`;
     if (!r || typeof r !== 'object') { problems.push(`${where} is not readable.`); return; }
     if (!isStr(r.id)) problems.push(`${where} has no ID.`);
     else if (rowIds.has(r.id)) problems.push(hw`${where} repeats another row's ID.`);

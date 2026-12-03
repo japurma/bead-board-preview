@@ -6,7 +6,7 @@ import {
   rowState, focusList, normalizeRule, revisionAt, pendingRevision, MAX_PINS, weekReview, weekSummary, weekStartOf, boardOrder,
   daysSinceLastLog, WELCOME_BACK_DAYS, isWelcomeBack, isChecklist, checklistRule, MAX_ITEM_NAME, FOCUS_FILTERS, FOCUS_SORTS,
   TODOS_LABEL, MAX_TODO_TITLE, validateDue, dueInstant, dueLabel, doneTodos,
-  TIMES_OF_DAY, MAX_GROUP, customGroup, splitByTime, rowMeta,
+  TIMES_OF_DAY, MAX_GROUP, customGroup, splitByTime, rowMeta, EVENING_FIRST_FROM,
 } from './model.js';
 import { openStore, newId, undoStillValid, safetyStack, boardSummary, SAFETY_COPIES } from './store.js';
 import { deviceZone, localDate, addDays, startOfDate, dateLabel, instantLabel, isDateKey, isClockTime, zonedTime, partsIn } from './calendar.js';
@@ -23,13 +23,13 @@ import { STARTERS, FIRST_STARTER } from './templates.js';
 import { makeBackup, readBackup, backupFileName } from './backup.js';
 import { mostUsed, setsToday, bestDay, chartSeries, routineProgress, MAX_NOTE } from './extras.js';
 import {
-  FUN_FEATURES, funOn, computeRewards, gemsBetween, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff, pictureProgress, pictureIndex,
+  FUN_FEATURES, funOn, computeRewards, gemsBetween, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff, pictureProgress, pictureIndex, pictureWalk,
 } from './rewards.js';
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
-import { FIRST_PICTURE } from './first-picture.js';
+import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 
-export const APP_VERSION = 'm4.7-2026-12-02.1';
+export const APP_VERSION = 'm4.8-2026-12-02.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -46,6 +46,19 @@ function wordPage() {
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n = walk.nextNode(); n; n = walk.nextNode()) { const v = gw(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v; }
   for (const el of document.querySelectorAll('[aria-label], [placeholder], [title]')) for (const a of ['aria-label', 'placeholder', 'title']) if (el.hasAttribute(a)) el.setAttribute(a, gw(el.getAttribute(a)));
+}
+
+// Review m4.6 M1 sweep: append, prepend and replaceChildren never print a null or undefined as the
+// words "null"/"undefined" anywhere in the app (h() already drops them; this covers every direct call).
+for (const P of [Element.prototype, DocumentFragment.prototype]) {
+  for (const m of ['append', 'prepend', 'replaceChildren']) {
+    const orig = P[m];
+    if (orig && !orig.__bbSafe) {
+      const safe = function (...kids) { return orig.apply(this, kids.filter(c => c !== null && c !== undefined)); };
+      safe.__bbSafe = true;
+      P[m] = safe;
+    }
+  }
 }
 
 function h(tag, attrs = {}, ...children) {
@@ -117,6 +130,8 @@ async function reload() {
   // The first lantern comes when a week ends, not with a log, so it is shown at the next look.
   const lantern = rewards && rewards.badges.find(b => b.key === 'week-1');
   if (lantern && lantern.earned && rewards.metrics.weeksOnTrack === 1 && !(state.kv.moments || {})['week-1']) await milestone(['week-1']);
+  // A moment that could not show in an earlier visit shows now, one per visit.
+  else if (!CLASSIC && loud() && !ui.momentShown && Array.isArray(state.kv.momentsDue) && state.kv.momentsDue.length) await milestone([]);
 }
 
 const settingsOf = () => state.kv.settings || {};
@@ -260,7 +275,7 @@ function renderSetup() {
   const f = h('form', { novalidate: true, onsubmit: async e => {
     e.preventDefault();
     const data = readForm(f);
-    const problems = [...validateRowMeta(rowMeta(data)), ...validateRule(data.rule)];
+    const problems = [...validateRowMeta(rowMeta(data)), ...groupClash(data), ...validateRule(data.rule)];
     if (problems.length) { err.textContent = problems.join(' '); return; }
     try { await store.addRow(data); } catch { err.textContent = 'Not saved. Try again.'; return; }
     announce(`${data.name} added. ${explainRule(data.rule)}`);
@@ -342,14 +357,17 @@ function renderFocus() {
 }
 
 /**
- * R2e: the list in time-of-day groups: Morning, Any time, Evening. Before noon (board time)
+ * R2e: the list in time-of-day groups: Morning, Any time, Evening (from 5 PM: Evening, Any time, Morning). Before noon (board time)
  * the evening items wait, folded, under "This evening" at the end. A heading shows only when
  * more than one group has something in it.
  */
 function renderByTime(box, list) {
   const hour = partsIn(now(), state.zone).H % 24;
   const parts = splitByTime(list, hour);
-  const shown = [['morning', 'Morning'], ['any', 'Any time'], ['evening', 'Evening']].filter(([k]) => parts[k].length);
+  // Pre-wife audit: in the evening the evening items come first and the morning ones last.
+  const order = [['morning', 'Morning'], ['any', 'Any time'], ['evening', 'Evening']];
+  if (hour >= EVENING_FIRST_FROM) order.reverse();
+  const shown = order.filter(([k]) => parts[k].length);
   for (const [k, title] of shown) {
     const sec = h('section', { class: 'time-group', 'data-time': k });
     if (shown.length > 1 || parts.later.length) sec.append(h('h3', { class: 'time-head', text: title }));
@@ -445,7 +463,7 @@ function todoCard(st, coming) {
       // A to-do dated later is easy to tick by mistake: its button is smaller and asks first.
       due && due.date > todayKey()
         ? h('button', { class: 'btn btn-light todo-done todo-done-early', type: 'button', 'data-action': 'done', 'data-early': 'true', 'aria-label': `Done early: ${row.name}, due ${dateLabel(due.date, state.zone)}`, text: 'Done early',
-          onclick: () => { if (confirm(`${row.name} is due ${dateLabel(due.date, state.zone)}. Mark it done now?` + (row.repeat ? ` The next one is counted from ${dateLabel(due.date, state.zone)}.` : ''))) logAmount(st, 1); } })
+          onclick: () => { if (confirm(`${row.name} is due ${dateLabel(due.date, state.zone)}. Mark it done now?` + (row.repeat ? ` The next one is counted from ${dateLabel(todayKey() <= (row.repeatBase || due.date) ? (row.repeatBase || due.date) : todayKey(), state.zone)}.` : ''))) logAmount(st, 1); } })
         : h('button', { class: 'btn todo-done', type: 'button', 'data-action': 'done', 'aria-label': `Done: ${row.name}`, text: 'Done', onclick: () => logAmount(st, 1) }),
       h('div', { class: 'todo-text' },
         h('p', { class: 'row-name', text: row.name }),
@@ -688,8 +706,14 @@ const clockLabel = hhmm => { const [H, M] = hhmm.split(':').map(Number); return 
 /** Gives a task today's date and this evening's time; the time shows on the task and changes with one tap. */
 async function tonight(row) {
   const time = tonightAt();
-  if (!time) return;
-  if (!(await guarded(row.id, () => store.setTodo(row.id, { due: { date: todayKey(), time } })))) return;
+  if (!time) {
+    // Review m4.6 N3: opened before 8:30 PM and tapped after it: say why nothing changed.
+    ui.rowMsg[row.id] = { text: 'Too late for tonight — use Tomorrow.' };
+    announce(ui.rowMsg[row.id].text);
+    render();
+    return;
+  }
+  if (!(await guarded(row.id, () => store.setTodo(row.id, { due: { date: todayKey(), time } }, { keepRepeatDate: true })))) return;
   const text = `${row.name}: tonight at ${clockLabel(time)}. Tap the time to change it.` + (row.due && row.due.time ? ' A Calendar reminder you added keeps its old time.' : '');
   ui.todoMore = null; ui.remindFor = null; ui.remindDraft = null; ui.moved = null;
   ui.rowMsg[row.id] = { text };
@@ -1176,14 +1200,15 @@ const isCozy = () => document.documentElement.dataset.look === 'cozy';
 const TAB_KEY = DB_NAME + '-tab';
 function saveTab() {
   if (CLASSIC) return;
-  try { localStorage.setItem(TAB_KEY, ui.view === 'review' ? 'progress' : ui.view === 'board' ? 'all' : ui.pane); } catch { /* not remembered */ }
+  // Pre-wife audit: only Habits (Today or All) and Tasks are remembered; Progress keeps the one before it.
+  if (ui.view === 'review') return;
+  try { localStorage.setItem(TAB_KEY, ui.view === 'board' ? 'all' : ui.pane); } catch { /* not remembered */ }
 }
 function loadTab() {
   let v = null;
   try { v = localStorage.getItem(TAB_KEY); } catch { /* default below */ }
   if (v === 'tasks') { ui.view = 'focus'; ui.pane = 'tasks'; }
   else if (v === 'all') { ui.view = 'board'; ui.pane = 'habits'; }
-  else if (v === 'progress') { ui.view = 'review'; ui.pane = 'habits'; }
   else { ui.view = 'focus'; ui.pane = 'habits'; }
 }
 function go(view, pane) {
@@ -1212,11 +1237,8 @@ function prepareHello() {
   const thisWeek = weekStartOf(today), last = addDays(thisWeek, -7);
   if (fun('recap') && state.kv.recapSeen !== thisWeek) {
     const recap = lastWeekRecap(last);
-    if (recap) {
-      hello.recap = recap;
-      // Once a week. If this is not saved, the recap simply shows again at the next open.
-      store.setKv('recapSeen', thisWeek).then(() => { state.kv.recapSeen = thisWeek; }).catch(() => {});
-    }
+    // Marked seen only when it is actually shown on Habits › Today (renderHello), review m4.6 L1.
+    if (recap) { hello.recap = recap; hello.seenKey = thisWeek; }
   }
   ui.hello = hello.greet || hello.recap ? hello : null;
 }
@@ -1249,13 +1271,20 @@ function renderHello(show) {
   const v = show && ui.hello;
   box.hidden = !v;
   if (!v) { box.replaceChildren(); return; }
-  box.replaceChildren(
+  // Once a week: the recap counts as seen the first time it is on screen. If this is not saved, it shows again next time.
+  if (v.recap && !v.recapShown) {
+    v.recapShown = true;
+    store.setKv('recapSeen', v.seenKey).then(() => { state.kv.recapSeen = v.seenKey; }).catch(() => {});
+  }
+  // Review m4.6 M1: only real elements go in (replaceChildren would print a null as the word "null").
+  box.replaceChildren(...[
     v.greet ? h('p', { class: 'hello-greet', id: 'hello-greet', text: v.greet }) : null,
     v.recap ? h('div', { class: 'hello-recap', id: 'hello-recap', 'data-week': v.recap.week },
       h('p', { class: 'hello-title', text: `Last week (from ${dateLabel(v.recap.week, state.zone)})` }),
       h('ul', { class: 'hello-lines' }, v.recap.lines.map(t => h('li', { text: t }))),
       h('p', { class: 'hello-kind', text: v.recap.kind })) : null,
-    h('div', { class: 'row-actions' }, h('button', { class: 'btn btn-light', type: 'button', id: 'hello-ok', text: 'OK', onclick: () => { ui.hello = null; render(); } })));
+    h('div', { class: 'row-actions' }, h('button', { class: 'btn btn-light', type: 'button', id: 'hello-ok', text: 'OK', onclick: () => { ui.hello = null; render(); } })),
+  ].filter(Boolean));
 }
 
 function renderNav(showSetup) {
@@ -1566,6 +1595,7 @@ function sayInBar(on) {
   else if (ut.dataset.notice) { delete ut.dataset.notice; ut.textContent = ut.dataset.log || ut.textContent; }
 }
 
+const THREE_ON_TOP_FROM = 6;
 function renderThree() {
   const box = $('three');
   const th = rewards && rewards.three;
@@ -1573,6 +1603,13 @@ function renderThree() {
   const names = th.ids.map(id => rowById(id)).filter(Boolean);
   if (!names.length) { box.hidden = true; return; }
   box.hidden = false;
+  // Pre-wife audit: on a long board (more than 6 habits) the picks sit above the list until they
+  // are all logged, so they are not lost below "Done today"; the gold badge also jumps to them.
+  const top = !CLASSIC && !th.complete && state.rows.filter(r => !r.archived && !r.todo).length > THREE_ON_TOP_FROM;
+  const list = $('focus-list');
+  if (top && box.nextElementSibling !== list) list.before(box);
+  else if (!top && box.previousElementSibling !== $('done-today')) $('done-today').after(box);
+  box.dataset.place = top ? 'top' : 'end';
   box.replaceChildren(
     h('h2', { text: 'Today’s three' }),
     h('ul', {}, names.map(r => {
@@ -1702,10 +1739,18 @@ const PICTURE_KEYS = PICTURES.map(p => p.key);
  * The picture in slot `slot`: in the current look the first is always the small Little heart;
  * after it, the one the person chose for the slot, or the next in the usual order.
  */
-const picFor = slot => (!CLASSIC && slot === 0 ? FIRST_PICTURE : PICTURES[pictureIndex(slot, PICTURE_KEYS, settingsOf().pictures, CLASSIC ? 0 : 1)]);
+const picFor = slot => {
+  const choices = settingsOf().pictures;
+  if (CLASSIC) return PICTURES[pictureIndex(slot, PICTURE_KEYS, choices, 0)];
+  if (slot === 0) return FIRST_PICTURE;
+  // Pre-wife audit: unless one was chosen, the next few after the heart are small too.
+  const chosen = choices && typeof choices === 'object' && PICTURE_KEYS.includes(choices[slot]);
+  if (!chosen && slot <= SMALL_PICTURES.length) return SMALL_PICTURES[slot - 1];
+  return PICTURES[pictureIndex(slot, PICTURE_KEYS, choices, 1 + SMALL_PICTURES.length)];
+};
 const cellsOf = pic => (pic.size || PICTURE_SIZE) ** 2;
 const FULL_CELLS = PICTURE_SIZE * PICTURE_SIZE;
-const picProgress = beads => pictureProgress(beads, PICTURES.length, FULL_CELLS, CLASSIC ? FULL_CELLS : cellsOf(FIRST_PICTURE));
+const picProgress = beads => (CLASSIC ? pictureProgress(beads, PICTURES.length, FULL_CELLS) : pictureWalk(beads, slot => cellsOf(picFor(slot))));
 /** The slot "Choose a picture" sets: while the fixed first picture fills, the one after it. */
 const chooseSlot = cur => (!CLASSIC && cur.finished === 0 ? 1 : cur.finished);
 
@@ -1765,7 +1810,7 @@ function renderPicture() {
     const afterFirst = slot !== cur.finished;
     parts.push(
       h('h3', { id: 'picture-next-title', text: v.fresh ? 'Pick your next picture' : afterFirst ? 'The picture after your little heart' : cur.filled ? 'The picture you are filling' : 'Your next picture' }),
-      h('p', { class: 'muted small', text: afterFirst ? gw`Your first picture is a little heart of ${cellsOf(FIRST_PICTURE)} beads. Pick the bigger one that comes after it; your beads stay.` : gw('Every bead you earn fills one square. You can change the picture at any time; your beads stay.') }),
+      h('p', { class: 'muted small', text: afterFirst ? gw`Your first picture is a little heart of ${cellsOf(FIRST_PICTURE)} beads. “Surprise me” keeps the next few small; or pick a bigger one for after it. Your beads stay.` : gw('Every bead you earn fills one square. You can change the picture at any time; your beads stay.') }),
       h('div', { class: 'picture-options', id: 'picture-options' },
         option(null, 'Surprise me', mystery),
         ...PICTURES.map(p => { const t = pictureCanvas(p, cellsOf(p), 4); t.className = 'picture-thumb'; t.setAttribute('aria-hidden', 'true'); return option(p.key, p.name, t); })));
@@ -1776,8 +1821,9 @@ function renderPicture() {
 async function choosePicture(slot, key) {
   const pictures = { ...(settingsOf().pictures || {}) };
   if (key) pictures[slot] = key; else delete pictures[slot];
-  // Only the last few choices are kept; older finished pictures keep showing through the gallery's 12.
-  for (const k of Object.keys(pictures)) if (Number(k) < slot - 12) delete pictures[k];
+  // Every choice is kept (a few bytes each): pictures differ in size now, so an old choice still
+  // says how many beads its picture took. CLASSIC pictures are all one size and keep only the last few.
+  if (CLASSIC) for (const k of Object.keys(pictures)) if (Number(k) < slot - 12) delete pictures[k];
   if ((await guarded(null, () => store.setKv('settings', { ...settingsOf(), pictures }).then(() => true))) === undefined) return;
   await reload();
   renderPicture();
@@ -1966,16 +2012,36 @@ function dropToJar(rowId) {
  */
 const MOMENTS = { 'first-log': gw('Your first bead!'), 'goal-1': 'Your first full track!', 'jar-1': gw('Your first full jar!'), 'week-1': 'Your first lantern: a week on track!' };
 const MOMENT_MS = 1700;
+/**
+ * Review m4.6 L3: a moment counts as seen only when it is shown. One shows per visit; any others
+ * wait in kv.momentsDue and show one per later visit. With celebrations quiet they are kept as seen.
+ */
+/** Messages held back from the first tap, said with the next log. A failed save only drops the note. */
+async function saveNotesDue(list) {
+  try { await store.setKv('notesDue', list); state.kv.notesDue = list; } catch { /* the note is not needed */ }
+}
+
 async function milestone(keys) {
   const seen = state.kv.moments || {};
-  const fresh = Object.keys(MOMENTS).filter(k => keys.includes(k) && !seen[k]);
-  if (!fresh.length) return false;
+  const due = Array.isArray(state.kv.momentsDue) ? state.kv.momentsDue.filter(k => MOMENTS[k] && !seen[k]) : [];
+  const fresh = Object.keys(MOMENTS).filter(k => keys.includes(k) && !seen[k] && !due.includes(k));
+  const pool = [...due, ...fresh];
+  if (!fresh.length && !(keys.length === 0 && due.length)) return false;
+  const canShow = !CLASSIC && loud() && !ui.momentShown;
+  const silent = CLASSIC || !loud();
+  // The newest and biggest is shown now; the others wait for later visits.
+  const key = canShow ? (fresh.length ? fresh[fresh.length - 1] : due[0]) : null;
   const next = { ...seen };
-  for (const k of fresh) next[k] = new Date(now()).toISOString();
-  try { await store.setKv('moments', next); state.kv.moments = next; } catch { return false; }
-  if (CLASSIC || !loud() || ui.momentShown) return false;
+  const stamp = new Date(now()).toISOString();
+  if (key) next[key] = stamp;
+  if (silent) for (const k of fresh) next[k] = stamp;
+  const waiting = silent ? due : pool.filter(k => k !== key);
+  try {
+    await store.setKv('moments', next); state.kv.moments = next;
+    await store.setKv('momentsDue', waiting); state.kv.momentsDue = waiting;
+  } catch { return false; }
+  if (!key) return false;
   ui.momentShown = true;
-  const key = fresh[fresh.length - 1];   // the biggest of them
   $('moment-art').src = `art/badge-${key}.webp`;
   $('moment-text').textContent = MOMENTS[key];
   $('moment').dataset.moment = key;
@@ -2337,15 +2403,38 @@ function renderZone() {
 
 // ---------- actions ----------
 /** Logs an amount past a reached goal. Nothing about the goal, the gems or the bonuses changes. */
+/**
+ * A new best day, said once: the note for the message, and on a workout the chip on its card
+ * (once a day for each habit). Null when this log did not beat the best. Used by logs and extras.
+ */
+function newBestNote(row, rowNow, before, day) {
+  if (!fun('bests') || !rowNow) return null;
+  const prev = before.previous;
+  const nowBest = bestDay(rowNow, state.events, day, now());
+  if (!(prev && prev.amount > 0 && before.today <= prev.amount && nowBest.today > prev.amount)) return null;
+  if (!CLASSIC && row.category === 'Workouts' && (ui.bestShown || {})[row.id] !== day) {
+    ui.bestShown = { ...(ui.bestShown || {}), [row.id]: day };
+    ui.bestChip = { rowId: row.id, text: `New best: ${nowBest.today}`, until: performance.now() + 4000 };
+    setTimeout(() => { if (ui.bestChip && performance.now() >= ui.bestChip.until) { ui.bestChip = null; render(); } }, 4050);
+  }
+  return `New personal best for ${row.name}: ${nowBest.today} ${unitWord(nowBest.unit, nowBest.today)} in a day!`;
+}
+
 async function logExtra(st, amount) {
   const row = st.row;
+  const bestBefore = bestDay(row, state.events, todayKey(), now());
   const result = await guarded(row.id, () => store.commitExtra({ actionId: newId(), rowId: row.id, revision: st.rev.revision, periodKey: st.period.key, amount }));
   if (!result) return;
   ui.notice = '';
   if (result.status === 'committed') {
     ui.ownLog = result.event.id;
     ui.rowMsg[row.id] = null;
-    announce(`Logged ${amount} extra. ${row.name}: ${progressText(result.total, st.rule, result.extra)}.`);
+    // Review m4.6 L2: an extra past the goal is the usual way to beat a best day, so it says so too.
+    state = await store.loadAll();
+    derive();
+    const best = newBestNote(row, stateOf(row.id) && stateOf(row.id).row, bestBefore, result.event.boardDate || todayKey());
+    announce(`Logged ${amount} extra. ${row.name}: ${progressText(result.total, st.rule, result.extra)}.` + (best ? ` ${best}` : ''));
+    if (best) ui.notice = best;
     feedback('drop');
   } else {
     ui.rowMsg[row.id] = { text: result.reason || 'Not logged.', error: result.status !== 'replay' };
@@ -2367,7 +2456,8 @@ async function logAmount(st, amount, itemId) {
   if (!result) return;
   if (result.status === 'committed') {
     ui.exactFor = null;
-    ui.hello = null;   // the first log answers the greeting
+    // The first log answers the greeting; a recap not yet on screen waits for Habits › Today (review m4.6 L1).
+    ui.hello = ui.hello && ui.hello.recap && !ui.hello.recapShown ? { recap: ui.hello.recap, seenKey: ui.hello.seenKey } : null;
     const before = { ready: readyCount(), reached: st.reached, rewards,
       best: bestDay(row, state.events, result.event.boardDate, now()) };
     const gap = daysSinceLastLog([...state.events, result.event], result.event.boardDate, state.zone, result.event.id);
@@ -2398,22 +2488,10 @@ async function logAmount(st, amount, itemId) {
       clearTimeout(logAmount.linger);
       logAmount.linger = setTimeout(() => { if (ui.justDone && ui.justDone.rowId === row.id) { ui.justDone = null; render(); } }, LINGER_MS + 40);
     }
-    let newBest = false, firsts = [];
-    if (fun('bests')) {
-      const prev = before.best.previous;
-      const nowBest = bestDay(after.row, state.events, result.event.boardDate, now());
-      if (prev && prev.amount > 0 && before.best.today <= prev.amount && nowBest.today > prev.amount) {
-        newBest = true;
-        notes.push(`New personal best for ${row.name}: ${nowBest.today} ${unitWord(nowBest.unit, nowBest.today)} in a day!`);
-        // A workout also shows it right on its card, once a day for each habit.
-        const day = result.event.boardDate;
-        if (!CLASSIC && row.category === 'Workouts' && (ui.bestShown || {})[row.id] !== day) {
-          ui.bestShown = { ...(ui.bestShown || {}), [row.id]: day };
-          ui.bestChip = { rowId: row.id, text: `New best: ${nowBest.today}`, until: performance.now() + 4000 };
-          setTimeout(() => { if (ui.bestChip && performance.now() >= ui.bestChip.until) { ui.bestChip = null; render(); } }, 4050);
-        }
-      }
-    }
+    let firsts = [];
+    const bestNote = newBestNote(row, after.row, before.best, result.event.boardDate);
+    const newBest = !!bestNote;
+    if (bestNote) notes.push(bestNote);
     if (before.rewards && rewards) {
       const newBadges = rewards.badges.filter(b => b.earned && !before.rewards.badges.find(x => x.key === b.key && x.earned));
       const newStyles = rewards.styles.filter(s => s.unlocked && !before.rewards.styles.find(x => x.key === s.key && x.unlocked));
@@ -2424,10 +2502,22 @@ async function logAmount(st, amount, itemId) {
       const doneBefore = picProgress(before.rewards.beads).finished, doneNow = picProgress(rewards.beads).finished;
       if (!CLASSIC && fun('jar') && doneNow > doneBefore) {
         notes.push(`Picture finished: ${picFor(doneNow - 1).name}!`);
-        if (loud()) setTimeout(() => { if (!document.querySelector('dialog[open]')) openPicture({ slot: doneNow - 1, fresh: true }); }, 900);
+        if (loud()) {
+          setTimeout(() => { if (!document.querySelector('dialog[open]')) openPicture({ slot: doneNow - 1, fresh: true }); }, 900);
+          // Pre-wife audit: the picture card is this tap's moment. A big first that came with it
+          // (the first full jar) waits in momentsDue and shows on the next visit.
+          ui.momentShown = true;
+        }
       }
-      if (fun('styles')) for (const s of newStyles) notes.push(gw`New bead style unlocked: ${s.name}. ${CLASSIC ? 'Pick it in Review' : 'See it in Progress, under Gem styles'}.`);
-      if (fun('badges')) for (const b of newBadges) notes.push(`New badge: ${b.name}${/[!?.]$/.test(b.name) ? '' : '!'}`);
+      // Pre-wife audit: the very first tap says one thing only. Its gem style and badge are told
+      // with the next log instead (kept in kv.notesDue, on this phone only).
+      const firstTap = !CLASSIC && firsts.includes('first-log');
+      const later = [];
+      if (fun('styles')) for (const s of newStyles) (firstTap ? later : notes).push(gw`New bead style unlocked: ${s.name}. ${CLASSIC ? 'Pick it in Review' : 'See it in Progress, under Gem styles'}.`);
+      if (fun('badges')) for (const b of newBadges) if (!(firstTap && b.key === 'first-log')) (firstTap ? later : notes).push(`New badge: ${b.name}${/[!?.]$/.test(b.name) ? '' : '!'}`);
+      const waiting = Array.isArray(state.kv.notesDue) ? state.kv.notesDue.filter(t => typeof t === 'string') : [];
+      if (firstTap) { if (later.length) await saveNotesDue([...waiting, ...later]); }
+      else if (waiting.length) { notes.push(...waiting); await saveNotesDue([]); }
     }
     if (result.extra) notes.push(`+${result.extra} ${unitWord(st.rule.unit, result.extra)} extra, past the goal.`);
     ui.notice = notes.join(' ');
@@ -2904,6 +2994,13 @@ function readForm(root) {
   return out;
 }
 
+/** Review m4.6 N2: an own group can't take the name of a built-in group (it would quietly become that group). */
+function groupClash(data) {
+  const g = (data.group || '').trim().replace(/\s+/g, ' ');
+  const cat = g && CATEGORIES.find(c => c.toLowerCase() === g.toLowerCase());
+  return cat ? [`“${cat}” is already a group. Pick another name, or leave Own group empty and choose ${cat} as the category.`] : [];
+}
+
 /** The user's own group names now on the board, in board order (for the Group suggestions). */
 function ownGroups() {
   const seen = new Map();
@@ -2946,7 +3043,7 @@ function openEditor(row, starter) {
 async function saveEditor(e) {
   e.preventDefault();
   const data = readForm($('editor-fields'));
-  const problems = [...validateRowMeta(rowMeta(data)), ...validateRule(data.rule)];
+  const problems = [...validateRowMeta(rowMeta(data)), ...groupClash(data), ...validateRule(data.rule)];
   if (problems.length) { $('editor-error').textContent = problems.join(' '); return; }
   try {
     if (editorTarget.mode === 'add') {

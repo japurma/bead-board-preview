@@ -435,6 +435,8 @@ class Store {
     const zone = await this.#zone(t.objectStore('kv'));
     const now = this.now();
     const res = moveToTomorrow(row, localDate(now, zone), new Date(now).toISOString(), newId());
+    // A repeating task moved to tomorrow still counts its repeat from the date it was due (review m4.6 L4).
+    if (row.repeat && row.due && res.row.due && res.row.due.date !== row.due.date) res.row.repeatBase = row.repeatBase || row.due.date;
     res.row.updatedAt = new Date(now).toISOString();
     s.put(res.row);
     await finished(t);
@@ -447,6 +449,7 @@ class Store {
     const s = t.objectStore('rows');
     const row = await req(s.get(rowId));
     const next = row && row.todo ? undoMove(row, moveId) : null;
+    if (next && next.repeatBase && (!next.due || next.due.date === next.repeatBase)) delete next.repeatBase;
     if (next) { next.updatedAt = new Date(this.now()).toISOString(); s.put(next); }
     await finished(t);
     return next;
@@ -457,7 +460,7 @@ class Store {
    * days before its date it shows (`showDays`), and its repeat (`repeat: null` clears it).
    * Each change of the due time raises its counter, so a newer Calendar file replaces an older one.
    */
-  async setTodo(rowId, { name, due, showDays, repeat } = {}) {
+  async setTodo(rowId, { name, due, showDays, repeat } = {}, { keepRepeatDate = false } = {}) {
     const t = this.db.transaction('rows', 'readwrite');
     const s = t.objectStore('rows');
     const row = await req(s.get(rowId));
@@ -478,6 +481,15 @@ class Store {
       // A newly chosen date decides when it shows again; an earlier "Tomorrow" no longer applies.
       if (!prev || prev.date !== next.date) delete row.showFrom;
       row.due = { ...next, seq: prev ? (prev.seq || 0) + (same ? 0 : 1) : 0 };
+      if (!prev || prev.date !== next.date) {
+        // "Tonight" moves only this time: the repeat still counts from the date it was due (review m4.6 L4).
+        // A date chosen by hand is the new date the repeat counts from, and its day of the month.
+        if (keepRepeatDate && row.repeat && prev) row.repeatBase = row.repeatBase || prev.date;
+        else {
+          delete row.repeatBase;
+          if (row.repeat && row.repeat.day !== undefined) row.repeat = { ...row.repeat, day: Number(next.date.slice(8, 10)) };
+        }
+      }
     }
     if (showDays !== undefined) {
       if (validateShowDays(showDays).length) return abort(fail('invalid', validateShowDays(showDays).join(' ')));
@@ -488,7 +500,11 @@ class Store {
     else if (repeat !== undefined) {
       if (validateRepeat(repeat).length) return abort(fail('invalid', validateRepeat(repeat).join(' ')));
       row.repeat = { every: repeat.every, unit: repeat.unit };
+      // Months and years remember their day of the month (review m4.6 M2).
+      const anchor = row.repeatBase || (row.due && row.due.date);
+      if ((repeat.unit === 'months' || repeat.unit === 'years') && anchor) row.repeat.day = Number(anchor.slice(8, 10));
     }
+    if (!row.repeat) delete row.repeatBase;
     row.updatedAt = new Date(this.now()).toISOString();
     s.put(row);
     await finished(t);

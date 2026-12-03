@@ -141,6 +141,8 @@ export const TIMES_OF_DAY = { morning: 'Morning', evening: 'Evening' };
 export const MAX_GROUP = 30;
 /** The evening group waits until this hour (board time); before it, evening items sit apart. */
 export const EVENING_FROM = 12;
+/** From this hour (board time) the evening group is listed first and the morning group last. */
+export const EVENING_FIRST_FROM = 17;
 /** A group name as stored: outer spaces trimmed, inner runs of spaces made one. '' = none. */
 export const cleanGroup = s => (typeof s === 'string' ? s.trim().replace(/\s+/g, ' ') : '');
 /** Names that differ only by case or spaces are the same group. */

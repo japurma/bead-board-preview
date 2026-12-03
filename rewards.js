@@ -24,6 +24,15 @@ export function pictureProgress(beads, pictures, cells, firstCells = cells) {
   return { index: finished % pictures, filled: rest % cells, finished, cells };
 }
 /**
+ * Pictures of any sizes, one after another: `cellsAt(slot)` gives the squares of slot `slot`.
+ * Returns how many are finished, how far the current one is filled, and its size.
+ */
+export function pictureWalk(beads, cellsAt) {
+  let n = Math.max(0, Math.floor(beads) || 0), finished = 0;
+  for (let c = cellsAt(0); n >= c; c = cellsAt(finished)) { n -= c; finished++; }
+  return { finished, filled: n, cells: cellsAt(finished) };
+}
+/**
  * Which picture fills slot `slot` (0 is the first picture ever): the one chosen for that slot
  * (`choices` maps a slot to a picture key), or the usual order when none was chosen. `offset`
  * slots come before the usual order starts (a fixed first picture).
@@ -149,6 +158,10 @@ function threeBonusDates(picks, live) {
  * one set) on 3 days of the week; a weekly row by about two thirds of its goal. A week a row only
  * partly had (it started mid-week, or was paused some days) asks for that share. A week with no
  * logs is a rest week and a missed week doesn't count; neither resets the total.
+ *
+ * Pre-wife audit (m4.7): a week counts when at least half of the goals it had were met, rounded
+ * down and at least one (6 of 12, 1 of 3). The board's first week, when it started after Monday,
+ * is never a miss: it counts only if it was on track, otherwise it is left out.
  */
 export const TRACK_DAYS = 3;
 export const TRACK_SHARE = 2 / 3;
@@ -159,6 +172,8 @@ export function weeksOnTrack(rows, events, today, zone) {
   if (!live.length) return result;
   const first = weekStartOf(live.reduce((m, e) => (e.boardDate < m ? e.boardDate : m), live[0].boardDate));
   const thisWeek = weekStartOf(today);
+  const starts = rows.filter(r => r.revisions && r.revisions.length).map(r => localDate(Math.max(0, Math.min(...r.revisions.map(x => x.effectiveFrom))), zone));
+  const boardStart = starts.length ? starts.reduce((m, d) => (d < m ? d : m)) : first;
   for (let w = first; w <= thisWeek; w = addDays(w, 7)) {
     const end = addDays(w, 7);
     const hasLogs = live.some(e => e.boardDate >= w && e.boardDate < end);
@@ -188,9 +203,11 @@ export function weeksOnTrack(rows, events, today, zone) {
         if (rv.state === 'complete' || done >= Math.max(1, Math.ceil(goalOf(rule) * TRACK_SHARE * share))) hits++;
       }
     }
-    const onTrack = hasLogs && n > 0 && hits * 2 > n;
+    const onTrack = hasLogs && n > 0 && hits >= Math.max(1, Math.floor(n / 2));
     const entry = { week: w, n, hits, onTrack, rest: !hasLogs };
+    const partialFirst = w === weekStartOf(boardStart) && boardStart > w;
     if (w === thisWeek) result.thisWeek = entry;
+    else if (partialFirst && !onTrack) continue;   // the first part-week is never a miss
     else { result.weeks.push(entry); if (onTrack) result.total++; }
   }
   return result;

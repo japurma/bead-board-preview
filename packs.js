@@ -38,8 +38,8 @@ export const PACKS = [
   // Each routine is one checklist row. `instead` names the separate rows an earlier version of
   // this pack added: someone who has those is not pushed to add the same thing twice.
   { key: 'skincare', name: 'Skincare', about: 'A morning and an evening checklist, plus one weekly extra.', items: [
-    checklist('Morning skincare', 'Habits', ['Cleanse', 'Moisturize', 'Sunscreen'], 'day', { instead: ['Cleanse (morning)', 'Moisturize (morning)', 'Sunscreen'] }),
-    checklist('Evening skincare', 'Habits', ['Cleanse', 'Treat', 'Moisturize'], 'day', { instead: ['Cleanse (evening)', 'Treat (evening)', 'Moisturize (evening)'] }),
+    checklist('Morning skincare', 'Habits', ['Cleanse', 'Moisturize', 'Sunscreen'], 'day', { when: 'morning', instead: ['Cleanse (morning)', 'Moisturize (morning)', 'Sunscreen'] }),
+    checklist('Evening skincare', 'Habits', ['Cleanse', 'Treat', 'Moisturize'], 'day', { when: 'evening', instead: ['Cleanse (evening)', 'Treat (evening)', 'Moisturize (evening)'] }),
     row('Mask or exfoliate', 'Habits', rule(1, 1, 'times', 'week')),
   ] },
   // Home care comes in two packs. `aka` lists other names the same job has gone by (an
@@ -74,10 +74,11 @@ export const PACKS = [
     todo('Replace water-pitcher filter', 2, 'months', { askDate: true, on: false }),
   ] },
   { key: 'household', name: 'Weekly household', about: 'The weekly round. Untick what someone else does.', items: [
-    row('Change bed sheets', 'Household', rule(1, 1, 'times', 'week')),
-    row('Laundry', 'Household', rule(3, 1, 'times', 'week')),
+    // Pre-wife audit: three ticked to start with, so a new board isn't six chores at once.
+    row('Change bed sheets', 'Household', rule(1, 1, 'times', 'week'), { on: false }),
+    row('Laundry', 'Household', rule(3, 1, 'times', 'week'), { on: false }),
     row('Clean bathrooms', 'Household', rule(1, 1, 'times', 'week')),
-    row('Vacuum', 'Household', rule(1, 1, 'times', 'week')),
+    row('Vacuum', 'Household', rule(1, 1, 'times', 'week'), { on: false }),
     row('Trash and recycling', 'Household', rule(1, 1, 'times', 'week')),
     row('Water houseplants', 'Household', rule(1, 1, 'times', 'week')),
   ] },
@@ -215,7 +216,7 @@ export function packSelection(pack, level, ticked, dates, have, builds = {}) {
   // A build-up target is added only when it is one the item offers at this level.
   const plan = it => (buildChoices(it, level).some(b => b.target === builds[it.name]) ? { plan: builds[it.name] } : {});
   return {
-    rows: pack.items.filter(it => it.kind === 'row' && want(it)).map(it => ({ name: it.name, category: it.category, subgroup: it.subgroup || null, rule: itemRule(it, level), ...plan(it) })),
+    rows: pack.items.filter(it => it.kind === 'row' && want(it)).map(it => ({ name: it.name, category: it.category, subgroup: it.subgroup || null, rule: itemRule(it, level), ...(it.when ? { when: it.when } : {}), ...plan(it) })),
     // A visit (dentist, haircut) is added once its next date is picked: without one it would sit in
     // today's list and look due now. Home jobs may stay undated.
     todos: pack.items.filter(it => it.kind === 'todo' && want(it) && (!it.needDate || (dates && dates[it.name]))).map(it => ({ name: it.name, repeat: { ...it.repeat }, due: dates && dates[it.name] ? { date: dates[it.name], time: null } : null })),

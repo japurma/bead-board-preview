@@ -27,16 +27,20 @@ export const MAX_REPEAT = 365;
 export const REPEAT_MAX = { days: MAX_REPEAT, weeks: 104, months: 60, years: 10 };
 const UNIT_WORDS = { days: ['day', 'days'], weeks: ['week', 'weeks'], months: ['month', 'months'], years: ['year', 'years'] };
 
-/** A calendar date `n` months later, kept to the month's last day when it is shorter. */
-export function addMonths(date, n) {
-  const [y, m, d] = date.split('-').map(Number);
+/**
+ * A calendar date `n` months later, kept to the month's last day when it is shorter. `day` is the
+ * day of the month the repeat belongs to (review m4.6 M2): Jan 31 → Feb 28 → Mar 31, never stuck on the 28th.
+ */
+export function addMonths(date, n, day) {
+  const [y, m, dd] = date.split('-').map(Number);
+  const d = Number.isInteger(day) && day >= 1 && day <= 31 ? day : dd;
   const total = y * 12 + (m - 1) + n, ny = Math.floor(total / 12), nm = total % 12;
   const last = new Date(Date.UTC(ny, nm + 1, 0)).getUTCDate();
   return `${String(ny).padStart(4, '0')}-${String(nm + 1).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`;
 }
 /** The date one repeat after `date`. */
 export function repeatFrom(date, r) {
-  return MONTH_UNITS[r.unit] ? addMonths(date, r.every * MONTH_UNITS[r.unit]) : addDays(date, r.every * REPEAT_UNITS[r.unit]);
+  return MONTH_UNITS[r.unit] ? addMonths(date, r.every * MONTH_UNITS[r.unit], r.day) : addDays(date, r.every * REPEAT_UNITS[r.unit]);
 }
 
 const hasDue = row => !!row.due && validateDue(row.due).length === 0;
@@ -47,6 +51,7 @@ export function validateShowDays(n) {
 export function validateRepeat(r) {
   if (r === undefined || r === null) return [];
   return typeof r === 'object' && Number.isInteger(r.every) && r.every >= 1 && REPEAT_MAX[r.unit] && r.every <= REPEAT_MAX[r.unit]
+    && (r.day === undefined || (MONTH_UNITS[r.unit] && Number.isInteger(r.day) && r.day >= 1 && r.day <= 31))
     ? [] : [`Repeat every 1 to ${MAX_REPEAT} days, 104 weeks, 60 months or 10 years.`];
 }
 export function validateMoves(m) {
@@ -62,6 +67,7 @@ export function validateTodoFields(row) {
   if (row.showFrom !== undefined && !isDateKey(row.showFrom)) p.push('damaged show date');
   if (validateShowDays(row.showDays).length) p.push('damaged show-before setting');
   if (validateRepeat(row.repeat).length) p.push('damaged repeat setting');
+  if (row.repeatBase !== undefined && !isDateKey(row.repeatBase)) p.push('damaged repeat date');
   if (validateMoves(row.moves).length) p.push('damaged moved-to-tomorrow history');
   if (row.spawnedBy !== undefined && (typeof row.spawnedBy !== 'string' || !row.spawnedBy)) p.push('damaged repeat link');
   if (row.doneHidden !== undefined && typeof row.doneHidden !== 'boolean') p.push('damaged Done-list mark');
@@ -175,13 +181,19 @@ export function undoMove(row, moveId) {
 export const nextOccurrenceId = eventId => `${eventId}-next`;
 export function nextOccurrence(row, event, order) {
   if (!row.todo || validateRepeat(row.repeat).length || !row.repeat) return null;
-  const from = hasDue(row) && event.boardDate <= row.due.date ? row.due.date : event.boardDate;
-  const date = repeatFrom(from, row.repeat);
+  // The date the repeat counts from: the date it was due, even after "Tonight" moved it earlier (review m4.6 L4).
+  const base = isDateKey(row.repeatBase) ? row.repeatBase : hasDue(row) ? row.due.date : null;
+  const onTime = !!base && event.boardDate <= base;
+  const from = onTime ? base : event.boardDate;
+  // Months and years keep their day of the month: the task's own, or the date it counts from.
+  const monthly = !!MONTH_UNITS[row.repeat.unit];
+  const day = monthly ? (onTime && Number.isInteger(row.repeat.day) ? row.repeat.day : Number(from.slice(8, 10))) : undefined;
+  const date = repeatFrom(from, { ...row.repeat, day });
   const next = {
     id: nextOccurrenceId(event.id), name: row.name, category: row.category || TODO_CATEGORY, subgroup: null, todo: true, order, archived: false,
     revisions: [{ revision: 1, rule: { ...TODO_RULE }, startedAt: event.at, effectiveFrom: event.atMs }],
     due: { date, time: hasDue(row) ? row.due.time || null : null, seq: 0 },
-    repeat: { every: row.repeat.every, unit: row.repeat.unit }, spawnedBy: event.id,
+    repeat: monthly ? { every: row.repeat.every, unit: row.repeat.unit, day } : { every: row.repeat.every, unit: row.repeat.unit }, spawnedBy: event.id,
     createdAt: event.at, updatedAt: event.at,
   };
   if (row.showDays !== undefined && !validateShowDays(row.showDays).length) next.showDays = row.showDays;

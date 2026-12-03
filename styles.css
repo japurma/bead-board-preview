@@ -153,7 +153,9 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   background: var(--ink); color: var(--bg); border-radius: 14px; padding: 8px 8px 8px 14px; box-shadow: 0 4px 16px rgb(0 0 0 / .25);
 }
-.undo-bar p { margin: 0; }
+.undo-bar p { margin: 0; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+/* Pre-wife audit: a long message never squeezes the buttons, so "Undo" is never cut off. */
+.undo-bar > button { flex: 0 0 auto; white-space: nowrap; }
 /* The bar shrinks after a few seconds to a small pill in the same corner, while Undo is valid. */
 .undo-bar.mini { left: auto; background: transparent; box-shadow: none; padding: 0; }
 .undo-bar.mini p, .undo-bar.mini #undo-note { display: none; }
