@@ -29,7 +29,7 @@ import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
 import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 
-export const APP_VERSION = 'm4.8-2026-12-02.1';
+export const APP_VERSION = 'm4.8-2026-12-03.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -1212,6 +1212,7 @@ function loadTab() {
   else { ui.view = 'focus'; ui.pane = 'habits'; }
 }
 function go(view, pane) {
+  if (ui.view !== view || ui.pane !== pane) putUndoAway();
   ui.view = view; ui.pane = pane;
   ui.moved = null; ui.moreFor = null; ui.exactFor = null; ui.notice = ''; ui.reviewWeek = null;
   saveTab();
@@ -2339,6 +2340,9 @@ function renderArchived() {
   }));
 }
 
+const UNDO_PILL_MS = 30 * 60 * 1000;
+/** Re-check m4.8: a tab switch or a return to the app puts the current Undo pill away. */
+function putUndoAway() { if (!CLASSIC && state && state.kv && state.kv.undo) ui.undoHidden = state.kv.undo.eventId; }
 function renderUndo() {
   const undo = state.kv.undo;
   const bar = $('undo-bar');
@@ -2352,6 +2356,15 @@ function renderUndo() {
     bar.classList.remove('mini');
     btn.textContent = 'Undo';
     btn.removeAttribute('aria-label');
+    return;
+  }
+  // Re-check m4.8: the small pill is not needed for hours. It goes once its log is more than 30
+  // minutes old, or after a tab switch or a return to the app. Undo stays valid for the day; the
+  // row's More menu can still take the last log back.
+  const age = now() - target.atMs;
+  if (ui.undoHidden === undo.eventId || age > UNDO_PILL_MS) {
+    ui.undoSeen = true; ui.undoFor = undo.eventId;
+    bar.hidden = true; bar.classList.remove('mini'); btn.textContent = 'Undo'; btn.removeAttribute('aria-label');
     return;
   }
   // A6: the bar shows for a few seconds after a log, then shrinks to a small "Undo last" pill
@@ -2370,7 +2383,8 @@ function renderUndo() {
   bar.classList.toggle('mini', mini);
   // The small Undo says what it would take back.
   const what = row.todo ? 'done' : target.item !== undefined ? `✓ ${itemNameOf(target, row)}` : `+${target.amount}${target.type === 'extra' ? ' extra' : ''}`;
-  if (mini) { btn.textContent = CLASSIC ? 'Undo last' : `Undo: ${row.name} ${what}`; btn.setAttribute('aria-label', CLASSIC ? 'Undo the last log' : `Undo the last log: ${row.name}, ${what}`); }
+  if (mini) { btn.textContent = CLASSIC ? 'Undo last' : `Undo: ${row.name} ${what}`; btn.setAttribute('aria-label', CLASSIC ? 'Undo the last log' : `Undo the last log: ${row.name}, ${what}`);
+    if (!CLASSIC) renderUndo.timer = setTimeout(renderUndo, Math.max(1000, UNDO_PILL_MS - age + 1000)); }
   else { btn.textContent = 'Undo'; btn.removeAttribute('aria-label'); renderUndo.timer = setTimeout(renderUndo, left + 40); }
   noticeToast();
   // A note belongs to a log; an extra has none.
@@ -3299,7 +3313,7 @@ function setupFocusControls() {
   });
   bind('f-filter', 'filter'); bind('f-category', 'category'); bind('f-subgroup', 'subgroup'); bind('f-period', 'period'); bind('f-sort', 'sort');
   for (const v of ['focus', 'board', 'review']) {
-    $('tab-' + v).addEventListener('click', () => { ui.view = v; if (v === 'focus') ui.pane = 'habits'; ui.moved = null; ui.moreFor = null; ui.exactFor = null; ui.notice = ''; ui.reviewWeek = null; saveTab(); render(); if (!CLASSIC) window.scrollTo(0, 0); });
+    $('tab-' + v).addEventListener('click', () => { if (ui.view !== v) putUndoAway(); ui.view = v; if (v === 'focus') ui.pane = 'habits'; ui.moved = null; ui.moreFor = null; ui.exactFor = null; ui.notice = ''; ui.reviewWeek = null; saveTab(); render(); if (!CLASSIC) window.scrollTo(0, 0); });
   }
   if (!CLASSIC) {
     $('tab-focus').querySelector('span').textContent = 'Habits';
@@ -3386,7 +3400,13 @@ async function main() {
   $('picker-cancel').addEventListener('click', () => $('picker').close());
   $('plan-close').addEventListener('click', () => $('plan').close());
   $('picture-view-close').addEventListener('click', () => $('picture-view').close());
-  $('picture-view').addEventListener('close', () => { ui.pic = null; $('picture-view-body').replaceChildren(); });
+  $('picture-view').addEventListener('close', () => {
+    const fresh = !!(ui.pic && ui.pic.fresh);
+    ui.pic = null; $('picture-view-body').replaceChildren();
+    // Re-check m4.8: the finished picture was this visit's big moment; once it closes, a first that
+    // waited behind it (the first full jar) shows now, and a later one this visit can show too.
+    if (fresh && !CLASSIC) { ui.momentShown = false; if (loud() && (state.kv.momentsDue || []).length) milestone([]); }
+  });
   $('plan-save').addEventListener('click', savePlan);
   $('history-close').addEventListener('click', () => $('history').close());
   $('archived-toggle').addEventListener('click', () => { ui.archivedOpen = !ui.archivedOpen; render(); });
@@ -3402,7 +3422,7 @@ async function main() {
   // Ask the browser to keep this board's storage even when space runs low (quiet if refused).
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch { /* ignore */ }
   // Another tab changed the board, or time passed while hidden: refresh when this one comes back.
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { putUndoAway(); reload(); } });
   // A day or period ended while the board was open: refresh by itself.
   setInterval(() => {
     const busy = document.querySelector('dialog[open]') || ui.exactFor;
