@@ -277,6 +277,8 @@
 #focus #quick { order: 9; }
 #focus #routines-bar { order: 10; }
 #focus #three { order: 11; }
+/* Today's three on top (m4.8 for long boards, Tidepool audit fix 5 always): just above the habit cards. */
+#focus #three[data-place="top"] { order: 3; }
 .reset-caption { margin: 0 2px 8px; }
 :root[data-look="cozy"] .beads { flex-wrap: nowrap; overflow: hidden; }
 :root[data-look="cozy"] .row-card:not([data-few]) > .beads { flex-wrap: wrap; }

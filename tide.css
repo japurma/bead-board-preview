@@ -80,7 +80,16 @@
 :root[data-look][data-skin="tide"] #app-title { grid-row: 1; grid-column: 1; font-size: 1.6rem; min-width: 0; }
 :root[data-look][data-skin="tide"] #head-sub { grid-row: 2; grid-column: 1 / -1; margin: 0; }
 :root[data-look][data-skin="tide"] #moon, :root[data-look][data-skin="tide"] #gem-chip, :root[data-look][data-skin="tide"] #add-row { grid-row: 1; }
-:root[data-look][data-skin="tide"] .moon:not([hidden]) { width: 44px; height: 44px; font-size: .64rem; }
+:root[data-look][data-skin="tide"] .moon:not([hidden]) { width: 44px; height: 44px; font-size: .6rem; line-height: 1.02; }
+/* Audit fix 5: Today's three sits near the top as one slim box. */
+:root[data-look][data-skin="tide"] #three.three-slim { padding: 8px 12px; margin-bottom: 10px; }
+:root[data-look][data-skin="tide"] #three.three-slim h2 { font-size: .95rem; margin: 0 0 4px; }
+:root[data-look][data-skin="tide"] #three.three-slim ul { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; padding: 0; }
+:root[data-look][data-skin="tide"] #three.three-slim #three-status { margin: 4px 0 0; font-size: .8rem; }
+:root[data-look][data-skin="tide"] #three.three-slim li { padding: 0; gap: 6px; font-size: .92rem; }
+:root[data-look][data-skin="tide"] #three.three-slim .pick-log { min-height: 40px; padding: 4px 12px; font-size: .88rem; }
+/* Audit fix 4: the message in the bar is short; never more than two lines. */
+:root[data-look][data-skin="tide"] #undo-text[data-notice] { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 :root[data-look][data-skin="tide"] #add-row { padding: 6px 12px; }
 :root[data-look][data-skin="tide"] .gem-chip:not([hidden]) { padding: 0 12px 0 9px; }
 @media (max-width: 429px) { .gem-chip-word { display: none; } }
@@ -210,10 +219,13 @@
   :root[data-look][data-skin="tide"] .top, :root[data-look][data-skin="tide"] main { max-width: 1040px; margin-left: auto; margin-right: auto; }
   :root[data-look][data-skin="tide"] .tabs { justify-content: center; gap: 24px; }
   /* Habit cards sit two to a row; headings, notes and the to-do list keep the full width. */
-  :root[data-look][data-skin="tide"] #focus-list:not(:empty), :root[data-look][data-skin="tide"] #focus-list .time-group,
+  /* Audit fix 1: Today's cards flow in newspaper columns through its time groups, so a few cards per group still fill the width. */
+  :root[data-look][data-skin="tide"] #focus-list:not(:empty) { display: block; columns: 2; column-gap: 14px; }
+  :root[data-look][data-skin="tide"] #focus-list .time-group { display: block; }
+  :root[data-look][data-skin="tide"] #focus-list .row-card { break-inside: avoid; -webkit-column-break-inside: avoid; }
+  :root[data-look][data-skin="tide"] #focus-list .time-group > :first-child { break-after: avoid; -webkit-column-break-after: avoid; }
   :root[data-look][data-skin="tide"] #board .category > div:not(.line-list) {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; align-items: start; }
-  :root[data-look][data-skin="tide"] #focus-list > :not(.row-card), :root[data-look][data-skin="tide"] #focus-list .time-group > :not(.row-card),
   :root[data-look][data-skin="tide"] #board .category > div > :not(.row-card) { grid-column: 1 / -1; }
   :root[data-look][data-skin="tide"] #board .line-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
   :root[data-look][data-skin="tide"] #board .line-list > :not(.row-line) { grid-column: 1 / -1; }
@@ -227,6 +239,6 @@
   :root[data-look][data-skin="tide"] dialog { max-width: 620px; }
 }
 @media (min-width: 1100px) {
-  :root[data-look][data-skin="tide"] #focus-list:not(:empty), :root[data-look][data-skin="tide"] #focus-list .time-group,
+  :root[data-look][data-skin="tide"] #focus-list:not(:empty) { columns: 3; }
   :root[data-look][data-skin="tide"] #board .category > div:not(.line-list), :root[data-look][data-skin="tide"] #review-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

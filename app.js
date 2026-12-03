@@ -30,7 +30,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.9-2026-12-03.3';
+export const APP_VERSION = 'm4.9-2026-12-03.4';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -1132,6 +1132,7 @@ async function addPackNow() {
     + (fun('routines') ? '' : routinesOffNote(res.routines.length))
     + (res.rows.some(r => r.plan) ? ` Building up: ${res.rows.filter(r => r.plan).map(r => `${r.name} to ${r.plan.target}`).join(', ')}, one small step at a time.` : '')
     + (added ? ' Change or remove any of them whenever you like.' : '');
+  setShort(added && !res.skipped.length && !(res.noRows || []).length && fun('routines') && !res.rows.some(r => r.plan) ? `Added from ${v.pack.name}: ${added}.` : null);
   announce(ui.notice);
   // Land at the top of the tab that holds what was added: habits and routines, or tasks.
   ui.view = 'focus';
@@ -1197,7 +1198,7 @@ function applyLook() {
   const dark = s.theme === 'dark' || (s.theme !== 'light' && !!darkQuery && darkQuery.matches);
   root.dataset.mode = dark ? 'dark' : 'light';
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = look === 'tide' ? (dark ? '#2d3d5e' : '#cfe6dc') : look === 'cozy' ? (dark ? '#1b1442' : '#b9a0ec') : '#0a5279';
+  if (meta) meta.content = look === 'tide' ? (dark ? '#142c31' : '#cfe6dc') : look === 'cozy' ? (dark ? '#1b1442' : '#b9a0ec') : '#0a5279';
 }
 const isCozy = () => document.documentElement.dataset.look === 'cozy';
 
@@ -1384,7 +1385,8 @@ function renderHead(showSetup) {
   $('moon').hidden = !moon;
   if (moon) {
     // It counts the day's bonus picks that have been logged (not chores finished); a tap goes to them.
-    $('moon').replaceChildren(`${th.done.length} of ${th.ids.length}`, h('br'), CLASSIC ? 'today' : 'bonus');
+    // Tidepool audit fix 5: the circle says what it is.
+    $('moon').replaceChildren(...(CLASSIC ? [`${th.done.length} of ${th.ids.length}`, h('br'), 'today'] : ['Bonus', h('br'), 'picks', h('br'), `${th.done.length}/${th.ids.length}`]));
     $('moon').setAttribute('aria-label', CLASSIC ? `Today’s three: ${th.done.length} of ${th.ids.length} done` : `Today’s three bonus picks: ${th.done.length} of ${th.ids.length} logged. Show them.`);
     $('moon').setAttribute('role', 'button');
     $('moon').tabIndex = 0;
@@ -1393,8 +1395,16 @@ function renderHead(showSetup) {
   const chip = isTide() && !showSetup && ui.view !== 'review' && fun('jar') && !!rewards;
   $('gem-chip').hidden = !chip;
   if (chip) {
-    $('gem-chip').replaceChildren(h('span', { class: 'gem-chip-icon', 'aria-hidden': 'true' }), h('b', { text: String(rewards.inJar) }), ` of ${JAR_SIZE}`, h('span', { class: 'gem-chip-word', text: ' gems' }));
-    $('gem-chip').setAttribute('aria-label', `Gem jar: ${rewards.inJar} of ${JAR_SIZE} gems, ${JAR_SIZE - rewards.inJar} to go. Open Progress.`);
+    // Tidepool audit fix 3: while the full-jar card is up the chip says the jar is full, not 0.
+    if (ui.jarHold) {
+      $('gem-chip').replaceChildren(h('span', { class: 'gem-chip-icon', 'aria-hidden': 'true' }), h('b', { text: 'Jar full' }), ' ✓');
+      $('gem-chip').setAttribute('aria-label', 'Gem jar: full! A new jar has started. Open Progress.');
+      $('gem-chip').dataset.full = 'true';
+    } else {
+      delete $('gem-chip').dataset.full;
+      $('gem-chip').replaceChildren(h('span', { class: 'gem-chip-icon', 'aria-hidden': 'true' }), h('b', { text: String(rewards.inJar) }), ` of ${JAR_SIZE}`, h('span', { class: 'gem-chip-word', text: ' gems' }));
+      $('gem-chip').setAttribute('aria-label', `Gem jar: ${rewards.inJar} of ${JAR_SIZE} gems, ${JAR_SIZE - rewards.inJar} to go. Open Progress.`);
+    }
   }
 }
 
@@ -1608,10 +1618,19 @@ function noticeToast() {
   if (left > 0) noticeToast.timer = setTimeout(noticeToast, left + 30);
 }
 
+/**
+ * Tidepool audit fix 4: the Undo bar says one short idea (the card has already said the rest), so it
+ * stays one or two lines and does not bury the next card. The full message is still read out, and shows
+ * in full where it stands alone.
+ */
+function setShort(text) { ui.noticeShort = isTide() && text ? text : null; ui.noticeShortFor = ui.notice; }
+const shownNotice = () => (ui.noticeShort && ui.noticeShortFor === ui.notice ? ui.noticeShort : ui.notice || '');
+const pickShort = list => (list.length ? list.slice().sort((a, b) => a[0] - b[0])[0][1] : null);
+
 /** The Undo bar's words: the message that came with its log while it lasts, otherwise what the log was. */
 function sayInBar(on) {
   const ut = $('undo-text');
-  if (on) { ut.textContent = ui.notice; ut.dataset.notice = 'true'; }
+  if (on) { ut.textContent = shownNotice(); ut.dataset.notice = 'true'; }
   else if (ut.dataset.notice) { delete ut.dataset.notice; ut.textContent = ut.dataset.log || ut.textContent; }
 }
 
@@ -1625,7 +1644,9 @@ function renderThree() {
   box.hidden = false;
   // Pre-wife audit: on a long board (more than 6 habits) the picks sit above the list until they
   // are all logged, so they are not lost below "Done today"; the gold badge also jumps to them.
-  const top = !CLASSIC && !th.complete && state.rows.filter(r => !r.archived && !r.todo).length > THREE_ON_TOP_FROM;
+  // Tidepool audit fix 5: always, not only on a long board; in Tidepool it is a slim line.
+  const top = !CLASSIC && !th.complete;
+  box.classList.toggle('three-slim', top && isTide());
   const list = $('focus-list');
   if (top && box.nextElementSibling !== list) list.before(box);
   else if (!top && box.previousElementSibling !== $('done-today')) $('done-today').after(box);
@@ -1698,6 +1719,8 @@ function artFallback(e) {
 }
 const tideArt = (file, fallback, attrs) => h('img', { ...attrs, src: TIDE_ART + file, 'data-fallback': fallback, onerror: artFallback });
 const momentFile = key => `moment-${key.replace(/-1$/, '')}.webp`;
+// Tidepool audit fix 7: in the cove the full jars stand in the sand.
+const shelfWord = () => (isTide() ? 'on the beach' : 'on the shelf');
 function jarRoom(full) {
   const tide = isTide();
   const small = i => (tide ? tideArt(`jar-small-${(i % 6) + 1}.webp`, smallJar(i), { class: 'jar-small', alt: '', width: '90', height: '120', 'data-jar': String(i + 1) })
@@ -1715,7 +1738,7 @@ function jarRoom(full) {
   for (let i = 0; i < shown; i++) (i % 2 ? right : left).push(small(i));
   return h('div', { class: 'room', id: 'room' }, cove,
     h('div', { class: 'room-shelf', 'aria-hidden': 'true' }),
-    full.jars ? h('div', { class: 'shelf room-jars', id: 'shelf', role: 'img', 'aria-label': `${full.jars} full ${full.jars === 1 ? 'jar' : 'jars'} on the shelf` },
+    full.jars ? h('div', { class: 'shelf room-jars', id: 'shelf', role: 'img', 'aria-label': `${full.jars} full ${full.jars === 1 ? 'jar' : 'jars'} ${shelfWord()}` },
       h('div', { class: 'room-side' }, left), h('div', { class: 'room-side room-right' }, right)) : null,
     roomFrame(full),
     jarArt(full.inJar));
@@ -1731,7 +1754,7 @@ function roomFrame(full) {
   const finishedOne = p.filled === 0 && p.finished > 0;
   const slot = finishedOne ? p.finished - 1 : p.finished;
   const pic = picFor(slot), total = cellsOf(pic);
-  const c = pictureCanvas(pic, finishedOne ? total : p.filled, 4);
+  const c = pictureCanvas(pic, finishedOne ? total : p.filled, 4, { paper: true });
   c.className = 'room-frame-canvas'; c.setAttribute('aria-hidden', 'true');
   return h('button', { class: 'room-frame', type: 'button', id: 'room-frame', 'data-slot': String(slot), 'data-done': String(finishedOne),
     'aria-label': finishedOne ? `Open your finished picture: ${pic.name}` : gw`Your bead picture on the wall: ${p.filled} of ${total} beads. Open it`,
@@ -1757,7 +1780,7 @@ function lanternRow(weeks) {
 }
 
 /** A bead picture drawn on a canvas: placed beads in colour (from the bottom row up), the rest as faint sockets. */
-function pictureCanvas(pic, filled, cell16) {
+function pictureCanvas(pic, filled, cell16, { paper = false } = {}) {
   // A smaller picture has bigger squares, so every picture is drawn the same size.
   const n = pic.size || PICTURE_SIZE, cell = cell16 * PICTURE_SIZE / n, c = document.createElement('canvas');
   c.width = n * cell; c.height = n * cell;
@@ -1772,6 +1795,10 @@ function pictureCanvas(pic, filled, cell16) {
       g.fillStyle = PICTURE_PALETTE[parseInt(pic.cells[row * n + col], 36)];
       g.fill();
       if (cell >= 8) { g.fillStyle = 'rgba(255,255,255,.38)'; g.beginPath(); g.arc(x + cell * 0.36, y + cell * 0.34, cell * 0.11, 0, Math.PI * 2); g.fill(); }
+    } else if (paper) {
+      // Tidepool audit fix 6: on the frame's pale paper an empty square is a soft outlined tile, day and night.
+      g.fillStyle = 'rgba(120,92,58,.14)'; g.fill();
+      g.strokeStyle = 'rgba(120,92,58,.4)'; g.lineWidth = Math.max(1, cell * 0.07); g.stroke();
     } else { g.fillStyle = dark ? 'rgba(255,255,255,.08)' : 'rgba(60,30,120,.09)'; g.fill(); }
   }
   return c;
@@ -1915,7 +1942,7 @@ function renderRewards() {
       h('div', { class: 'jar-row' }, isCozy() ? null : h('div', { class: 'jar' }, jarSvg(full.inJar)),
         h('div', {},
           h('p', { id: 'jar-text', text: gw`${full.inJar} of ${JAR_SIZE} beads in this jar` }),
-          h('p', { class: 'muted small', id: 'jar-total', text: `${full.beads === 1 ? gw('1 bead') : gw`${full.beads} beads`} in all · ${full.jars} full ${full.jars === 1 ? 'jar' : 'jars'} on the shelf` + (full.bonus ? ` · ${full.bonus} bonus` : '') }))),
+          h('p', { class: 'muted small', id: 'jar-total', text: `${full.beads === 1 ? gw('1 bead') : gw`${full.beads} beads`} in all · ${full.jars} full ${full.jars === 1 ? 'jar' : 'jars'} ${shelfWord()}` + (full.bonus ? ` · ${full.bonus} bonus` : '') }))),
       full.jars && !isCozy() ? shelf : null));
     box.append(pictureBlock(full));
   }
@@ -2052,12 +2079,14 @@ function dropToJar(rowId) {
 }
 
 /**
- * Big firsts: the first gem, the first full track, the first full jar and the first lantern.
+ * Big firsts: the first gem, the first goal, the first full jar and the first lantern.
  * Each is shown once per board (kept on this phone through Undo and restore), at most one a visit,
  * as its badge art for a moment. It never takes a tap: any tap ends it and goes through.
  */
-const MOMENTS = { 'first-log': gw('Your first bead!'), 'goal-1': 'Your first full track!', 'jar-1': gw('Your first full jar!'), 'week-1': 'Your first lantern: a week on track!' };
+const MOMENTS = { 'first-log': gw('Your first bead!'), 'goal-1': 'Your first goal reached!', 'jar-1': gw('Your first full jar!'), 'week-1': 'Your first lantern: a week on track!' };
 const MOMENT_MS = 1700;
+// Tidepool audit fix 2: the first goal is said at its own tap or not at all; it never waits for a later visit.
+const NOW_ONLY = ['goal-1'];
 /**
  * Review m4.6 L3: a moment counts as seen only when it is shown. One shows per visit; any others
  * wait in kv.momentsDue and show one per later visit. With celebrations quiet they are kept as seen.
@@ -2069,7 +2098,7 @@ async function saveNotesDue(list) {
 
 async function milestone(keys) {
   const seen = state.kv.moments || {};
-  const due = Array.isArray(state.kv.momentsDue) ? state.kv.momentsDue.filter(k => MOMENTS[k] && !seen[k]) : [];
+  const due = Array.isArray(state.kv.momentsDue) ? state.kv.momentsDue.filter(k => MOMENTS[k] && !seen[k] && !NOW_ONLY.includes(k)) : [];
   const fresh = Object.keys(MOMENTS).filter(k => keys.includes(k) && !seen[k] && !due.includes(k));
   const pool = [...due, ...fresh];
   if (!fresh.length && !(keys.length === 0 && due.length)) return false;
@@ -2081,7 +2110,8 @@ async function milestone(keys) {
   const stamp = new Date(now()).toISOString();
   if (key) next[key] = stamp;
   if (silent) for (const k of fresh) next[k] = stamp;
-  const waiting = silent ? due : pool.filter(k => k !== key);
+  for (const k of fresh) if (NOW_ONLY.includes(k)) next[k] = stamp;
+  const waiting = silent ? due : pool.filter(k => k !== key && !NOW_ONLY.includes(k));
   try {
     await store.setKv('moments', next); state.kv.moments = next;
     await store.setKv('momentsDue', waiting); state.kv.momentsDue = waiting;
@@ -2108,6 +2138,15 @@ async function milestone(keys) {
  * tap ends it and goes through. It is not remembered, so it does not use up the visit's big first.
  */
 const FLASH_MS = 1500;
+/** Tidepool audit fix 3: the chip keeps "Jar full ✓" until the full-jar card (or the finished picture) has closed. */
+function releaseJarChip() {
+  clearTimeout(releaseJarChip.t);
+  const check = () => {
+    if (!$('moment').hidden || document.querySelector('dialog[open]')) { releaseJarChip.t = setTimeout(check, 400); return; }
+    ui.jarHold = false; render();
+  };
+  releaseJarChip.t = setTimeout(check, 1600);
+}
 function flash(kind, text) {
   if (CLASSIC || !isTide() || !loud() || !$('moment').hidden || document.querySelector('dialog[open]')) return false;
   $('moment-art').dataset.fallback = celebrationArt(kind);
@@ -2572,21 +2611,26 @@ async function logAmount(st, amount, itemId) {
       logAmount.linger = setTimeout(() => { if (ui.justDone && ui.justDone.rowId === row.id) { ui.justDone = null; render(); } }, LINGER_MS + 40);
     }
     let firsts = [], badgeNow = null, jarNow = false, pictureNow = false;
+    // Tidepool audit fix 4: each piece of news with its weight; the bar says only the biggest.
+    const short = [];
+    if (goalNow && !row.todo) short.push([6, `Goal reached: ${row.name}!`]);
     const bestNote = newBestNote(row, after.row, before.best, result.event.boardDate);
     const newBest = !!bestNote;
-    if (bestNote) notes.push(bestNote);
+    if (bestNote) { notes.push(bestNote); short.push([7, bestNote]); }
     if (before.rewards && rewards) {
       const newBadges = rewards.badges.filter(b => b.earned && !before.rewards.badges.find(x => x.key === b.key && x.earned));
       const newStyles = rewards.styles.filter(s => s.unlocked && !before.rewards.styles.find(x => x.key === s.key && x.unlocked));
       firsts = newBadges.map(b => b.key);
       badgeNow = newBadges.length ? newBadges[newBadges.length - 1] : null;
       jarNow = fun('jar') && rewards.jars > before.rewards.jars;
-      if (fun('three') && rewards.three.complete && !before.rewards.three.complete) notes.push(bonusNote(rewards.three.ids.length));
-      if (fun('jar') && rewards.jars > before.rewards.jars) notes.push(gw('Your bead jar is full! It moved to the shelf and a new jar started.'));
+      if (jarNow && !CLASSIC && isTide() && loud()) { ui.jarHold = true; releaseJarChip(); }
+      if (fun('three') && rewards.three.complete && !before.rewards.three.complete) { notes.push(bonusNote(rewards.three.ids.length)); short.push([5, 'Today’s three done: bonus gem!']); }
+      if (jarNow) { notes.push(gw(`Your bead jar is full! It moved to the ${isTide() ? 'beach' : 'shelf'} and a new jar started.`)); short.push([2, 'Jar full! A new jar started.']); }
       // A finished picture: said in the message, and shown large a moment later (when celebrations are on).
       const doneBefore = picProgress(before.rewards.beads).finished, doneNow = picProgress(rewards.beads).finished;
       if (!CLASSIC && fun('jar') && doneNow > doneBefore) {
         notes.push(`Picture finished: ${picFor(doneNow - 1).name}!`);
+        short.push([1, `Picture finished: ${picFor(doneNow - 1).name}!`]);
         pictureNow = true;
         if (loud()) {
           setTimeout(() => { if (!document.querySelector('dialog[open]')) openPicture({ slot: doneNow - 1, fresh: true }); }, 900);
@@ -2601,12 +2645,19 @@ async function logAmount(st, amount, itemId) {
       const later = [];
       if (fun('styles')) for (const s of newStyles) (firstTap ? later : notes).push(gw`New bead style unlocked: ${s.name}. ${CLASSIC ? 'Pick it in Review' : 'See it in Progress, under Gem styles'}.`);
       if (fun('badges')) for (const b of newBadges) if (!(firstTap && b.key === 'first-log')) (firstTap ? later : notes).push(`New badge: ${b.name}${/[!?.]$/.test(b.name) ? '' : '!'}`);
+      if (!firstTap) {
+        const told = fun('badges') ? newBadges : [];
+        if (told.some(b => b.key === 'goal-1')) short.push([3, 'Your first goal reached!']);
+        else if (told.length) short.push([4, told.length === 1 ? `New badge: ${told[0].name}${/[!?.]$/.test(told[0].name) ? '' : '!'}` : `${told.length} new badges!`]);
+        if (fun('styles') && newStyles.length) short.push([8, newStyles.length === 1 ? `New gem style: ${newStyles[0].name}!` : `${newStyles.length} new gem styles!`]);
+      }
       const waiting = Array.isArray(state.kv.notesDue) ? state.kv.notesDue.filter(t => typeof t === 'string') : [];
       if (firstTap) { if (later.length) await saveNotesDue([...waiting, ...later]); }
-      else if (waiting.length) { notes.push(...waiting); await saveNotesDue([]); }
+      else if (waiting.length) { notes.push(...waiting); short.push([9, waiting.length === 1 ? waiting[0] : 'New things to see on Progress.']); await saveNotesDue([]); }
     }
-    if (result.extra) notes.push(`+${result.extra} ${unitWord(st.rule.unit, result.extra)} extra, past the goal.`);
+    if (result.extra) { const x = `+${result.extra} ${unitWord(st.rule.unit, result.extra)} extra, past the goal.`; notes.push(x); short.push([10, x]); }
     ui.notice = notes.join(' ');
+    setShort(row.todo ? null : pickShort(short));
     if (fun('celebrate')) {
       // The newest bead bounces once; the bounce starts with this single redraw.
       const filledAfter = st.items ? st.items.findIndex(i => i.id === item) : Math.ceil(result.total / st.rule.perBead) - 1;
@@ -2625,8 +2676,8 @@ async function logAmount(st, amount, itemId) {
       if (goalNow || newBest) burst(document.querySelector(`[data-row="${row.id}"]`) || $('notice'));
       // Tidepool: the biggest thing this tap did shows for a moment (a finished picture opens by itself).
       if (!pictureNow) {
-        if (jarNow) flash('jar', 'Jar full! It’s on the shelf now.');
-        else if (badgeNow && fun('badges')) flash('badge', `New badge: ${badgeNow.name}`);
+        if (jarNow) flash('jar', 'Jar full! It’s on the beach now.');
+        else if (badgeNow && fun('badges')) flash(badgeNow.key === 'goal-1' ? 'goal' : 'badge', badgeNow.key === 'goal-1' ? 'Your first goal reached!' : `New badge: ${badgeNow.name}`);
         else if (goalNow && !row.todo) flash('goal', `Goal reached: ${row.name}!`);
       }
     }
