@@ -18,6 +18,8 @@ export const PACES = {
 export const PLAN_NEED = 2;
 export const PLAN_OF = 3;
 export const MAX_TARGET = 100000;
+// The least real time between two steps on the fastest pace (longer paces add whole days).
+export const MIN_STEP_GAP_MS = 6 * 3600000;
 
 const isPosInt = n => Number.isInteger(n) && n > 0;
 
@@ -31,20 +33,15 @@ export function planTakes(row, rule) {
 export function defaultStep(goal) { return goal < 10 ? 1 : goal < 30 ? 2 : goal < 80 ? 5 : 10; }
 
 /**
- * The rule for a goal of exactly `goal`: the same amount per tap while the gems still fit,
- * otherwise a larger whole amount per tap. The last tap logs what is left, as on any row.
+ * The rule for a goal of exactly `goal`. The amount per tap the person chose never changes, and
+ * neither does the number of gems: each gem is worth an equal share of the goal, so reaching
+ * the goal always fills the track and earns the same gems, whatever the goal has grown to.
+ * The last tap logs what is left, as on any row.
  */
 export function ruleForGoal(rule, goal) {
   const r = normalizeRule(rule);
-  let per = r.perBead;
-  if (Math.ceil(goal / per) > MAX_BEADS) {
-    per = Math.ceil(goal / MAX_BEADS);
-    if (per > 5) per = Math.ceil(per / 5) * 5;
-    per = Math.min(per, MAX_PER_BEAD);
-  }
-  const beads = Math.min(MAX_BEADS, Math.max(1, Math.ceil(goal / per)));
-  const out = { beads, perBead: per, unit: r.unit, period: r.period, counting: r.counting };
-  if (beads * per !== goal) out.goal = goal;
+  const out = { beads: r.beads, perBead: r.perBead, unit: r.unit, period: r.period, counting: r.counting };
+  if (r.beads * r.perBead !== goal) out.goal = goal;
   return out;
 }
 
@@ -58,7 +55,8 @@ export function validatePlan(plan, goal) {
   if (!isPosInt(plan.step) || (isPosInt(plan.target) && plan.step > plan.target)) p.push('Choose a step as a whole number above zero.');
   if (!isPosInt(plan.need) || !isPosInt(plan.of) || plan.need > plan.of || plan.of > 7) p.push('The plan’s “good days” rule is damaged.');
   for (const k of ['paused', 'reached']) if (plan[k] !== undefined && typeof plan[k] !== 'boolean') p.push('The plan is damaged.');
-  for (const k of ['lastStep', 'decided']) if (plan[k] !== undefined && plan[k] !== null && typeof plan[k] !== 'string') p.push('The plan is damaged.');
+  for (const k of ['lastStep', 'decided', 'since']) if (plan[k] !== undefined && plan[k] !== null && typeof plan[k] !== 'string') p.push('The plan is damaged.');
+  if (plan.lastStepAt !== undefined && plan.lastStepAt !== null && !Number.isFinite(plan.lastStepAt)) p.push('The plan is damaged.');
   return [...new Set(p)];
 }
 
@@ -123,7 +121,10 @@ export function planDecision(row, events, now, zone) {
   const today = localDate(now, zone);
   const gap = rule.period === 'week' ? Math.max(7, PACES[plan.pace].days) : PACES[plan.pace].days;
   if (plan.lastStep && daysBetween(plan.lastStep, today) < gap) return hold('pace');
-  const recent = recentPeriods(row, events, now, zone, plan.of, undone);
+  // Real time as well: changing the device's or the board's time zone cannot bring a second step early.
+  if (Number.isFinite(plan.lastStepAt) && now - plan.lastStepAt < (gap - 1) * 86400000 + MIN_STEP_GAP_MS) return hold('pace');
+  // After an ease-off or a goal changed by hand, only the days from then on count.
+  const recent = recentPeriods(row, events, now, zone, plan.of, undone).filter(p => !plan.since || p.start >= plan.since);
   const good = recent.filter(p => p.reached).length;
   if (good < plan.need) return { ...hold('not earned yet'), good, counted: recent.length };
   return { ...base, action: 'step', newGoal: Math.min(plan.target, goal + plan.step), good, counted: recent.length, reason: 'earned' };
@@ -141,9 +142,9 @@ export function planStatus(row, events, now, zone) {
   const rule = normalizeRule(rev.rule);
   const goal = goalOf(rule);
   const unit = rule.period === 'week' ? 'week' : 'day';
-  if (plan.reached || goal >= plan.target) return { goal, target: plan.target, state: 'reached', line: `Target reached: ${plan.target}` };
+  if (plan.reached || goal >= plan.target) return { goal, target: plan.target, state: 'reached', line: goal > plan.target ? `Past your target of ${plan.target}` : `Target reached: ${plan.target}` };
   if (plan.paused || row.paused) return { goal, target: plan.target, state: 'paused', line: `Target ${plan.target} · plan paused` };
-  const recent = recentPeriods(row, events, now, zone, plan.of);
+  const recent = recentPeriods(row, events, now, zone, plan.of).filter(p => !plan.since || p.start >= plan.since);
   const cur = periodAt(rule.period, now, zone, rev.revision);
   const undone = undoneIds(events);
   const totalNow = events.filter(e => e.type === 'log' && e.rowId === row.id && e.revision === rev.revision && e.periodKey === cur.key && !undone.has(e.id)).reduce((s, e) => s + e.amount, 0);

@@ -30,10 +30,17 @@ export const CATEGORIES = ['Workouts', 'Habits', 'Household'];
 export const WORKOUT_GROUPS = ['Upper body', 'Lower body', 'Core', 'Full body'];
 export const MAX_BEADS = 10;
 export const MAX_PER_BEAD = 1000;
+export const MAX_GOAL = 100000;
 
 const isPosInt = n => Number.isInteger(n) && n > 0;
 
 export function goalOf(rule) { return Number.isInteger(rule.goal) && rule.goal > 0 ? rule.goal : rule.beads * rule.perBead; }
+/**
+ * What one gem of a rule is worth. Usually the amount per tap. With an exact goal (a build-up
+ * plan's 32) the gems share the goal evenly, so a full track always means the goal is reached,
+ * and a bigger goal never earns fewer gems than a smaller one.
+ */
+export function gemWorth(rule) { return goalOf(rule) / rule.beads; }
 
 export function unitWord(unit, n) {
   const u = UNITS[unit];
@@ -123,7 +130,7 @@ export function validateRule(rule) {
   // An exact goal fits its last gem: more than one gem fewer would hold, and no more than all of them hold.
   if (rule.goal !== undefined) {
     if (rule.counting === 'distinct-day' || rule.items !== undefined) problems.push('Only a habit counted in amounts can have an exact goal.');
-    else if (!isPosInt(rule.goal) || rule.goal > rule.beads * rule.perBead || rule.goal <= (rule.beads - 1) * rule.perBead) problems.push(gw('The goal does not fit its beads.'));
+    else if (!isPosInt(rule.goal) || rule.goal > MAX_GOAL) problems.push('The goal must be a whole number above zero.');
   }
   return problems;
 }
@@ -193,13 +200,9 @@ export function totalFor(events, rowId, revision, periodKey) {
 /** Fill fraction (0..1) for each bead from the exact total. */
 export function beadFill(total, rule) {
   const out = [];
-  const goal = goalOf(rule);
-  for (let i = 0; i < rule.beads; i++) {
-    const inBead = total - i * rule.perBead;
-    // The last gem of an exact goal holds only what is left of it, and is full when the goal is reached.
-    const holds = Math.max(1, Math.min(rule.perBead, goal - i * rule.perBead));
-    out.push(Math.max(0, Math.min(1, inBead / holds)));
-  }
+  // Each gem is worth the same share of the goal (the amount per tap, unless the goal is an exact one).
+  const worth = gemWorth(rule);
+  for (let i = 0; i < rule.beads; i++) out.push(Math.max(0, Math.min(1, (total - i * worth) / worth)));
   return out;
 }
 
@@ -347,7 +350,7 @@ export function rowState(row, events, now, zone, undone = undoneIds(events)) {
     items, nextItem: items ? items.find(i => !i.done) || null : null, unnamed,
     fills: items ? checklistFills(items, unnamed) : beadFill(total, rule),
     preset: ready ? presetAmount(total, rule) : 0, ready, reached, countedToday, dayUsed, lastDay,
-    beadsLeft: rule.beads - Math.floor(total / rule.perBead), nextReset: period.end, status, note, waitUntil,
+    beadsLeft: rule.beads - Math.floor(total / gemWorth(rule) + 1e-9), nextReset: period.end, status, note, waitUntil,
   };
   return row.paused ? pausedState(out) : out;
 }

@@ -1,6 +1,6 @@
 // Bead Board M3.6: nice-to-have helpers (pure). Like the rewards, everything here is worked
 // out from the saved logs; nothing changes a logged count.
-import { normalizeRule, undoneIds, boardOrder, revisionAt } from './model.js';
+import { normalizeRule, undoneIds, boardOrder, revisionAt, gemWorth } from './model.js';
 import { addDays, localDate, windowDates } from './calendar.js';
 
 export const MAX_NOTE = 140;
@@ -66,7 +66,7 @@ export function chartSeries(row, events, today, mode = 'week', count = 12) {
   const useBeads = units.size > 1;
   // An entry without its own goal (an older extra) uses the goal it was logged under.
   const ruleOf = e => e.rule || (row.revisions.find(r => r.revision === e.revision) || {}).rule || { beads: 1, perBead: 1, unit: 'times' };
-  const value = e => (useBeads ? e.amount / normalizeRule(ruleOf(e)).perBead : e.amount);
+  const value = e => (useBeads ? e.amount / gemWorth(normalizeRule(ruleOf(e))) : e.amount);
   const points = starts.map(s => ({ start: s, value: Math.round(inRange.filter(e => e.boardDate >= s && e.boardDate < endOf(s)).reduce((t, e) => t + value(e), 0) * 10) / 10 }));
   return { mode, unit: useBeads ? 'beads' : ([...units][0] || normalizeRule(row.revisions[row.revisions.length - 1].rule).unit), points };
 }

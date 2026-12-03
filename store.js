@@ -582,6 +582,11 @@ class Store {
         }
       }
     }
+    // A goal changed by hand on a habit with a build-up plan: only the days from the new goal on
+    // count toward the next step, and a goal at or past the target completes the plan.
+    if (row.plan && effectiveFrom !== null && outcome !== 'cancelled') {
+      row.plan = { ...row.plan, since: localDate(Math.max(effectiveFrom, now), zone), reached: goalOf(rule) >= row.plan.target };
+    }
     Object.assign(row, meta, { updatedAt: iso });
     rowsStore.put(row);
     await finished(t);
@@ -688,6 +693,7 @@ class Store {
         paused: !!plan.paused, reached: false, lastStep: old.lastStep ?? null, decided: old.decided ?? null,
       };
       if (old.reachedCount) clean.reachedCount = old.reachedCount;
+      for (const k of ['lastStepAt', 'since']) if (old[k] !== undefined && old[k] !== null) clean[k] = old[k];
       // A plan that is new, or resumed after a pause, starts where the goal is: the period it is
       // saved in counts as decided, so it cannot step on days from before it existed or was resumed.
       const cur = revisionAt(row, now);
@@ -727,6 +733,7 @@ class Store {
         row.revisions.push({ revision: Math.max(...row.revisions.map(r => r.revision)) + 1, rule: ruleForGoal(cur.rule, d.newGoal),
           startedAt: new Date(now).toISOString(), effectiveFrom: Math.max(start, cur.effectiveFrom + 1) });
         row.plan.lastStep = localDate(now, zone);
+        row.plan.lastStepAt = now;
         if (d.newGoal >= row.plan.target) { row.plan.reached = true; row.plan.reachedCount = (row.plan.reachedCount || 0) + 1; }
         row.updatedAt = new Date(now).toISOString();
         out.push({ rowId: row.id, name: row.name, from: d.goal, to: d.newGoal, reached: !!row.plan.reached });
@@ -762,7 +769,9 @@ class Store {
     const hasLogs = liveLogs(events, rowId, cur.revision, period.key).length > 0;
     row.revisions.push({ revision: Math.max(...row.revisions.map(r => r.revision)) + 1, rule: ruleForGoal(cur.rule, to),
       startedAt: new Date(now).toISOString(), effectiveFrom: hasLogs ? period.end : now });
-    row.plan = { ...plan, lastStep: hasLogs ? period.endDate : localDate(now, zone), decided: period.key, reached: to >= plan.target };
+    // Only the days from the new goal on count toward the next step (so an earned step cannot undo an ease-off the next morning).
+    const from = hasLogs ? period.endDate : localDate(now, zone);
+    row.plan = { ...plan, lastStep: from, lastStepAt: now, since: from, decided: period.key, reached: to >= plan.target };
     if (row.plan.reached && !plan.reached) row.plan.reachedCount = (plan.reachedCount || 0) + 1;
     row.updatedAt = new Date(now).toISOString();
     s.put(row);

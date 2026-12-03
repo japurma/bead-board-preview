@@ -27,7 +27,7 @@ import {
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 
-export const APP_VERSION = 'm4.3-2026-12-02.2';
+export const APP_VERSION = 'm4.3-2026-12-02.3';
 
 const $ = id => document.getElementById(id);
 let store;

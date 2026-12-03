@@ -2,7 +2,7 @@
 // dated logs, so it rebuilds itself after an update, a restore or an Undo, and it never
 // changes a logged count or history. The only stored reward input is the daily "today's
 // three" picks (kv 'picks'), which is included in backups.
-import { normalizeRule, goalOf, undoneIds, rowWeekReview, weekStartOf, revisionAt, boardOrder } from './model.js';
+import { normalizeRule, goalOf, gemWorth, undoneIds, rowWeekReview, weekStartOf, revisionAt, boardOrder } from './model.js';
 import { gw } from './words.js';
 import { addDays, localDate, daysBetween } from './calendar.js';
 
@@ -94,7 +94,7 @@ function liveWithBeads(rows, events, undone) {
     const row = byId.get(e.rowId);
     const rev = row && row.revisions.find(r => r.revision === e.revision);
     const rule = normalizeRule(e.rule || (rev && rev.rule) || { beads: 1, perBead: 1, unit: 'times' });
-    out.push({ e, row, rule, beads: e.amount / rule.perBead, date: e.boardDate });
+    out.push({ e, row, rule, beads: e.amount / gemWorth(rule), date: e.boardDate });
   }
   return out;
 }
