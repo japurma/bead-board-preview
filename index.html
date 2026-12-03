@@ -235,6 +235,18 @@
   </div>
 </dialog>
 
+<dialog id="clear" aria-labelledby="clear-title">
+  <h2 id="clear-title">Clear habits?</h2>
+  <div id="clear-body"></div>
+  <p id="clear-note" class="note small" role="status"></p>
+  <p id="clear-error" class="error" role="alert"></p>
+  <div class="dialog-actions">
+    <button type="button" class="btn btn-light" id="clear-backup">Save a backup first</button>
+    <button type="button" class="btn btn-light" id="clear-cancel">Cancel</button>
+    <button type="button" class="btn btn-clear" id="clear-go">Clear habits</button>
+  </div>
+</dialog>
+
 <dialog id="settings" aria-labelledby="settings-title">
   <h2 id="settings-title">Settings and backup</h2>
   <h3>Feedback</h3>
@@ -272,6 +284,13 @@
   <div id="put-back" hidden>
     <p class="muted small" id="put-back-text"></p>
     <div id="put-back-list"></div>
+  </div>
+  <h3>Start over</h3>
+  <p class="muted small">Clear your habits, your tasks or both, and start fresh. Your settings stay, and the board is saved first so you can bring it back.</p>
+  <div class="row-actions start-over">
+    <button id="clear-habits" class="btn btn-light" type="button" data-clear="habits">Clear habits</button>
+    <button id="clear-tasks" class="btn btn-light" type="button" data-clear="tasks">Clear tasks</button>
+    <button id="clear-all" class="btn btn-light" type="button" data-clear="all">Clear everything</button>
   </div>
   <div id="sample-box" hidden>
     <h3>Preview copy</h3>

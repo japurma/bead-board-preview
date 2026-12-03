@@ -44,6 +44,10 @@ h3 { font-size: 1rem; margin: 14px 0 6px; color: var(--muted); font-weight: 600;
 }
 .btn-light { background: transparent; color: var(--accent); }
 .btn-big { font-size: 1.2rem; min-width: 128px; }
+/* Start over: the clearing button is plain red until its first tap, then filled (ask twice). */
+:root dialog .btn.btn-clear { background: transparent; color: var(--error); border: 2px solid var(--error); box-shadow: none; }
+:root dialog .btn.btn-clear[data-armed="true"] { background: var(--error); color: var(--card); }
+.clear-list { margin: 6px 0 10px; padding-left: 20px; }
 .btn:disabled { opacity: .45; cursor: default; }
 .btn:focus-visible, .group-toggle:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #e0a100; outline-offset: 2px; }
 .link-btn { background: none; border: none; color: var(--accent); font: inherit; text-decoration: underline; min-height: 48px; padding: 0 8px; cursor: pointer; }

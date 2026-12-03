@@ -29,7 +29,7 @@ import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
 import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 
-export const APP_VERSION = 'm4.8-2026-12-03.1';
+export const APP_VERSION = 'm4.8-2026-12-03.2';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -2690,7 +2690,8 @@ async function changeZone() {
   $('zone-msg').textContent = `Days now follow ${zone}.`;
 }
 
-const copyWhy = { 'before-restore': 'before a restore', 'before-put-back': 'before a put-back' };
+const copyWhy = { 'before-restore': 'before a restore', 'before-put-back': 'before a put-back',
+  'before-clear-habits': 'before Clear habits', 'before-clear-tasks': 'before Clear tasks', 'before-clear-all': 'before Clear everything' };
 const describeBoard = s => `${s.rows} ${s.rows === 1 ? 'row' : 'rows'}, ${s.logs} ${s.logs === 1 ? 'log' : 'logs'}${s.lastLog ? `, last log ${instantLabel(Date.parse(s.lastLog), state.zone)}` : ''}`;
 
 /** Saved boards (safety copies), each with a guarded put-back (review G1/G2). */
@@ -2757,6 +2758,112 @@ async function exportBackup() {
   setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 4000);
   $('export-msg').textContent = hw`Backup ready: ${b.name} (${b.rows} rows, ${b.logs} logs). On iPhone, choose where to save it, such as Files.`;
   await store.setKv('lastExport', new Date(now()).toISOString());
+  return b;
+}
+
+// ---------- start over (John, 2026-12-03) ----------
+// Settings › Start over clears the habits, the tasks or everything. A sheet says exactly what
+// goes, offers a backup first, and asks twice. The board is kept first as a saved board, so
+// "Put back this board" brings it all back.
+const CLEAR_WORDS = {
+  habits: { title: 'Clear habits?', go: 'Clear habits', done: 'Habits cleared.' },
+  tasks: { title: 'Clear tasks?', go: 'Clear tasks', done: 'Tasks cleared.' },
+  all: { title: 'Clear everything?', go: 'Clear everything', done: 'Board cleared.' },
+};
+const nOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+
+/** What a clear would remove, counted from the board as it is now. */
+function clearCounts(scope) {
+  const undone = undoneIds(state.events);
+  const habits = state.rows.filter(r => !r.todo), tasks = state.rows.filter(r => r.todo);
+  const ids = new Set((scope === 'all' ? state.rows : scope === 'tasks' ? tasks : habits).map(r => r.id));
+  const live = state.events.filter(e => e.type === 'log' && !undone.has(e.id));
+  return {
+    habits: scope === 'tasks' ? 0 : habits.length,
+    tasks: scope === 'habits' ? 0 : tasks.length,
+    logs: live.filter(e => ids.has(e.rowId)).length,
+    routines: scope === 'tasks' ? 0 : (state.kv.routines || []).length,
+    keptHabits: scope === 'tasks' ? habits.length : 0,
+    keptTasks: scope === 'habits' ? tasks.length : 0,
+    taskLogs: live.filter(e => tasks.some(r => r.id === e.rowId)).length,
+  };
+}
+
+async function openClear(scope) {
+  await reload();
+  ui.clearScope = scope;
+  try { ui.safety = await store.loadSafety(); } catch { /* the note below is left out */ }
+  const c = clearCounts(scope), w = CLEAR_WORDS[scope];
+  const goes = [c.habits && nOf(c.habits, 'habit'), c.tasks && nOf(c.tasks, 'task'), c.logs && nOf(c.logs, 'log'), c.routines && nOf(c.routines, 'routine')].filter(Boolean);
+  const empty = !c.habits && !c.tasks;
+  const p = (text, attrs = {}) => h('p', { class: 'small', ...attrs, text });
+  const body = [];
+  if (empty) body.push(p(scope === 'all' ? 'Your board is already empty. There is nothing to clear.' : `There are no ${scope} to clear.`, { 'data-clear-empty': 'true' }));
+  else {
+    body.push(h('p', { 'data-clear-goes': 'true', text: `This removes ${goes.join(', ')}.` }));
+    const lines = [];
+    if (scope !== 'tasks') lines.push(scope === 'all' ? 'All rewards start again: the jar, badges, pictures and lanterns.' : 'The rewards your habits earned go with them: their gems in the jar, badges, pictures and lanterns.');
+    if (scope === 'tasks') lines.push('To-dos, Coming up, the Done list and repeats all go. Gems earned by finished tasks leave the jar.');
+    if (c.keptTasks) lines.push(`Your ${nOf(c.keptTasks, 'task')} stay, with the gems they earned.`);
+    if (c.keptHabits) lines.push(`Your ${nOf(c.keptHabits, 'habit')}, their logs and rewards stay.`);
+    if (scope === 'all' || (scope === 'habits' && !c.keptTasks) || (scope === 'tasks' && !c.keptHabits)) lines.push('Afterwards the app starts again at the first screen.');
+    lines.push('Your settings stay: look, sound, quiet celebrations and time zone.');
+    body.push(h('ul', { class: 'clear-list small' }, lines.map(t => h('li', { text: t }))));
+    const full = (ui.safety || []).length >= SAFETY_COPIES;
+    body.push(p('Before clearing, this board is kept as a saved board. You can undo this from Settings › Saved boards.'
+      + (full ? ` Your oldest saved board (${instantLabel(Date.parse(ui.safety[SAFETY_COPIES - 1].savedAt), state.zone)}) will be dropped to make room.` : ''), { 'data-clear-undo': 'true' }));
+  }
+  $('clear-title').textContent = w.title;
+  $('clear-body').replaceChildren(...body);
+  $('clear-note').textContent = '';
+  $('clear-error').textContent = '';
+  const go = $('clear-go');
+  go.hidden = empty; go.disabled = false;
+  delete go.dataset.armed;
+  go.textContent = w.go;
+  $('clear-backup').hidden = empty;
+  $('clear').showModal();
+}
+
+async function clearBackup() {
+  try {
+    const b = await exportBackup();
+    $('clear-note').textContent = `Backup ready: ${b.name}. On iPhone, choose where to save it, such as Files. Then clear when you’re ready.`;
+  } catch { $('clear-note').textContent = 'The backup didn’t work. Nothing was cleared.'; }
+}
+
+async function doClear() {
+  const scope = ui.clearScope;
+  const go = $('clear-go');
+  if (!CLEAR_WORDS[scope]) return;
+  // Asked twice: the first tap only arms the button.
+  if (go.dataset.armed !== 'true') {
+    go.dataset.armed = 'true';
+    go.textContent = 'Tap again to clear';
+    $('clear-note').textContent = 'Tap the red button once more to clear. Cancel keeps everything.';
+    return;
+  }
+  go.disabled = true;
+  // This device's remembered alerts travel in the saved board, so Put back brings them back too.
+  const alerts = alertMap();
+  let res;
+  try { res = await store.clearBoard(scope, { extra: Object.keys(alerts).length ? { alerts } : {} }); }
+  catch {
+    $('clear-error').textContent = 'Nothing was cleared. Try again.';
+    go.disabled = false;
+    await reload().catch(() => {});
+    return;
+  }
+  if (scope !== 'habits') { try { localStorage.removeItem(ALERT_KEY); } catch { /* nothing remembered */ } }
+  $('clear').close();
+  $('settings').close();
+  ui.moreFor = null; ui.exactFor = null; ui.rowMsg = {}; ui.undoHidden = null; ui.pic = null;
+  ui.view = 'focus'; ui.pane = scope === 'habits' ? 'tasks' : 'habits';
+  saveTab();
+  await reload();
+  if (!state.rows.length && !state.kv.setupDone) showOwnRow(false);
+  ui.notice = res.copy ? `${CLEAR_WORDS[scope].done} You can undo this from Settings › Saved boards.` : 'There was nothing to clear.';
+  render();
 }
 
 async function shareBackup() {
@@ -2838,6 +2945,11 @@ async function putBack(copy) {
   let counts;
   try { counts = await store.putBack(copy.id); }
   catch { $('import-result').replaceChildren(h('p', { class: 'error', text: 'Nothing was changed. Try again.' })); await reload().catch(() => {}); return; }
+  // A board saved by Start over brings back this device's remembered alerts with it.
+  const saved = copy.data && copy.data.alerts;
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    try { localStorage.setItem(ALERT_KEY, JSON.stringify({ ...alertMap(), ...saved })); } catch { /* the alerts start at their default */ }
+  }
   ui.moreFor = null; ui.exactFor = null; ui.rowMsg = {};
   await reload();
   $('import-result').replaceChildren(h('p', { class: 'note', 'data-import': 'put-back', text: hw`Put back the board from ${instantLabel(Date.parse(copy.savedAt), state.zone)} (${counts.rows} rows). Your previous board is saved above.` }));
@@ -3384,6 +3496,11 @@ async function main() {
   $('f-toggle').addEventListener('click', () => { ui.filtersOpen = !ui.filtersOpen; render(); });
   $('load-sample').addEventListener('click', loadSample);
   $('load-sample-2').addEventListener('click', async () => { $('settings').close(); await loadSample(); });
+  for (const b of document.querySelectorAll('[data-clear]')) b.addEventListener('click', () => openClear(b.dataset.clear));
+  $('clear-go').addEventListener('click', doClear);
+  $('clear-backup').addEventListener('click', clearBackup);
+  $('clear-cancel').addEventListener('click', () => $('clear').close());
+  $('clear').addEventListener('close', () => { ui.clearScope = null; });
   if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change', () => render());
   $('todo-moved-undo').addEventListener('click', undoTomorrow);
   $('packs-add').addEventListener('click', addPackNow);

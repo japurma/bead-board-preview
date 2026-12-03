@@ -101,7 +101,12 @@ const fail = (code, message) => { const e = new Error(message); e.code = code; r
 
 // Board settings that travel with a board (backups and safety copies).
 const BOARD_KV = ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone', 'zoneHistory', 'lastExport', 'picks', 'routines'];
+// This device's reward memory (which moments were shown, the Monday recap, held-back notes).
+// Not in backup files, but kept in saved boards, so putting one back brings it back too.
+const DEVICE_KV = ['moments', 'momentsDue', 'recapSeen', 'notesDue'];
+const COPY_KV = [...BOARD_KV, ...DEVICE_KV];
 export const SAFETY_COPIES = 3;
+export const CLEAR_SCOPES = ['habits', 'tasks', 'all'];
 // kv entries holding whole-board copies: never part of the everyday load (review H3).
 const HEAVY_KV = ['safetyCopies', 'preRestore', 'm1Backup'];
 
@@ -862,7 +867,7 @@ class Store {
       req(rowsStore.getAll()), req(evStore.getAll()), req(kv.getAllKeys()), req(kv.getAll()),
     ]);
     const all = Object.fromEntries(keys.map((k, i) => [k, values[i]]));
-    const cur = Object.fromEntries(Object.entries(all).filter(([k]) => BOARD_KV.includes(k)));
+    const cur = Object.fromEntries(Object.entries(all).filter(([k]) => COPY_KV.includes(k)));
     let stack = safetyStack(all).filter(c => c.id !== takeCopyId);
     let copy = null;
     if (rows.length || events.length) {
@@ -878,12 +883,60 @@ class Store {
     for (const k of ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'zoneHistory', 'picks', 'routines']) {
       if (data.kv[k] !== undefined) kv.put(data.kv[k], k); else if (k !== 'zone' && k !== 'weekStart') kv.delete(k);
     }
+    // A saved board brings back this device's reward memory with it; a backup file has none,
+    // so restoring a file leaves it as it is.
+    for (const k of DEVICE_KV) if (Object.prototype.hasOwnProperty.call(data.kv, k)) kv.put(data.kv[k], k);
     const maxSeq = data.events.reduce((m, e) => Math.max(m, typeof e.seq === 'number' ? e.seq : 0), 0);
     kv.put(Math.max(maxSeq, typeof data.kv.seq === 'number' ? data.kv.seq : 0), 'seq');
     kv.put(true, 'setupDone');
     kv.delete('undo');
     await finished(t);
     return { rows: data.rows.length, events: data.events.length, copy: copy && { id: copy.id, savedAt: copy.savedAt, summary: copy.summary } };
+  }
+
+  /**
+   * "Start over" (John, 2026-12-03): clears the habits, the tasks, or everything, in one write.
+   * Habits are every row that is not a to-do, with their logs, routines, today's three, and the
+   * rewards memory (moments, recap, notes, picture choices, the chosen gem style). Tasks are the
+   * to-do rows (open, Coming up, done, repeating) with their logs. Rewards are worked out from
+   * the logs, so they follow by themselves. The board as it was is kept first as a saved board,
+   * with `extra` (the caller's device-only data, such as remembered alerts), so Put back brings
+   * it all back. Settings, the time zone, saved boards and the log counter are kept. When no
+   * row is left the first screen shows again. Returns {rows, events, copy}.
+   */
+  async clearBoard(scope, { extra = {} } = {}) {
+    if (!CLEAR_SCOPES.includes(scope)) throw fail('invalid', 'Unknown choice.');
+    const t = this.db.transaction(['rows', 'events', 'kv'], 'readwrite');
+    const rowsStore = t.objectStore('rows');
+    const evStore = t.objectStore('events');
+    const kv = t.objectStore('kv');
+    const [rows, events, keys, values] = await Promise.all([
+      req(rowsStore.getAll()), req(evStore.getAll()), req(kv.getAllKeys()), req(kv.getAll()),
+    ]);
+    const all = Object.fromEntries(keys.map((k, i) => [k, values[i]]));
+    const goes = r => scope === 'all' || (scope === 'tasks' ? !!r.todo : !r.todo);
+    const ids = new Set(rows.filter(goes).map(r => r.id));
+    // Everything belonging to a cleared row goes, and for "everything" any stray entry too.
+    const goneEvents = events.filter(e => scope === 'all' || ids.has(e.rowId));
+    if (!ids.size && !goneEvents.length) { t.abort(); await finished(t).catch(() => {}); return { rows: 0, events: 0, copy: null }; }
+    const cur = Object.fromEntries(Object.entries(all).filter(([k]) => COPY_KV.includes(k)));
+    const copy = { id: newId(), savedAt: new Date(this.now()).toISOString(), reason: 'before-clear-' + scope, summary: boardSummary(rows, events), data: { ...extra, rows, events, kv: cur } };
+    kv.put([copy, ...safetyStack(all)].slice(0, SAFETY_COPIES), 'safetyCopies');
+    kv.delete('preRestore');
+    if (scope === 'all') { rowsStore.clear(); evStore.clear(); }
+    else { for (const id of ids) rowsStore.delete(id); for (const e of goneEvents) evStore.delete(e.id); }
+    if (scope !== 'tasks') {
+      for (const k of ['routines', 'picks', ...DEVICE_KV]) kv.delete(k);
+      const s = all.settings;
+      if (s && typeof s === 'object' && ('pictures' in s || 'beadStyle' in s)) { const { pictures, beadStyle, ...rest } = s; kv.put(rest, 'settings'); }
+    }
+    // A checklist row's open/closed choice goes with the row; category choices stay.
+    const col = all.collapsed;
+    if (col && typeof col === 'object') kv.put(Object.fromEntries(Object.entries(col).filter(([k]) => !(k.startsWith('items:') && ids.has(k.slice(6))))), 'collapsed');
+    if (all.undo && (scope === 'all' || ids.has(all.undo.rowId))) kv.delete('undo');
+    if (rows.length === ids.size) kv.delete('setupDone');
+    await finished(t);
+    return { rows: ids.size, events: goneEvents.length, copy: { id: copy.id, savedAt: copy.savedAt, summary: copy.summary } };
   }
 
   /**
