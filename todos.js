@@ -64,6 +64,15 @@ export function showDate(row) {
   return addDays(row.due.date, -n);
 }
 export const todoReady = (row, today) => { const d = showDate(row); return d === null || d <= today; };
+// "Tonight" gives a task today's date and an evening time. The times live here only, so a later
+// setting can change them: the usual time, the later one used once the usual one is close, and
+// the time after which "Tonight" is no longer offered (24-hour "HH:MM").
+export const TONIGHT = { time: '18:00', late: '21:00', lateAfter: '17:30', offerUntil: '20:30' };
+/** The time "Tonight" would set at wall-clock time `now` ("HH:MM"), or null when it is too late to offer. */
+export function tonightTime(now, t = TONIGHT) {
+  if (now > t.offerUntil) return null;
+  return now > t.lateAfter ? t.late : t.time;
+}
 
 const sortKey = row => (hasDue(row) ? `${row.due.date}T${row.due.time || '00:00'}` : null);
 const open = states => states.filter(s => s.row.todo && !s.row.archived && !s.reached);

@@ -17,6 +17,14 @@ export function pictureProgress(beads, pictures, cells) {
   const finished = Math.floor(n / cells);
   return { index: finished % pictures, filled: n % cells, finished };
 }
+/**
+ * Which picture fills slot `slot` (0 is the first picture ever): the one chosen for that slot
+ * (`choices` maps a slot to a picture key), or the usual order when none was chosen.
+ */
+export function pictureIndex(slot, keys, choices) {
+  const i = choices && typeof choices === 'object' ? keys.indexOf(choices[slot]) : -1;
+  return i >= 0 ? i : slot % keys.length;
+}
 export const WELCOME_GAP_DAYS = 3;
 
 export const FUN_FEATURES = {
@@ -83,6 +91,7 @@ const BADGES = [
   { key: 'week-4', name: 'Four good weeks', desc: '4 weeks on track', test: m => m.weeksOnTrack >= 4 },
   { key: 'jar-1', name: 'Full jar', desc: gw('Filled a bead jar'), test: m => m.beads >= JAR_SIZE },
   { key: 'comeback', name: 'Welcome back', desc: 'Came back after a break', test: m => m.welcomeBonus >= 1 },
+  { key: 'target-1', name: 'Target reached', desc: 'Built a habit up to its target', test: m => m.targets >= 1 },
 ];
 
 /** Surviving logs with their bead value (amount ÷ amount per bead, under the log's own rule). */
@@ -205,6 +214,8 @@ export function computeRewards({ rows, events, kv }, today, zone, weeks = null) 
   const metrics = {
     logs: live.length, beads, goals, days: new Set(live.map(x => x.date)).size,
     weeksOnTrack: weeks ? weeks.total : 0, welcomeBonus: welcome.length,
+    // Build-up targets reached, counted on the plans themselves (a plan keeps its count when eased off).
+    targets: rows.reduce((s, r) => s + (r.plan && Number.isInteger(r.plan.reachedCount) ? r.plan.reachedCount : 0), 0),
   };
   return {
     beads, logBeads: Math.floor(logBeads + 1e-9), bonus, welcomeDates: welcome, threeDates,

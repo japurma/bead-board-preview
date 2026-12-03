@@ -13,21 +13,21 @@ import { buildIcs, icsFileName } from './ics.js';
 import { IS_PREVIEW, CACHE_PREFIX, CHANNEL, DB_NAME } from './channel.js';
 import { APP_TITLE, W, gw, hw, CLASSIC } from './words.js';
 import { buildSample } from './sample.js';
-import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, hasSeparate, packSelection, routinesOffNote } from './packs.js';
+import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices } from './packs.js';
 import {
-  readyTodos, comingUp, todoReady, showDate, whenText, repeatText, validateRepeat, taskMessage, readTaskLink,
+  readyTodos, comingUp, todoReady, showDate, whenText, repeatText, validateRepeat, taskMessage, readTaskLink, tonightTime,
   DEFAULT_SHOW_DAYS, SHOW_CHOICES, REPEAT_UNITS, MAX_REPEAT,
 } from './todos.js';
 import { STARTERS, FIRST_STARTER } from './templates.js';
 import { makeBackup, readBackup, backupFileName } from './backup.js';
 import { mostUsed, setsToday, bestDay, chartSeries, routineProgress, MAX_NOTE } from './extras.js';
 import {
-  FUN_FEATURES, funOn, computeRewards, gemsBetween, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff, pictureProgress,
+  FUN_FEATURES, funOn, computeRewards, gemsBetween, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff, pictureProgress, pictureIndex,
 } from './rewards.js';
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 
-export const APP_VERSION = 'm4.3-2026-12-02.4';
+export const APP_VERSION = 'm4.4-2026-12-02.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -95,6 +95,9 @@ async function reload() {
       state = await store.loadAll();
       if (steps.length) {
         ui.notice = steps.map(s => (s.reached ? `${s.name}: you reached your target of ${s.to}.` : `${s.name}: today’s goal is ${s.to}, up from ${s.from}. Go at your own pace.`)).join(' ');
+        // The first target ever reached earns a badge, said here because no log brings it.
+        const firstTarget = steps.some(s => s.reached) && fun('badges') && state.rows.reduce((n, r) => n + ((r.plan && r.plan.reachedCount) || 0), 0) === steps.filter(s => s.reached).length;
+        if (firstTarget) ui.notice += ' New badge: Target reached!';
         announce(ui.notice);
         ui.planCheer = steps.find(s => s.reached) || null;
       }
@@ -411,7 +414,9 @@ function todoCard(st, coming) {
       h('button', { class: 'btn todo-done', type: 'button', 'data-action': 'done', 'aria-label': `Done: ${row.name}`, text: 'Done', onclick: () => logAmount(st, 1) }),
       h('div', { class: 'todo-text' },
         h('p', { class: 'row-name', text: row.name }),
-        when ? h('p', { class: 'todo-due', 'data-due': due ? `${due.date}T${due.time || ''}` : '', text: when }) : null,
+        // The date and time change in one tap: the line opens the date panel.
+        when && due && !CLASSIC ? h('button', { class: 'todo-due link-btn', type: 'button', 'data-due': `${due.date}T${due.time || ''}`, 'aria-label': `${when}. Change the date or time`, text: when, onclick: toggle('remindFor', row.id) })
+          : when ? h('p', { class: 'todo-due', 'data-due': due ? `${due.date}T${due.time || ''}` : '', text: when }) : null,
         again ? h('p', { class: 'todo-due', 'data-repeat': '', text: again }) : null)),
     h('div', { class: 'todo-links' },
       // In the current layout a task is one compact line: Done, its text, and More (which holds the rest).
@@ -425,6 +430,7 @@ function todoCard(st, coming) {
   if (ui.remindFor === row.id) card.append(whenPanel(row, due));
   if (ui.todoMore === row.id) {
     card.append(h('div', { class: 'todo-panel row-more', 'data-panel': 'more' },
+      CLASSIC || coming || !tonightAt() ? null : h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'tonight', 'aria-label': `Do ${row.name} tonight, at ${clockLabel(tonightAt())}`, text: 'Tonight', onclick: () => tonight(row) }),
       CLASSIC || coming ? null : h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'tomorrow', 'aria-label': `Move ${row.name} to tomorrow`, text: 'Tomorrow', onclick: () => { ui.todoMore = null; tomorrow(row); } }),
       CLASSIC ? null : h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remind', 'aria-label': `Date and reminder for ${row.name}`, text: 'Date & reminder…', onclick: toggle('remindFor', row.id) }),
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'send', text: 'Send to someone', onclick: () => sendTask(row) }),
@@ -613,6 +619,23 @@ async function clearReminder(row) {
 }
 
 /** "Tomorrow": out of the list until tomorrow, with an Undo. No count, no mark against it. */
+const wallClock = () => { const p = partsIn(now(), state.zone); return `${String(p.H).padStart(2, '0')}:${String(p.M).padStart(2, '0')}`; };
+/** The time "Tonight" would set now, or null after the evening cut-off. */
+const tonightAt = () => tonightTime(wallClock());
+const clockLabel = hhmm => { const [H, M] = hhmm.split(':').map(Number); return `${(H % 12) || 12}:${String(M).padStart(2, '0')} ${H < 12 ? 'AM' : 'PM'}`; };
+
+/** Gives a task today's date and this evening's time; the time shows on the task and changes with one tap. */
+async function tonight(row) {
+  const time = tonightAt();
+  if (!time) return;
+  if (!(await guarded(row.id, () => store.setTodo(row.id, { due: { date: todayKey(), time } })))) return;
+  const text = `${row.name}: tonight at ${clockLabel(time)}. Tap the time to change it.` + (row.due && row.due.time ? ' A Calendar reminder you added keeps its old time.' : '');
+  ui.todoMore = null; ui.remindFor = null; ui.remindDraft = null; ui.moved = null;
+  ui.rowMsg[row.id] = { text };
+  announce(text);
+  await reload();
+}
+
 async function tomorrow(row) {
   const res = await guarded(row.id, () => store.moveTomorrow(row.id));
   if (!res) return;
@@ -850,7 +873,7 @@ function openPacks() {
 
 function choosePack(pack) {
   const have = onBoard(state.rows, state.events, state.kv.routines);
-  packView = { pack, level: DEFAULT_LEVEL, dates: {}, // A visit needs its date, so none is ticked ahead of time: you tick the one you mean and give its date.
+  packView = { pack, level: DEFAULT_LEVEL, dates: {}, builds: {}, // A visit needs its date, so none is ticked ahead of time: you tick the one you mean and give its date.
     ticked: new Set(pack.items.filter(it => it.on && (CLASSIC || !it.needDate) && !isOnBoard(it, have) && !hasSeparate(it, have)).map(itemKey)) };
   renderPacks();
 }
@@ -859,7 +882,7 @@ function choosePack(pack) {
 function packPlan() {
   const v = packView;
   const have = onBoard(state.rows, state.events, state.kv.routines);
-  const sel = packSelection(v.pack, v.level, v.ticked, v.dates, have);
+  const sel = packSelection(v.pack, v.level, v.ticked, v.dates, have, CLASSIC ? {} : v.builds);
   // A routine needs at least one of its rows on the board (already there, or ticked now).
   const coming = new Set([...have.rows.keys(), ...sel.rows.map(r => r.name.toLowerCase())]);
   const steps = it => it.rowNames.filter(n => coming.has(n.toLowerCase())).length;
@@ -916,6 +939,16 @@ function renderPacks() {
       : itemLine(it, v.level, nSteps) + (hasSeparate(it, have) ? hw(' · You already have these as separate rows.') : '');
     const item = h('div', { class: 'pack-item', 'data-item': k, 'data-have': exists ? 'true' : null },
       h('label', { class: 'check' }, box, h('span', { class: 'pack-text' }, h('strong', { text: it.name }), h('small', { 'data-line': '', text: line }))));
+    const builds = CLASSIC || exists || !v.ticked.has(k) ? [] : buildChoices(it, v.level);
+    if (builds.length) {
+      // Optional: grow the goal over time, one small earned step at a time.
+      const id = 'pack-build-' + v.pack.items.indexOf(it);
+      const pick = h('select', { id, 'data-build': it.name },
+        h('option', { value: '', text: 'No, keep this goal' }),
+        ...builds.map(b => h('option', { value: String(b.target), text: `Build up to ${b.label}`, selected: v.builds[it.name] === b.target })));
+      pick.addEventListener('change', () => { if (pick.value) v.builds[it.name] = Number(pick.value); else delete v.builds[it.name]; renderPacks(); });
+      item.append(h('div', { class: 'pack-date pack-build' }, h('label', { for: id, text: 'Build up over time?' }), pick));
+    }
     if (it.kind === 'todo' && it.askDate && v.ticked.has(k) && !exists) {
       const id = 'pack-date-' + v.pack.items.indexOf(it);
       const date = h('input', { type: 'date', id, 'data-date': it.name, value: v.dates[it.name] || '', min: today });
@@ -959,6 +992,7 @@ async function addPackNow() {
     // feature is switched off, each get their own plain line (review N1).
     + ((res.noRows || []).length ? hw` Not added, because none of its rows are on your board: ${res.noRows.join(', ')}.` : '')
     + (fun('routines') ? '' : routinesOffNote(res.routines.length))
+    + (res.rows.some(r => r.plan) ? ` Building up: ${res.rows.filter(r => r.plan).map(r => `${r.name} to ${r.plan.target}`).join(', ')}, one small step at a time.` : '')
     + (added ? ' Change or remove any of them whenever you like.' : '');
   announce(ui.notice);
   // Land at the top of the tab that holds what was added: habits and routines, or tasks.
@@ -1116,8 +1150,9 @@ function renderHead(showSetup) {
       sub = `${n} ${CLASSIC ? (n === 1 ? 'row' : 'rows') : (n === 1 ? 'habit' : 'habits')} in ${groups.length} ${groups.length === 1 ? 'group' : 'groups'}`;
     } else {
       const today = localDate(t, state.zone), week = ui.reviewWeek || weekStartOf(today);
-      title = week === weekStartOf(today) ? 'Your week' : 'An earlier week';
-      sub = `${dateLabel(week, state.zone)} – ${dateLabel(addDays(week, 6), state.zone)}`;
+      title = CLASSIC ? (week === weekStartOf(today) ? 'Your week' : 'An earlier week') : 'Progress';
+      // The week's dates show once, with the Earlier / Later buttons.
+      sub = CLASSIC ? `${dateLabel(week, state.zone)} – ${dateLabel(addDays(week, 6), state.zone)}` : '';
     }
   }
   $('app-title').textContent = title;
@@ -1440,26 +1475,104 @@ function pictureCanvas(pic, filled, cell) {
   return c;
 }
 
+const PICTURE_KEYS = PICTURES.map(p => p.key);
+/** The picture in slot `slot`: the one the person chose for it, or the next in the usual order. */
+const picFor = slot => PICTURES[pictureIndex(slot, PICTURE_KEYS, settingsOf().pictures)];
+
 function pictureBlock(full) {
   const p = pictureProgress(full.beads, PICTURES.length, PICTURE_SIZE * PICTURE_SIZE);
-  const pic = PICTURES[p.index];
+  const pic = picFor(p.finished);
   const total = PICTURE_SIZE * PICTURE_SIZE;
   const big = pictureCanvas(pic, p.filled, 18);
   big.className = 'picture-canvas'; big.setAttribute('role', 'img');
   big.setAttribute('aria-label', gw`Bead picture, ${pic.name}: ${p.filled} of ${total} beads placed`);
   const done = [];
   for (let k = Math.max(0, p.finished - 12); k < p.finished; k++) {
-    const d = PICTURES[k % PICTURES.length];
+    const d = picFor(k);
     const t = pictureCanvas(d, total, 4);
     t.className = 'picture-thumb'; t.setAttribute('role', 'img'); t.setAttribute('aria-label', `Finished: ${d.name}`); t.title = d.name;
-    done.push(t);
+    // A finished picture opens large, with Share.
+    done.push(CLASSIC ? t : h('button', { class: 'picture-open', type: 'button', 'data-slot': String(k), 'aria-label': `Open finished picture: ${d.name}`, onclick: () => openPicture({ slot: k }) }, t));
   }
   return h('section', { class: 'reward-block', id: 'picture', 'data-picture': pic.key, 'data-filled': String(p.filled), 'data-finished': String(p.finished) },
     h('h3', { text: gw`Bead picture: ${p.filled ? pic.name : 'a surprise'}` }),
     big,
     h('p', { id: 'picture-text', text: gw`${p.filled} of ${total} beads placed. Every bead you earn fills one square.` }),
-    p.finished ? h('p', { class: 'muted small', id: 'picture-done', text: `${p.finished} finished ${p.finished === 1 ? 'picture' : 'pictures'}` }) : null,
+    CLASSIC ? null : h('div', { class: 'row-actions' }, h('button', { class: 'btn btn-light', type: 'button', id: 'picture-choose', text: 'Choose a picture', onclick: () => openPicture({ choose: true }) })),
+    p.finished ? h('p', { class: 'muted small', id: 'picture-done', text: `${p.finished} finished ${p.finished === 1 ? 'picture' : 'pictures'}` + (CLASSIC ? '' : ' · tap one to see it') }) : null,
     done.length ? h('div', { class: 'picture-gallery', id: 'picture-gallery' }, done) : null);
+}
+
+// ---------- a finished picture, large; and choosing the picture being filled ----------
+// ui.pic = { slot?: a finished picture to show, fresh?: it was finished just now, choose?: show the chooser }
+function openPicture(what) {
+  ui.pic = what;
+  renderPicture();
+  if (!$('picture-view').open) $('picture-view').showModal();
+}
+
+function renderPicture() {
+  const v = ui.pic;
+  if (!v) return;
+  const total = PICTURE_SIZE * PICTURE_SIZE;
+  const cur = pictureProgress(rewards.beads, PICTURES.length, total);
+  const parts = [];
+  if (v.slot !== undefined) {
+    const pic = picFor(v.slot);
+    $('picture-view-title').textContent = v.fresh ? `Picture finished: ${pic.name}!` : pic.name;
+    const big = pictureCanvas(pic, total, 20);
+    big.className = 'picture-canvas picture-large'; big.setAttribute('role', 'img'); big.setAttribute('aria-label', `Finished picture: ${pic.name}`);
+    parts.push(big,
+      h('p', { id: 'picture-view-text', text: gw`Made of ${total} beads, one for each one you earned.` }),
+      h('div', { class: 'row-actions' }, h('button', { class: 'btn', type: 'button', id: 'picture-share', text: 'Share this picture', onclick: () => sharePicture(pic) })),
+      h('p', { class: 'note small', id: 'picture-share-msg', role: 'status' }));
+  } else $('picture-view-title').textContent = 'Choose a picture';
+  if (v.choose || v.fresh) {
+    const chosen = (settingsOf().pictures || {})[cur.finished];
+    const option = (key, label, canvas) => h('button', { class: 'picture-option', type: 'button', 'data-pick': key || 'surprise', 'aria-pressed': String((chosen || null) === key && (key !== null || !PICTURE_KEYS.includes(chosen))),
+      onclick: () => choosePicture(cur.finished, key) }, canvas, h('span', { text: label }));
+    const mystery = h('span', { class: 'picture-mystery', 'aria-hidden': 'true', text: '?' });
+    parts.push(
+      h('h3', { id: 'picture-next-title', text: v.fresh ? 'Pick your next picture' : cur.filled ? 'The picture you are filling' : 'Your next picture' }),
+      h('p', { class: 'muted small', text: gw('Every bead you earn fills one square. You can change the picture at any time; your beads stay.') }),
+      h('div', { class: 'picture-options', id: 'picture-options' },
+        option(null, 'Surprise me', mystery),
+        ...PICTURES.map(p => { const t = pictureCanvas(p, total, 4); t.className = 'picture-thumb'; t.setAttribute('aria-hidden', 'true'); return option(p.key, p.name, t); })));
+  }
+  $('picture-view-body').replaceChildren(...parts);
+}
+
+async function choosePicture(slot, key) {
+  const pictures = { ...(settingsOf().pictures || {}) };
+  if (key) pictures[slot] = key; else delete pictures[slot];
+  // Only the last few choices are kept; older finished pictures keep showing through the gallery's 12.
+  for (const k of Object.keys(pictures)) if (Number(k) < slot - 12) delete pictures[k];
+  if ((await guarded(null, () => store.setKv('settings', { ...settingsOf(), pictures }).then(() => true))) === undefined) return;
+  await reload();
+  renderPicture();
+  announce(key ? `Picture chosen: ${PICTURES.find(p => p.key === key).name}.` : 'A surprise picture it is.');
+}
+
+async function sharePicture(pic) {
+  const c = document.createElement('canvas');
+  c.width = 1080; c.height = 1240;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f6f1e8'; g.fillRect(0, 0, 1080, 1240);
+  g.drawImage(pictureCanvas(pic, PICTURE_SIZE * PICTURE_SIZE, 60), 60, 60);
+  g.fillStyle = '#1d1d1b'; g.font = 'bold 56px system-ui, sans-serif'; g.fillText(pic.name, 60, 1120);
+  g.fillStyle = '#5d5850'; g.font = '36px system-ui, sans-serif'; g.fillText(gw`A bead picture from ${APP_TITLE}`, 60, 1180);
+  const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+  const name = `picture-${pic.key}.png`;
+  const file = new File([blob], name, { type: 'image/png' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] }) && !window.__bbNoShare) { await navigator.share({ files: [file], title: pic.name }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const url = URL.createObjectURL(blob);
+  const a = h('a', { href: url, download: name, hidden: true });
+  document.body.append(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 4000);
+  const msg = $('picture-share-msg');
+  if (msg) msg.textContent = 'Picture saved as an image.';
 }
 
 function renderRewards() {
@@ -1508,9 +1621,22 @@ function renderRewards() {
     box.append(h('section', { class: 'reward-block', id: 'badges' },
       h('h3', { text: `Badges · ${full.badges.filter(b => b.earned).length} of ${full.badges.length}` }),
       h('div', { class: 'badges' }, full.badges.map(b => h('div', { class: 'badge ' + (b.earned ? 'earned' : 'locked'), 'data-badge': b.key, 'data-earned': String(b.earned) },
-        isCozy() ? h('img', { class: 'badge-art', src: `art/badge-${b.earned ? b.key : 'locked'}.webp`, alt: '', width: '128', height: '128' }) : null,
+        isCozy() ? (b.earned && DRAWN_BADGES[b.key] ? drawnBadge(b.key) : h('img', { class: 'badge-art', src: `art/badge-${b.earned ? b.key : 'locked'}.webp`, alt: '', width: '128', height: '128' })) : null,
         h('strong', { text: (b.earned ? '★ ' : '☆ ') + b.name }), h('small', { text: b.desc }))))));
   }
+}
+
+// Badges without painted art yet are drawn in code, in the same round medallion style.
+const DRAWN_BADGES = {
+  // An arrow climbing three steps to a flag.
+  'target-1': '<path d="M38 86h16V72h16V58h16v28z" fill="#fff3c4"/><path d="M86 58V36" stroke="#fff3c4" stroke-width="4" stroke-linecap="round"/><path d="M86 36l16 6-16 7z" fill="#ff8fb4"/>',
+};
+function drawnBadge(key) {
+  const box = h('span', { class: 'badge-art badge-drawn', 'data-drawn': key, 'aria-hidden': 'true' });
+  box.innerHTML = '<svg viewBox="0 0 128 128" width="128" height="128"><defs><radialGradient id="bg-' + key + '" cx="50%" cy="38%" r="62%"><stop offset="0" stop-color="#9b6cf0"/><stop offset="1" stop-color="#4a2596"/></radialGradient></defs>'
+    + '<circle cx="64" cy="64" r="58" fill="#e9b949"/><circle cx="64" cy="64" r="52" fill="#b9812a"/><circle cx="64" cy="64" r="48" fill="url(#bg-' + key + ')"/>'
+    + DRAWN_BADGES[key] + '<circle cx="48" cy="34" r="6" fill="#fff" opacity=".35"/></svg>';
+  return box;
 }
 
 async function chooseStyle(key) {
@@ -1947,6 +2073,12 @@ async function logAmount(st, amount, itemId) {
       const newStyles = rewards.styles.filter(s => s.unlocked && !before.rewards.styles.find(x => x.key === s.key && x.unlocked));
       if (fun('three') && rewards.three.complete && !before.rewards.three.complete) notes.push(bonusNote(rewards.three.ids.length));
       if (fun('jar') && rewards.jars > before.rewards.jars) notes.push(gw('Your bead jar is full! It moved to the shelf and a new jar started.'));
+      // A finished picture: said in the message, and shown large a moment later (when celebrations are on).
+      const cells = PICTURE_SIZE * PICTURE_SIZE, doneBefore = Math.floor(before.rewards.beads / cells), doneNow = Math.floor(rewards.beads / cells);
+      if (!CLASSIC && fun('jar') && doneNow > doneBefore) {
+        notes.push(`Picture finished: ${picFor(doneNow - 1).name}!`);
+        if (fun('celebrate')) setTimeout(() => { if (!document.querySelector('dialog[open]')) openPicture({ slot: doneNow - 1, fresh: true }); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 900);
+      }
       if (fun('styles')) for (const s of newStyles) notes.push(gw`New bead style unlocked: ${s.name}. ${CLASSIC ? 'Pick it in Review' : 'See it in Progress, under Gem styles'}.`);
       if (fun('badges')) for (const b of newBadges) notes.push(`New badge: ${b.name}${/[!?.]$/.test(b.name) ? '' : '!'}`);
     }
@@ -2755,6 +2887,8 @@ async function main() {
   $('editor-cancel').addEventListener('click', () => $('editor').close());
   $('picker-cancel').addEventListener('click', () => $('picker').close());
   $('plan-close').addEventListener('click', () => $('plan').close());
+  $('picture-view-close').addEventListener('click', () => $('picture-view').close());
+  $('picture-view').addEventListener('close', () => { ui.pic = null; $('picture-view-body').replaceChildren(); });
   $('plan-save').addEventListener('click', savePlan);
   $('history-close').addEventListener('click', () => $('history').close());
   $('archived-toggle').addEventListener('click', () => { ui.archivedOpen = !ui.archivedOpen; render(); });
@@ -2817,7 +2951,7 @@ async function main() {
   }
   // A task someone sent: ask before adding (never automatic).
   checkIncoming(location.hash, true);
-  window.__bb = { store, reload, state: () => state, states: () => states, rewards: () => rewards, ui, version: APP_VERSION, channel: CHANNEL, db: DB_NAME };
+  window.__bb = { store, reload, openPicture, state: () => state, states: () => states, rewards: () => rewards, ui, version: APP_VERSION, channel: CHANNEL, db: DB_NAME };
   document.documentElement.dataset.ready = 'true';
   registerWorker();
 }

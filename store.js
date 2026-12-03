@@ -11,7 +11,7 @@ import { DB_NAME } from './channel.js';
 import { onBoard } from './packs.js';
 import { moveToTomorrow, undoMove, nextOccurrence, nextOccurrenceId, validateShowDays, validateRepeat } from './todos.js';
 import { deviceZone, isValidZone, localDate, periodAt, dateLabel, WEEK_START, startOfDate } from './calendar.js';
-import { planTakes, validatePlan, planDecision, ruleForGoal, PLAN_NEED, PLAN_OF } from './plan.js';
+import { planTakes, validatePlan, planDecision, ruleForGoal, newPlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { validateRoutines, MAX_NOTE } from './extras.js';
 
 // The database name comes from the channel: the real app's name never changes; the preview
@@ -252,6 +252,14 @@ class Store {
       if (have.rows.has(key(meta.name))) { out.skipped.push(meta.name); continue; }
       const row = { id: newId(), ...meta, order: ++order, archived: false,
         revisions: [{ revision: 1, rule, startedAt: iso, effectiveFrom: ruleStart(rule, now, zone) }], createdAt: iso, updatedAt: iso };
+      if (w.plan !== undefined && w.plan !== null) {
+        // A build-up plan chosen in the pack starts today: today counts as decided, as for any new plan.
+        const goal = goalOf(rule);
+        const plan = { ...newPlan(goal, { target: w.plan }), decided: periodAt(rule.period, Math.max(now, row.revisions[0].effectiveFrom), zone, 1).key };
+        const bad = planTakes(row, rule) ? validatePlan(plan, goal) : ['A build-up plan needs a habit counted in amounts, every day or every week.'];
+        if (bad.length) return abort(fail('invalid', bad.join(' ')));
+        row.plan = plan;
+      }
       rowsStore.put(row);
       have.rows.set(key(meta.name), row.id);
       out.rows.push(row);

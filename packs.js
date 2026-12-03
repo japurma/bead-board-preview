@@ -27,10 +27,11 @@ export const DEFAULT_LEVEL = 'starting';
 
 export const PACKS = [
   { key: 'stronger', name: 'Get stronger', about: 'Five basic moves, a little each day. Pick a level; change any number later.', levels: true, items: [
-    workout('Push-ups', 'Upper body', { starting: rule(2, 5, 'reps'), some: rule(5, 5, 'reps'), strong: rule(10, 5, 'reps') }),
-    workout('Pull-ups', 'Upper body', { starting: rule(3, 1, 'reps'), some: rule(5, 2, 'reps'), strong: rule(5, 4, 'reps') }),
-    workout('Squats', 'Lower body', { starting: rule(2, 10, 'reps'), some: rule(4, 10, 'reps'), strong: rule(6, 10, 'reps') }),
-    workout('Plank (30-second hold)', 'Core', { starting: rule(1, 1, 'times'), some: rule(3, 1, 'times'), strong: rule(5, 1, 'times') }),
+    // `build` lists the targets a build-up plan can grow the goal to (offered, never ticked for you).
+    { ...workout('Push-ups', 'Upper body', { starting: rule(2, 5, 'reps'), some: rule(5, 5, 'reps'), strong: rule(10, 5, 'reps') }), build: [{ target: 50 }, { target: 100 }] },
+    { ...workout('Pull-ups', 'Upper body', { starting: rule(3, 1, 'reps'), some: rule(5, 2, 'reps'), strong: rule(5, 4, 'reps') }), build: [{ target: 10 }, { target: 20 }] },
+    { ...workout('Squats', 'Lower body', { starting: rule(2, 10, 'reps'), some: rule(4, 10, 'reps'), strong: rule(6, 10, 'reps') }), build: [{ target: 100 }] },
+    { ...workout('Plank (30-second hold)', 'Core', { starting: rule(1, 1, 'times'), some: rule(3, 1, 'times'), strong: rule(5, 1, 'times') }), build: [{ target: 4, label: '2 minutes a day (4 holds)' }, { target: 6, label: '3 minutes a day (6 holds)' }] },
     workout('Lunges', 'Lower body', { starting: rule(2, 5, 'reps-per-side'), some: rule(3, 8, 'reps-per-side'), strong: rule(4, 10, 'reps-per-side') }),
     routine('Strength', ['Squats', 'Push-ups', 'Lunges', 'Pull-ups', 'Plank (30-second hold)']),
   ] },
@@ -111,6 +112,13 @@ export const PACKS = [
   ] },
 ];
 
+/** The build-up targets an item offers at a level: only those above its starting goal. Each has a plain label. */
+export function buildChoices(item, level = DEFAULT_LEVEL) {
+  if (item.kind !== 'row' || !Array.isArray(item.build)) return [];
+  const r = itemRule(item, level);
+  return item.build.filter(b => b.target > goalOf(r)).map(b => ({ target: b.target, label: b.label || `${b.target} ${unitWord(r.unit, b.target)} a day` }));
+}
+
 /** The rule an item uses at a level (items without levels ignore it). */
 export function itemRule(item, level = DEFAULT_LEVEL) {
   if (item.kind !== 'row') return null;
@@ -153,6 +161,7 @@ export function checkPacks(packs = PACKS) {
         }
         for (const x of validateRowMeta(it)) problems.push(`${where}: ${x}`);
         if (it.instead !== undefined && !(Array.isArray(it.instead) && it.instead.length && it.instead.every(n => typeof n === 'string' && n))) problems.push(`${where}: instead`);
+        if (it.build !== undefined && !(Array.isArray(it.build) && it.build.length && it.build.every(b => Number.isInteger(b.target) && b.target > goalOf(itemRule(it, DEFAULT_LEVEL)) && b.target <= 100000))) problems.push(`${where}: build targets`);
       } else if (it.kind === 'todo') {
         if (!it.name.trim() || it.name.length > MAX_TODO_TITLE) problems.push(`${where}: title`);
         if (!it.repeat || validateRepeat(it.repeat).length) problems.push(`${where}: repeat`);
@@ -200,10 +209,12 @@ export function routinesOffNote(count) {
  * `ticked` is a set of item names per kind ("row:Push-ups"); `dates` maps a to-do name to a
  * chosen date. Items already on the board are left out here; the store checks again as it saves.
  */
-export function packSelection(pack, level, ticked, dates, have) {
+export function packSelection(pack, level, ticked, dates, have, builds = {}) {
   const want = it => ticked.has(`${it.kind}:${it.name}`) && !isOnBoard(it, have);
+  // A build-up target is added only when it is one the item offers at this level.
+  const plan = it => (buildChoices(it, level).some(b => b.target === builds[it.name]) ? { plan: builds[it.name] } : {});
   return {
-    rows: pack.items.filter(it => it.kind === 'row' && want(it)).map(it => ({ name: it.name, category: it.category, subgroup: it.subgroup || null, rule: itemRule(it, level) })),
+    rows: pack.items.filter(it => it.kind === 'row' && want(it)).map(it => ({ name: it.name, category: it.category, subgroup: it.subgroup || null, rule: itemRule(it, level), ...plan(it) })),
     // A visit (dentist, haircut) is added once its next date is picked: without one it would sit in
     // today's list and look due now. Home jobs may stay undated.
     todos: pack.items.filter(it => it.kind === 'todo' && want(it) && (!it.needDate || (dates && dates[it.name]))).map(it => ({ name: it.name, repeat: { ...it.repeat }, due: dates && dates[it.name] ? { date: dates[it.name], time: null } : null })),
