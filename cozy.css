@@ -615,3 +615,19 @@
 .time-later > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; }
 .time-later[open] > summary { margin-bottom: 6px; }
 [data-time-group] input[type="text"] { width: 100%; box-sizing: border-box; }
+/* ---------- the compact All list: one line per habit; the name opens the full card ---------- */
+.line-switch { display: flex; justify-content: flex-end; margin: 0 0 8px; }
+.line-switch .btn { min-height: 44px; font-size: .95rem; padding: 6px 14px; }
+.line-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.row-line { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 6px 8px 6px 14px; border-radius: 16px; background: var(--card, #fff); border: 2px solid var(--line); }
+.row-line .line-name { flex: 1 1 auto; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 8px; background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.row-line .line-title { flex: 1 1 auto; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-line .beads-small { flex: 0 1 auto; flex-wrap: nowrap; overflow: hidden; padding: 3px 6px; }
+.row-line .beads-small .bead { width: 14px; height: 14px; flex: 0 0 auto; }
+.row-line .line-count { flex: 0 0 auto; font-variant-numeric: tabular-nums; font-weight: 700; }
+.row-line .line-count.done { color: var(--ok, #2e7d4f); }
+.row-line .line-log { flex: 0 0 auto; min-width: 48px; min-height: 48px; padding: 0; font-size: 1.4rem; font-weight: 800; border-radius: 14px; }
+.row-line .line-log.done { background: #dff3e6; color: #24613d; border-color: #9fd3b2; }
+.line-open .line-less { display: block; margin: 0 0 4px auto; min-height: 44px; }
+@media (max-width: 360px) { .row-line .beads-small { display: none; } }
+.row-line .line-title { min-width: 5.5em; }

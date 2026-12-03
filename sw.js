@@ -7,7 +7,7 @@
 // prefix, so a preview build cannot touch the real app's offline files (or the other way
 // round) even when both are served from the same web address.
 const CHANNEL = 'production';
-const VERSION = 'm4.6-2026-12-02.1';
+const VERSION = 'm4.7-2026-12-02.1';
 const PREFIX = CHANNEL === 'preview' ? 'gemlet-preview-' : 'bead-board-';
 const CACHE = PREFIX + VERSION;
 const SHELL = [

@@ -327,3 +327,11 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 /* R2e: time-of-day headings and the folded evening list */
 .time-head { margin: 12px 0 6px; font-size: 1rem; }
 .time-later > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+/* the compact All list */
+.line-switch { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.line-list { display: flex; flex-direction: column; gap: 6px; }
+.row-line { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 4px 8px; border: 1px solid #ccc; border-radius: 10px; }
+.row-line .line-name { flex: 1 1 auto; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 8px; background: none; border: 0; text-align: left; font: inherit; color: inherit; }
+.row-line .line-title { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.row-line .line-log { min-width: 48px; min-height: 48px; font-size: 1.3rem; }
+.line-open .line-less { display: block; margin-left: auto; min-height: 44px; }

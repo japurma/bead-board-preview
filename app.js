@@ -29,7 +29,7 @@ import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
 import { FIRST_PICTURE } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 
-export const APP_VERSION = 'm4.6-2026-12-02.1';
+export const APP_VERSION = 'm4.7-2026-12-02.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -2066,6 +2066,12 @@ function renderBoard() {
   if (!groups.length && state.kv.setupDone && !state.rows.some(r => r.todo && !r.archived)) {
     board.append(h('p', { class: 'muted', text: CLASSIC ? hw('No active rows. Tap “Add row” to add one.') : 'No habits yet. Tap “+ Add” to add one.' }));
   }
+  // The compact list: one line per habit, chosen with a switch at the top of All (new look only).
+  const compact = !CLASSIC && settingsOf().compactAll === true;
+  if (!CLASSIC && groups.length) {
+    board.append(h('div', { class: 'line-switch' }, h('button', { class: 'btn btn-light btn-small', type: 'button', id: 'all-compact', 'aria-pressed': String(compact),
+      text: compact ? 'Show full cards' : 'Show as a short list', onclick: () => saveCompactAll(!compact) })));
+  }
   groups.forEach((g, gi) => {
     // A group of the user's own folds open and shut under its own key, apart from the categories.
     const key = g.custom ? 'group:' + g.category.toLowerCase() : g.category;
@@ -2075,16 +2081,50 @@ function renderBoard() {
       class: 'group-toggle', type: 'button', 'aria-expanded': String(isOpen), 'aria-controls': listId,
       'data-category': g.custom ? null : g.category, 'data-group': g.custom ? g.category : null, onclick: () => toggleCategory(key),
     }, h('span', { text: g.category }));
-    const body = h('div', { id: listId, hidden: !isOpen });
+    const body = h('div', { id: listId, hidden: !isOpen, class: compact ? 'line-list' : null });
     for (const sg of g.subgroups) {
       if (!g.custom && g.category === 'Workouts') body.append(h('h3', { text: sg.subgroup || 'Other' }));
-      for (const row of sg.rows) body.append(rowCard(stateOf(row.id), sg.rows));
+      for (const row of sg.rows) body.append(compact ? rowLine(stateOf(row.id), sg.rows) : rowCard(stateOf(row.id), sg.rows));
     }
     board.append(h('section', { class: 'category', 'data-category': g.custom ? null : g.category, 'data-group': g.custom ? g.category : null }, toggle, body));
   });
   // Tasks live on the Tasks tab only; the earlier Board listed them too.
   const todos = CLASSIC ? boardTodos() : null;
   if (todos) board.append(todos);
+}
+
+/**
+ * A habit in the compact All list: name, small gems and "3/5", and one log button. Tapping the
+ * name opens the full card in its place (with More, Other amount and the rest); "Show less" closes it.
+ */
+function rowLine(st, peers) {
+  const { row } = st;
+  if (ui.openLine === row.id) {
+    return h('div', { class: 'line-open', 'data-line-open': row.id },
+      h('button', { class: 'link-btn line-less', type: 'button', 'data-action': 'line-less', text: 'Show less', 'aria-label': `Show less of ${row.name}`,
+        onclick: () => { ui.openLine = null; render(); } }),
+      rowCard(st, peers));
+  }
+  const goal = st.goal, total = st.total;
+  const done = st.reached;
+  const sign = done ? '✓' : st.items ? '✓' : '+';
+  const label = done ? `${row.name}: goal reached` : st.ready ? `${row.name}: ${st.items ? `tick ${st.nextItem.name}` : presetLabel(st.preset, st.rule.unit)}` : `${row.name}: not ready now`;
+  return h('div', { class: 'row-line', 'data-row': row.id, 'data-name': row.name, 'data-status': st.status, 'data-line': 'true' },
+    h('button', { class: 'line-name', type: 'button', 'data-action': 'line-open', 'aria-expanded': 'false', 'aria-label': `Open ${row.name}`,
+      onclick: () => { ui.openLine = row.id; render(); } },
+      h('span', { class: 'line-title', text: row.name }),
+      // Small gems only for short goals (up to 5): a long row of them would crowd out the name; the count says the rest.
+      st.fills.length <= 5 ? h('span', { class: 'beads beads-small', 'aria-hidden': 'true' }, st.fills.map(f => h('span', { class: 'bead', style: `--fill:${f.toFixed(4)}`, 'data-fill': f.toFixed(4) }))) : null,
+      h('span', { class: 'line-count' + (done ? ' done' : ''), text: `${total}/${goal}` })),
+    h('button', { class: 'btn line-log' + (done ? ' done' : ''), type: 'button', 'data-action': 'preset', disabled: !st.ready, 'aria-label': label, text: sign,
+      onclick: () => (st.items ? logAmount(st, 1, st.nextItem.id) : logAmount(st, st.preset)) }));
+}
+
+async function saveCompactAll(on) {
+  const settings = { ...(state.kv.settings || {}), compactAll: on };
+  if (!on) ui.openLine = null;
+  if ((await guarded(null, () => store.setKv('settings', settings).then(() => true))) === undefined) return;
+  await reload();
 }
 
 function rowCard(st, peers) {
