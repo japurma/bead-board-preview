@@ -74,7 +74,22 @@
 :root[data-look][data-skin="tide"] .gem-chip:focus-visible { outline: 3px solid var(--warm); outline-offset: 2px; }
 .gem-chip-icon { display: block; width: 18px; height: 16px; clip-path: var(--stone);
   background: linear-gradient(135deg, #ffd3b2 0 35%, #ed947d 35% 70%, #c96163 70%); }
-@media (max-width: 389px) { .gem-chip-word { display: none; } }
+/* The heading on one line: title, bonus circle, chip and + Add; the date line under it (PM, m4.9 notes). */
+:root[data-look][data-skin="tide"] .top { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; column-gap: 8px; row-gap: 0; align-items: center; padding: 10px 2px 8px; }
+:root[data-look][data-skin="tide"] .head-text { display: contents; }
+:root[data-look][data-skin="tide"] #app-title { grid-row: 1; grid-column: 1; font-size: 1.6rem; min-width: 0; }
+:root[data-look][data-skin="tide"] #head-sub { grid-row: 2; grid-column: 1 / -1; margin: 0; }
+:root[data-look][data-skin="tide"] #moon, :root[data-look][data-skin="tide"] #gem-chip, :root[data-look][data-skin="tide"] #add-row { grid-row: 1; }
+:root[data-look][data-skin="tide"] .moon:not([hidden]) { width: 44px; height: 44px; font-size: .64rem; }
+:root[data-look][data-skin="tide"] #add-row { padding: 6px 12px; }
+:root[data-look][data-skin="tide"] .gem-chip:not([hidden]) { padding: 0 12px 0 9px; }
+@media (max-width: 429px) { .gem-chip-word { display: none; } }
+/* Narrow phones: the chip and + Add share one compact second line. */
+@media (max-width: 379px) {
+  :root[data-look][data-skin="tide"] .top { grid-template-columns: minmax(0, 1fr) auto; }
+  :root[data-look][data-skin="tide"] #gem-chip { grid-row: 3; grid-column: 1; justify-self: start; margin-top: 6px; }
+  :root[data-look][data-skin="tide"] #add-row { grid-row: 3; grid-column: 2; margin-top: 6px; }
+}
 @media (prefers-reduced-motion: no-preference) {
   :root[data-look][data-skin="tide"] .gem-chip.jar-bump .gem-chip-icon { animation: jar-bump .4s ease; }
 }
@@ -146,6 +161,8 @@
 :root[data-look][data-skin="tide"][data-mode="light"] .room { background: #cfe6dc; }
 .tide-cove-wrap { position: absolute; inset: 0; }
 .tide-cove-wrap svg { display: block; width: 100%; height: 100%; }
+/* The painted cove sits over the drawn one; if it cannot load it is removed and the drawing shows. */
+.tide-cove-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 :root[data-look][data-skin="tide"] .room-shelf { display: none; }
 :root[data-look][data-skin="tide"] .jar-art { left: 54%; bottom: 7%; width: 34%; }
 :root[data-look][data-skin="tide"] .room-jars { bottom: 6%; left: 2%; right: 2%; }

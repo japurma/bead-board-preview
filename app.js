@@ -30,7 +30,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.9-2026-12-03.1';
+export const APP_VERSION = 'm4.9-2026-12-03.2';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -336,7 +336,7 @@ function renderFocus() {
     // A board with only to-dos gets no talk about rows.
     // In the compact look, "nothing left to do" gets its own small picture.
     if (isCozy() && hasRows && o.filter === 'ready' && states.some(s => !s.row.archived && !s.row.todo && s.reached)) {
-      box.append(h('div', { class: 'alldone', id: 'alldone' }, h('img', { src: 'art/empty-alldone.webp', alt: '', width: '360', height: '270' }), h('p', { class: 'empty', text: 'Everything ready is done for now.' })));
+      box.append(h('div', { class: 'alldone', id: 'alldone' }, (isTide() ? tideArt('empty-alldone.webp', 'art/empty-alldone.webp', { alt: '', width: '360', height: '270' }) : h('img', { src: 'art/empty-alldone.webp', alt: '', width: '360', height: '270' })), h('p', { class: 'empty', text: 'Everything ready is done for now.' })));
     } else if (hasRows || !state.rows.some(r => r.todo && !r.archived) || !CLASSIC) box.append(h('p', { class: 'muted empty', text: hasRows ? msg : CLASSIC ? hw('No active rows. Tap “Add row” to add one.') : 'No habits yet. Tap “+ Add” to add one.' }));
     if (o.filter === 'ready') {
       const next = states.filter(s => !s.row.archived && !s.row.todo && !s.reached && s.waitUntil).sort((a, b) => a.waitUntil - b.waitUntil)[0];
@@ -1180,7 +1180,9 @@ async function switchLookOnce() {
   if (s[LOOK_SWITCH] && s[TIDE_SWITCH]) return;
   const hadBoard = state.rows.length > 0 || !!state.kv.setupDone;
   try { await store.setKv('settings', { ...s, look: 'tide', [LOOK_SWITCH]: s[LOOK_SWITCH] || 1, [TIDE_SWITCH]: 1 }); } catch { return; }   // tried again next time
-  if (hadBoard) ui.notice = 'You’re on the new Tidepool look. You can change it in Settings.';
+  // One message per open (PM, 2026-12-03): with the look note, the hello card (welcome back, Monday recap) waits for the next open.
+  // The recap is marked seen only when it is shown, so it still shows once.
+  if (hadBoard) { ui.notice = 'You’re on the new Tidepool look. You can change it in Settings.'; ui.helloReady = true; ui.hello = null; }
   await reload();
 }
 
@@ -1233,6 +1235,9 @@ function go(view, pane) {
 function prepareHello() {
   if (CLASSIC || ui.helloReady || !state.kv.setupDone) return;
   ui.helloReady = true;
+  // One message per open: an open that will show the Tidepool look note (switchLookOnce) shows no hello card.
+  // Nothing is marked seen, so the card shows on the next open.
+  if (!settingsOf()[TIDE_SWITCH]) return;
   const today = todayKey();
   if (!state.rows.some(r => !r.archived && !r.todo)) return;
   const hello = {};
@@ -1675,18 +1680,35 @@ function jarArt(count) {
   }
   const tide = isTide();
   return h('div', { class: 'jar-art', role: 'img', 'aria-label': `${count} of ${JAR_SIZE} in this jar` },
-    h('img', { class: 'jar-layer', src: tide ? TIDE_JAR.back : 'art/jar-back.webp', alt: '', width: '300', height: '360' }), gems,
-    h('img', { class: 'jar-layer', src: tide ? TIDE_JAR.front : 'art/jar-front.webp', alt: '', width: '300', height: '360' }));
+    tide ? tideArt('jar-back.webp', TIDE_JAR.back, { class: 'jar-layer', alt: '', width: '300', height: '360' }) : h('img', { class: 'jar-layer', src: 'art/jar-back.webp', alt: '', width: '300', height: '360' }), gems,
+    tide ? tideArt('jar-front.webp', TIDE_JAR.front, { class: 'jar-layer', alt: '', width: '300', height: '360' }) : h('img', { class: 'jar-layer', src: 'art/jar-front.webp', alt: '', width: '300', height: '360' }));
 }
 
 /** The room: the jar on its shelf, with up to six finished jars beside it. */
 const TIDE_JAR = { back: jarBack(), front: jarFront() };
+// Painted Tidepool art (Art_Tidepool, 2026-12-03, made smaller by tools/make-tide-art.cjs). Each picture
+// falls back to its code drawing (tide.js) when its file cannot be loaded; the cove's painting simply
+// goes away and leaves the drawn cove under it.
+const TIDE_ART = 'art/tide/';
+function artFallback(e) {
+  const i = e.currentTarget, f = i.dataset.fallback;
+  if (f === '') i.remove();
+  else if (f && i.getAttribute('src') !== f) i.src = f;
+}
+const tideArt = (file, fallback, attrs) => h('img', { ...attrs, src: TIDE_ART + file, 'data-fallback': fallback, onerror: artFallback });
+const momentFile = key => `moment-${key.replace(/-1$/, '')}.webp`;
 function jarRoom(full) {
   const tide = isTide();
-  const small = i => h('img', { class: 'jar-small', src: tide ? smallJar(i) : `art/jar-small-${GEM_SET[i % GEM_SET.length]}.webp`, alt: '', width: '90', height: '120', 'data-jar': String(i + 1) });
-  // Tidepool: the room is a cove, drawn in code, with the jar standing on the beach.
+  const small = i => (tide ? tideArt(`jar-small-${(i % 6) + 1}.webp`, smallJar(i), { class: 'jar-small', alt: '', width: '90', height: '120', 'data-jar': String(i + 1) })
+    : h('img', { class: 'jar-small', src: `art/jar-small-${GEM_SET[i % GEM_SET.length]}.webp`, alt: '', width: '90', height: '120', 'data-jar': String(i + 1) }));
+  // Tidepool: the room is a cove with the jar standing on the beach: the painting over the cove drawn in code.
+  // Day and dusk are two separate paintings, swapped (never animated between) when the mode changes.
+  const dusk = document.documentElement.dataset.mode === 'dark';
   const cove = tide ? h('div', { class: 'tide-cove-wrap', 'aria-hidden': 'true' }) : null;
-  if (cove) cove.innerHTML = coveSvg(document.documentElement.dataset.mode === 'dark');
+  if (cove) {
+    cove.innerHTML = coveSvg(dusk);
+    cove.append(tideArt(dusk ? 'cove-dusk.webp' : 'cove-day.webp', '', { class: 'tide-cove-art', alt: '', width: '1200', height: '880', 'data-mode': dusk ? 'dark' : 'light' }));
+  }
   const shown = Math.min(full.jars, 6);
   const left = [], right = [];
   for (let i = 0; i < shown; i++) (i % 2 ? right : left).push(small(i));
@@ -1728,7 +1750,7 @@ function lanternRow(weeks) {
     const when = w.now ? 'This week' : `Week of ${dateLabel(w.week, state.zone).replace(/^\w+, /, '')}`;
     const said = kind === 'lit' ? 'on track' : kind === 'rest' ? 'a rest week' : w.now ? 'still open' : 'a quiet week';
     return h('figure', { class: 'lantern', 'data-kind': kind, 'data-week': w.week },
-      h('img', { src: `art/lantern-${kind}.webp`, alt: `${when}: ${said}`, width: '80', height: '104' }),
+      isTide() ? tideArt(`lantern-${kind}.webp`, `art/lantern-${kind}.webp`, { alt: `${when}: ${said}`, width: '80', height: '104' }) : h('img', { src: `art/lantern-${kind}.webp`, alt: `${when}: ${said}`, width: '80', height: '104' }),
       h('figcaption', { text: w.now ? 'Now' : dateLabel(w.week, state.zone).replace(/^\w+, /, '') }));
   }));
 }
@@ -1918,7 +1940,8 @@ function renderRewards() {
     box.append(h('section', { class: 'reward-block', id: 'badges' },
       h('h3', { text: `Badges · ${full.badges.filter(b => b.earned).length} of ${full.badges.length}` }),
       h('div', { class: 'badges' }, full.badges.map(b => h('div', { class: 'badge ' + (b.earned ? 'earned' : 'locked'), 'data-badge': b.key, 'data-earned': String(b.earned) },
-        isCozy() ? (b.earned && DRAWN_BADGES[b.key] ? drawnBadge(b.key) : h('img', { class: 'badge-art', src: `art/badge-${b.earned ? b.key : 'locked'}.webp`, alt: '', width: '128', height: '128' })) : null,
+        isTide() ? tideArt(`badge-${b.earned ? b.key : 'locked'}.webp`, `art/badge-${b.earned ? b.key : 'locked'}.webp`, { class: 'badge-art', alt: '', width: '128', height: '128' })
+          : isCozy() ? (b.earned && DRAWN_BADGES[b.key] ? drawnBadge(b.key) : h('img', { class: 'badge-art', src: `art/badge-${b.earned ? b.key : 'locked'}.webp`, alt: '', width: '128', height: '128' })) : null,
         h('strong', { text: (b.earned ? '★ ' : '☆ ') + b.name }), h('small', { text: b.desc }))))));
   }
 }
@@ -2064,7 +2087,9 @@ async function milestone(keys) {
   } catch { return false; }
   if (!key) return false;
   ui.momentShown = true;
-  $('moment-art').src = isTide() ? celebrationArt(key) : `art/badge-${key}.webp`;
+  // Tidepool: the painted picture, with the drawn one as its fallback (see artFallback).
+  if (isTide()) { $('moment-art').dataset.fallback = celebrationArt(key); $('moment-art').src = TIDE_ART + momentFile(key); }
+  else { delete $('moment-art').dataset.fallback; $('moment-art').src = `art/badge-${key}.webp`; }
   $('moment-text').textContent = MOMENTS[key];
   $('moment').dataset.moment = key;
   $('moment').hidden = false;
@@ -2084,7 +2109,8 @@ async function milestone(keys) {
 const FLASH_MS = 1500;
 function flash(kind, text) {
   if (CLASSIC || !isTide() || !loud() || !$('moment').hidden || document.querySelector('dialog[open]')) return false;
-  $('moment-art').src = celebrationArt(kind);
+  $('moment-art').dataset.fallback = celebrationArt(kind);
+  $('moment-art').src = TIDE_ART + momentFile(kind);
   $('moment-text').textContent = text;
   $('moment').dataset.moment = 'flash-' + kind;
   $('moment').hidden = false;
@@ -3547,6 +3573,7 @@ async function main() {
   $('tab-settings').addEventListener('click', openSettings);
   document.documentElement.dataset.nav = CLASSIC ? 'classic' : 'tabs';
   $('moon').addEventListener('click', () => { if (!CLASSIC && !$('three').hidden) $('three').scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
+  $('moment-art').addEventListener('error', artFallback);
   $('gem-chip').addEventListener('click', () => { $('tab-review').click(); window.scrollTo({ top: 0, behavior: 'auto' }); });
   $('f-toggle').addEventListener('click', () => { ui.filtersOpen = !ui.filtersOpen; render(); });
   $('load-sample').addEventListener('click', loadSample);
