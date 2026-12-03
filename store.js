@@ -2,7 +2,7 @@
 // duplicate check, period/eligibility check, goal check and commit happen together, even
 // across tabs. Version 2 adds schedules; an M1 board is upgraded in place with nothing lost.
 import {
-  goalOf, normalizeRule, validateRule, validateRowMeta, sameRule, checkLogAmount, undoneIds, liveLogs, liveEntries, takesExtra, checkExtraAmount,
+  goalOf, normalizeRule, validateRule, validateRowMeta, rowMeta, sameRule, checkLogAmount, undoneIds, liveLogs, liveEntries, takesExtra, checkExtraAmount,
   rowState, revisionAt, ruleStart, unitWord, TODO_RULE, TODO_CATEGORY, MAX_TODO_TITLE, validateDue,
 } from './model.js';
 import { hw } from './words.js';
@@ -203,9 +203,9 @@ class Store {
   }
 
   /** Adds a new row. Returns the saved row. */
-  async addRow({ name, category, subgroup, rule: input }) {
+  async addRow({ name, category, subgroup, group, when, rule: input }) {
     const rule = normalizeRule(input);
-    const meta = { name: (name || '').trim(), category, subgroup: category === 'Workouts' ? (subgroup || null) : null };
+    const meta = rowMeta({ name, category, subgroup, group, when });
     const problems = [...validateRowMeta(meta), ...validateRule(rule)];
     if (problems.length) throw new Error(problems.join(' '));
     const t = this.db.transaction(['rows', 'kv'], 'readwrite');
@@ -246,7 +246,7 @@ class Store {
     const out = { rows: [], todos: [], routines: [], skipped: [], noRows: [] };
     for (const w of wantRows) {
       const rule = normalizeRule(w.rule);
-      const meta = { name: (w.name || '').trim(), category: w.category, subgroup: w.category === 'Workouts' ? (w.subgroup || null) : null };
+      const meta = rowMeta(w);
       const problems = [...validateRowMeta(meta), ...validateRule(rule)];
       if (problems.length) return abort(fail('invalid', problems.join(' ')));
       if (have.rows.has(key(meta.name))) { out.skipped.push(meta.name); continue; }
@@ -516,14 +516,15 @@ class Store {
    *  - a one-time row with logs: needs startFresh (closes the old attempt, history kept).
    * Earlier logs always keep the rule they were made under.
    */
-  async editRow(rowId, { name, category, subgroup, rule: input }, { startFresh = false } = {}) {
+  async editRow(rowId, { name, category, subgroup, group, when, rule: input }, { startFresh = false } = {}) {
     const rule = normalizeRule(input);
     const t = this.db.transaction(['rows', 'events', 'kv'], 'readwrite');
     const rowsStore = t.objectStore('rows');
     const row = await req(rowsStore.get(rowId));
     const abort = err => { t.abort(); return finished(t).catch(() => {}).then(() => { throw err; }); };
     if (!row) return abort(new Error(hw('That row no longer exists.')));
-    const meta = { name: (name || '').trim(), category, subgroup: category === 'Workouts' ? (subgroup || null) : null };
+    // A caller that leaves out the group or time of day keeps the row's own.
+    const meta = rowMeta({ name, category, subgroup, group: group === undefined ? row.group : group, when: when === undefined ? row.when : when });
     const problems = [...validateRowMeta(meta), ...validateRule(rule)];
     if (problems.length) return abort(new Error(problems.join(' ')));
     const zone = await this.#zone(t.objectStore('kv'));
@@ -596,6 +597,7 @@ class Store {
     if (row.plan && effectiveFrom !== null && outcome !== 'cancelled') {
       row.plan = { ...row.plan, since: localDate(Math.max(effectiveFrom, now), zone), reached: goalOf(rule) >= row.plan.target };
     }
+    delete row.group; delete row.when;
     Object.assign(row, meta, { updatedAt: iso });
     rowsStore.put(row);
     await finished(t);

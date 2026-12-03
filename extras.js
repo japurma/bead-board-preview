@@ -95,6 +95,7 @@ export function validateRoutines(list, rowIds) {
     else ids.add(r.id);
     if (!r || typeof r.name !== 'string' || !r.name.trim() || r.name.length > 40) problems.push(`Routine ${i + 1} needs a name of 40 characters or fewer.`);
     if (!r || !Array.isArray(r.rowIds) || r.rowIds.some(id => !rowIds.has(id))) problems.push(hw`Routine ${i + 1} refers to a row that is not in the backup.`);
+    if (r && r.when !== undefined && r.when !== 'morning' && r.when !== 'evening') problems.push(`Routine ${i + 1} has an unknown time of day.`);
   });
   return problems;
 }

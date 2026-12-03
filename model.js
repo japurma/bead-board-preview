@@ -135,6 +135,30 @@ export function validateRule(rule) {
   return problems;
 }
 
+// R2e: an optional time of day on a row or routine (absent = any time), and an optional
+// group name of the user's own (absent = the row's category). Older builds ignore both.
+export const TIMES_OF_DAY = { morning: 'Morning', evening: 'Evening' };
+export const MAX_GROUP = 30;
+/** The evening group waits until this hour (board time); before it, evening items sit apart. */
+export const EVENING_FROM = 12;
+/** A group name as stored: outer spaces trimmed, inner runs of spaces made one. '' = none. */
+export const cleanGroup = s => (typeof s === 'string' ? s.trim().replace(/\s+/g, ' ') : '');
+/** Names that differ only by case or spaces are the same group. */
+export const groupKey = s => cleanGroup(s).toLowerCase();
+/** The custom group a row is shown under, or null (its category). A name equal to a category is that category. */
+export function customGroup(row) {
+  const g = cleanGroup(row && row.group);
+  return g && !CATEGORIES.some(c => c.toLowerCase() === g.toLowerCase()) ? g : null;
+}
+/** Name, category, workout group, own group and time of day, as stored (empty optional fields left out). */
+export function rowMeta({ name, category, subgroup, group, when }) {
+  const meta = { name: (name || '').trim(), category, subgroup: category === 'Workouts' ? (subgroup || null) : null };
+  const g = cleanGroup(group);
+  if (g) meta.group = g;
+  if (when) meta.when = when;
+  return meta;
+}
+
 /** Validates name and grouping; returns problems. */
 export function validateRowMeta(meta) {
   const problems = [];
@@ -143,7 +167,24 @@ export function validateRowMeta(meta) {
   if (name.length > 60) problems.push('Keep the name to 60 characters or fewer.');
   if (!CATEGORIES.includes(meta.category)) problems.push('Choose a category.');
   if (meta.category === 'Workouts' && meta.subgroup && !WORKOUT_GROUPS.includes(meta.subgroup)) problems.push('Choose a workout group.');
+  if (meta.group !== undefined && (typeof meta.group !== 'string' || !cleanGroup(meta.group) || cleanGroup(meta.group).length > MAX_GROUP)) problems.push(`Keep the group name to ${MAX_GROUP} characters or fewer.`);
+  if (meta.when !== undefined && !Object.keys(TIMES_OF_DAY).includes(meta.when)) problems.push('Choose Morning, Evening or Any time.');
   return problems;
+}
+
+/**
+ * Ready-now list split by time of day (pure): morning, any time, then evening. Before
+ * EVENING_FROM, evening items wait apart in `later`. A routine or row with no time is "any".
+ */
+export function splitByTime(list, hour, whenOf = s => s.row.when) {
+  const out = { morning: [], any: [], evening: [], later: [] };
+  for (const s of list) {
+    const w = whenOf(s);
+    if (w === 'morning') out.morning.push(s);
+    else if (w === 'evening') (hour < EVENING_FROM ? out.later : out.evening).push(s);
+    else out.any.push(s);
+  }
+  return out;
 }
 
 export function sameRule(a, b) {
@@ -417,7 +458,8 @@ export function doneTodos(states, events) {
 
 /** Rows in board order, grouped by category then workout subgroup. Archived rows and to-dos excluded. */
 export function groupRows(rows) {
-  const active = rows.filter(r => !r.archived && !r.todo).sort((a, b) => a.order - b.order);
+  const all = rows.filter(r => !r.archived && !r.todo).sort((a, b) => a.order - b.order);
+  const active = all.filter(r => !customGroup(r));
   const groups = [];
   for (const cat of CATEGORIES) {
     const inCat = active.filter(r => r.category === cat);
@@ -433,8 +475,24 @@ export function groupRows(rows) {
       groups.push({ category: cat, subgroups: [{ subgroup: null, rows: inCat }] });
     }
   }
-  return groups;
+  // The user's own groups follow, in the order of their first row; the first row's spelling names it.
+  const own = new Map();
+  for (const r of all) {
+    const g = customGroup(r);
+    if (!g) continue;
+    const k = g.toLowerCase();
+    if (!own.has(k)) own.set(k, { category: g, custom: true, subgroups: [{ subgroup: null, rows: [] }] });
+    own.get(k).subgroups[0].rows.push(r);
+  }
+  return [...groups, ...own.values()];
 }
+
+/** The list a row is moved within: its own group, or its category and workout group. */
+const sameList = (a, b) => {
+  const ga = customGroup(a), gb = customGroup(b);
+  if (ga || gb) return !!ga && !!gb && ga.toLowerCase() === gb.toLowerCase();
+  return a.category === b.category && (a.subgroup || null) === (b.subgroup || null);
+};
 
 /** Board order as a flat list (category, workout group, then the row's own order). */
 export function boardOrder(rows) {
@@ -624,7 +682,7 @@ export function moveRow(rows, rowId, direction) {
   const row = rows.find(r => r.id === rowId);
   if (!row || row.archived) return [];
   const peers = rows
-    .filter(r => !r.archived && !r.todo === !row.todo && r.category === row.category && (r.subgroup || null) === (row.subgroup || null))
+    .filter(r => !r.archived && !r.todo === !row.todo && (row.todo ? r.category === row.category : sameList(r, row)))
     .sort((a, b) => a.order - b.order);
   const i = peers.findIndex(r => r.id === rowId);
   const j = direction === 'up' ? i - 1 : i + 1;

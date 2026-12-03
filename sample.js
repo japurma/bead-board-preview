@@ -83,7 +83,7 @@ export function buildSample(now, zone) {
   mk('Buy a birthday card', { due: { date: today, time: null, seq: 0 } });
   mk('Haircut', { due: { date: addDays(today, 10), time: '10:30', seq: 0 }, repeat: { every: 6, unit: 'weeks' } });
   mk('Dr. appointment', { due: { date: addDays(today, 14), time: '14:00', seq: 0 } });
-  mk('Oil change', { due: { date: addDays(today, 33), time: null, seq: 0 }, repeat: { every: 26, unit: 'weeks' } });
+  mk('Oil change', { due: { date: addDays(today, 33), time: null, seq: 0 }, repeat: { every: 6, unit: 'months' } });
   for (const [name, d] of [['Return library books', 2], ['Water the garden', 1]]) {
     const r = mk(name);
     const t = startOfDate(addDays(today, -d), zone) + 17 * 3600000;

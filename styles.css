@@ -324,3 +324,6 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
   .items-toggle-text { font-size: 0; }
   .items-toggle-text::after { font-size: 1rem; }
 }
+/* R2e: time-of-day headings and the folded evening list */
+.time-head { margin: 12px 0 6px; font-size: 1rem; }
+.time-later > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }

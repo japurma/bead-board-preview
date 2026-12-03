@@ -12,18 +12,25 @@ export const JAR_SIZE = 50;
  * Bead pictures: every bead earned places one square, and a full picture starts the next one.
  * Worked out from the bead total alone, so it follows Undo and corrections like the jar does.
  */
-export function pictureProgress(beads, pictures, cells) {
+export function pictureProgress(beads, pictures, cells, firstCells = cells) {
   const n = Math.max(0, Math.floor(beads) || 0);
-  const finished = Math.floor(n / cells);
-  return { index: finished % pictures, filled: n % cells, finished };
+  if (firstCells === cells) {
+    const finished = Math.floor(n / cells);
+    return { index: finished % pictures, filled: n % cells, finished };
+  }
+  // A smaller first picture (`firstCells` squares), then the usual size; `cells` says the size of the one being filled.
+  if (n < firstCells) return { index: 0, filled: n, finished: 0, cells: firstCells };
+  const rest = n - firstCells, finished = 1 + Math.floor(rest / cells);
+  return { index: finished % pictures, filled: rest % cells, finished, cells };
 }
 /**
  * Which picture fills slot `slot` (0 is the first picture ever): the one chosen for that slot
- * (`choices` maps a slot to a picture key), or the usual order when none was chosen.
+ * (`choices` maps a slot to a picture key), or the usual order when none was chosen. `offset`
+ * slots come before the usual order starts (a fixed first picture).
  */
-export function pictureIndex(slot, keys, choices) {
+export function pictureIndex(slot, keys, choices, offset = 0) {
   const i = choices && typeof choices === 'object' ? keys.indexOf(choices[slot]) : -1;
-  return i >= 0 ? i : slot % keys.length;
+  return i >= 0 ? i : Math.max(0, slot - offset) % keys.length;
 }
 export const WELCOME_GAP_DAYS = 3;
 
@@ -138,10 +145,13 @@ function threeBonusDates(picks, live) {
 
 /**
  * Forgiving weeks on track. A finished week counts when more than half of its weekly-measurable
- * goals were hit: weekly-style rows reach their goal; daily rows reach it on at least 4 of 7
- * days (rest is allowed). A week with no logs is a rest week and a missed week doesn't count;
- * neither resets the total.
+ * goals were hit. Effort counts, not only full goals: a daily row is hit by any effort (a tick,
+ * one set) on 3 days of the week; a weekly row by about two thirds of its goal. A week a row only
+ * partly had (it started mid-week, or was paused some days) asks for that share. A week with no
+ * logs is a rest week and a missed week doesn't count; neither resets the total.
  */
+export const TRACK_DAYS = 3;
+export const TRACK_SHARE = 2 / 3;
 export function weeksOnTrack(rows, events, today, zone) {
   const undone = undoneIds(events);
   const live = events.filter(e => e.type === 'log' && !undone.has(e.id));
@@ -164,11 +174,19 @@ export function weeksOnTrack(rows, events, today, zone) {
       if (rule.period !== 'day' && rule.period !== 'week') continue;
       if (row.archived && !live.some(e => e.rowId === row.id && e.boardDate >= w && e.boardDate < end)) continue;
       const rv = rowWeekReview(row, events, w, w === thisWeek ? today : addDays(w, 6), zone, undone);
-      // Paused days are neutral (G4): a daily goal needs 4 good days, or every counted day if fewer.
-      const counted = rv.strip.filter(c => c.reached !== null).length;
-      if (rule.period === 'day' && counted === 0) continue;
+      // The days this row had this week: not before it started, not paused (G4). The current week
+      // counts its whole length, so it shows what is still to do.
+      const had = rv.strip.filter(c => !c.before && !c.paused).length;
+      if (had === 0) continue;
+      const share = had / 7;
       n++;
-      if (rule.period === 'week' ? rv.state === 'complete' : rv.strip.filter(c => c.reached).length >= Math.min(4, counted)) hits++;
+      if (rule.period === 'day') {
+        const effortDays = rv.strip.filter(c => !c.before && c.amount > 0).length;
+        if (effortDays >= Math.max(1, Math.ceil(TRACK_DAYS * share))) hits++;
+      } else {
+        const done = rule.counting === 'distinct-day' ? rv.strip.filter(c => c.amount > 0).length : rv.strip.reduce((s, c) => s + c.amount, 0);
+        if (rv.state === 'complete' || done >= Math.max(1, Math.ceil(goalOf(rule) * TRACK_SHARE * share))) hits++;
+      }
     }
     const onTrack = hasLogs && n > 0 && hits * 2 > n;
     const entry = { week: w, n, hits, onTrack, rest: !hasLogs };

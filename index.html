@@ -46,6 +46,7 @@
   <button id="totals-pointer" class="pointer" type="button" hidden>This week’s totals ›</button>
   <button id="habits-pointer" class="pointer" type="button" hidden></button>
   <button id="tasks-pointer" class="pointer" type="button" hidden></button>
+  <section id="hello" class="hello-card" hidden aria-label="Hello" aria-live="polite"></section>
 
   <section id="review" hidden aria-label="Weekly review">
     <div class="week-nav">
@@ -169,6 +170,8 @@
     <h2 id="routine-edit-title">Routine</h2>
     <label for="routine-name">Name</label>
     <input id="routine-name" type="text" maxlength="40" class="full" autocomplete="off">
+    <div id="routine-when-wrap" hidden><label for="routine-when">Time of day</label>
+      <select id="routine-when"><option value="">Any time</option><option value="morning">Morning</option><option value="evening">Evening</option></select></div>
     <p class="muted small">Tick the habits to include. Use ↑ ↓ to set the order.</p>
     <div id="routine-rows"></div>
     <p id="routine-error" class="error" role="alert"></p>
@@ -181,6 +184,7 @@
 </dialog>
 
 <div id="celebrate" class="celebrate" hidden aria-hidden="true"><div class="celebrate-box"><p id="celebrate-text"></p></div></div>
+<div id="moment" class="moment" hidden aria-hidden="true"><div class="moment-box"><img id="moment-art" alt="" width="160" height="160"><p id="moment-text"></p></div></div>
 <p id="status" class="sr-status" role="status" aria-atomic="true"></p>
 
 <dialog id="editor" aria-labelledby="editor-title">

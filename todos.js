@@ -18,8 +18,26 @@ export const DEFAULT_SHOW_DAYS = 1;
 export const MAX_SHOW_DAYS = 30;
 export const SHOW_CHOICES = [0, 1, 2, 3, 7, 14];
 export const MAX_MOVES = 20;
+// Days and weeks are counted in days; months and years are calendar months ("every 6 months"):
+// Jan 31 plus one month is the last day of February. Dates are calendar dates, so daylight
+// saving never shifts them.
 export const REPEAT_UNITS = { days: 1, weeks: 7 };
+export const MONTH_UNITS = { months: 1, years: 12 };
 export const MAX_REPEAT = 365;
+export const REPEAT_MAX = { days: MAX_REPEAT, weeks: 104, months: 60, years: 10 };
+const UNIT_WORDS = { days: ['day', 'days'], weeks: ['week', 'weeks'], months: ['month', 'months'], years: ['year', 'years'] };
+
+/** A calendar date `n` months later, kept to the month's last day when it is shorter. */
+export function addMonths(date, n) {
+  const [y, m, d] = date.split('-').map(Number);
+  const total = y * 12 + (m - 1) + n, ny = Math.floor(total / 12), nm = total % 12;
+  const last = new Date(Date.UTC(ny, nm + 1, 0)).getUTCDate();
+  return `${String(ny).padStart(4, '0')}-${String(nm + 1).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`;
+}
+/** The date one repeat after `date`. */
+export function repeatFrom(date, r) {
+  return MONTH_UNITS[r.unit] ? addMonths(date, r.every * MONTH_UNITS[r.unit]) : addDays(date, r.every * REPEAT_UNITS[r.unit]);
+}
 
 const hasDue = row => !!row.due && validateDue(row.due).length === 0;
 
@@ -28,8 +46,8 @@ export function validateShowDays(n) {
 }
 export function validateRepeat(r) {
   if (r === undefined || r === null) return [];
-  return typeof r === 'object' && Number.isInteger(r.every) && r.every >= 1 && r.every <= MAX_REPEAT && REPEAT_UNITS[r.unit]
-    ? [] : [`Repeat every 1 to ${MAX_REPEAT} days or weeks.`];
+  return typeof r === 'object' && Number.isInteger(r.every) && r.every >= 1 && REPEAT_MAX[r.unit] && r.every <= REPEAT_MAX[r.unit]
+    ? [] : [`Repeat every 1 to ${MAX_REPEAT} days, 104 weeks, 60 months or 10 years.`];
 }
 export function validateMoves(m) {
   if (m === undefined) return [];
@@ -52,8 +70,12 @@ export function validateTodoFields(row) {
 
 export function repeatText(r) {
   if (!r || validateRepeat(r).length) return '';
-  const word = r.unit === 'weeks' ? (r.every === 1 ? 'week' : 'weeks') : (r.every === 1 ? 'day' : 'days');
-  return `Again ${r.every} ${word} after it’s done`;
+  return `Again ${r.every} ${UNIT_WORDS[r.unit][r.every === 1 ? 0 : 1]} after it’s done`;
+}
+/** "every 6 months", "every week": the plain words for a repeat. */
+export function everyText(r) {
+  if (!r || validateRepeat(r).length) return '';
+  return r.every === 1 ? `every ${UNIT_WORDS[r.unit][0]}` : `every ${r.every} ${UNIT_WORDS[r.unit][1]}`;
 }
 
 /** The first board date a to-do is in Ready now; null means always. */
@@ -145,13 +167,16 @@ export function undoMove(row, moveId) {
 }
 
 /**
- * The next occurrence of a repeating to-do, scheduled from the board date it was finished on.
+ * The next occurrence of a repeating to-do. A dated one finished on or before its date counts
+ * from that date (an appointment kept on the day, or ticked off early); one finished late, or an
+ * undated one, counts from the board date it was finished on.
  * Its ID comes from the finishing log, so the same tap can never schedule two.
  */
 export const nextOccurrenceId = eventId => `${eventId}-next`;
 export function nextOccurrence(row, event, order) {
   if (!row.todo || validateRepeat(row.repeat).length || !row.repeat) return null;
-  const date = addDays(event.boardDate, row.repeat.every * REPEAT_UNITS[row.repeat.unit]);
+  const from = hasDue(row) && event.boardDate <= row.due.date ? row.due.date : event.boardDate;
+  const date = repeatFrom(from, row.repeat);
   const next = {
     id: nextOccurrenceId(event.id), name: row.name, category: row.category || TODO_CATEGORY, subgroup: null, todo: true, order, archived: false,
     revisions: [{ revision: 1, rule: { ...TODO_RULE }, startedAt: event.at, effectiveFrom: event.atMs }],

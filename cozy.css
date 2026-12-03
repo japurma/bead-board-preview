@@ -559,3 +559,59 @@
   @keyframes jar-bump { 0% { transform: scale(1); } 35% { transform: scale(1.35, .8); } 65% { transform: scale(.92, 1.1); } 100% { transform: scale(1); } }
 }
 @media (prefers-reduced-motion: reduce) { .gem-fly { display: none; } }
+/* ---------- a big first: its badge art, large, for a moment; taps go through ---------- */
+.moment { position: fixed; inset: 0; z-index: 45; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.moment[hidden] { display: none; }
+.moment-box { text-align: center; padding: 18px 22px 16px; border-radius: 28px; max-width: 300px; margin: 16px;
+  background: linear-gradient(170deg, #4a2f86, #2a1b58); color: #fff6ea; border: 2px solid #ffd77f; box-shadow: 0 12px 40px rgba(20, 8, 50, .45), 0 0 30px rgba(255, 210, 120, .35); }
+.moment-box img { display: block; width: 160px; height: 160px; margin: 0 auto 8px; filter: drop-shadow(0 0 14px rgba(255, 215, 130, .7)); }
+.moment-box p { margin: 0; font-size: 1.25rem; font-weight: 800; }
+@media (prefers-reduced-motion: no-preference) {
+  .moment:not([hidden]) .moment-box { animation: moment-in .45s cubic-bezier(.3, 1.4, .5, 1); }
+  .moment:not([hidden]) .moment-box img { animation: moment-glow 1.7s ease-in-out; }
+  @keyframes moment-in { from { transform: scale(.6) translateY(20px); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes moment-glow { 0%, 100% { transform: rotate(0); } 40% { transform: rotate(-4deg) scale(1.04); } 70% { transform: rotate(3deg); } }
+}
+/* ---------- the gem picture hanging on the room wall (left side, clear of the window and jar) ---------- */
+.room-frame { position: absolute; left: 8%; top: 13%; width: 19%; aspect-ratio: 1; padding: 0; margin: 0; cursor: pointer; z-index: 1;
+  border: 5px solid #a8662f; border-radius: 4px; background: #f6eee4;
+  box-shadow: inset 0 0 0 2px #e8b97e, 0 4px 10px rgba(40, 20, 60, .35); }
+.room-frame::before { content: ""; position: absolute; left: 50%; top: -18%; width: 34%; height: 16%; transform: translateX(-50%);
+  border: 2px solid #7a4a22; border-bottom: 0; border-radius: 50% 50% 0 0 / 100% 100% 0 0; pointer-events: none; }
+.room-frame-canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+.room-frame:focus-visible { outline: 3px solid #ffd77f; outline-offset: 3px; }
+/* ---------- a new best on a workout, said on its card for a few seconds ---------- */
+.best-chip { flex: none; padding: 3px 10px; border-radius: 999px; font-weight: 800; font-size: .9rem; white-space: nowrap;
+  background: linear-gradient(135deg, #fff3c4, #ffb94a); color: #4a2a00; box-shadow: 0 0 10px rgba(255, 190, 80, .6); }
+@media (prefers-reduced-motion: no-preference) {
+  .best-chip { animation: best-in .4s cubic-bezier(.3, 1.4, .5, 1); }
+  @keyframes best-in { from { transform: scale(.5); opacity: 0; } to { transform: none; opacity: 1; } }
+}
+/* ---------- hello on open: welcome back and last week's recap ---------- */
+.hello-card { margin: 6px 0 12px; padding: 14px 16px 10px; border-radius: 22px; background: var(--card, #fff); border: 2px solid #ffd77f;
+  box-shadow: 0 6px 18px rgba(60, 30, 120, .14); }
+.hello-card[hidden] { display: none; }
+.hello-card p { margin: 0 0 6px; }
+.hello-greet { font-weight: 800; font-size: 1.08rem; }
+.hello-title { font-weight: 800; }
+.hello-lines { margin: 2px 0 6px; padding-left: 20px; }
+.hello-lines li { margin: 2px 0; }
+.hello-kind { color: var(--muted, #5d5378); font-style: italic; }
+.hello-card .row-actions { justify-content: flex-end; margin-top: 2px; }
+.hello-card .btn { min-height: 44px; min-width: 64px; }
+/* ---------- a to-do dated later: a smaller "Done early" that asks first ---------- */
+.todo-done-early { font-size: .85rem; min-width: 0; padding-left: 10px; padding-right: 10px; opacity: .9; }
+/* ---------- the reminder panel: the Calendar button stands out once there is a date and a time ---------- */
+.todo-panel .btn-glow { background: linear-gradient(180deg, #ffe08a, #f0a23a); color: #3a2306; border-color: #c7801f; box-shadow: 0 0 0 3px rgba(255, 200, 90, .45); font-weight: 800; }
+/* ---------- "Add one appointment" at the top of the appointment packs; the pack list keeps its shape ---------- */
+.one-appt { padding: 12px 14px 4px; margin: 4px 0 10px; border-radius: 18px; border: 2px solid var(--line); background: var(--card, #fff); }
+.one-appt h3 { margin-top: 0; }
+.one-appt input[type="text"], .one-appt select { width: 100%; box-sizing: border-box; }
+.one-appt .one-appt-or { margin: 14px 0 4px; font-size: 1rem; }
+.pack-date[data-off="true"] { opacity: .5; }/* ---------- R2e: Today grouped by time of day; evening items wait, folded, until noon ---------- */
+.time-head { margin: 14px 4px 6px; font-size: .95rem; letter-spacing: .02em; color: var(--muted, #6b5a48); }
+.time-group:first-child .time-head { margin-top: 2px; }
+.time-later { margin: 14px 0 4px; border-radius: 18px; border: 2px dashed var(--line); padding: 4px 10px; }
+.time-later > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; }
+.time-later[open] > summary { margin-bottom: 6px; }
+[data-time-group] input[type="text"] { width: 100%; box-sizing: border-box; }

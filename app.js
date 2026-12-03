@@ -6,6 +6,7 @@ import {
   rowState, focusList, normalizeRule, revisionAt, pendingRevision, MAX_PINS, weekReview, weekSummary, weekStartOf, boardOrder,
   daysSinceLastLog, WELCOME_BACK_DAYS, isWelcomeBack, isChecklist, checklistRule, MAX_ITEM_NAME, FOCUS_FILTERS, FOCUS_SORTS,
   TODOS_LABEL, MAX_TODO_TITLE, validateDue, dueInstant, dueLabel, doneTodos,
+  TIMES_OF_DAY, MAX_GROUP, customGroup, splitByTime, rowMeta,
 } from './model.js';
 import { openStore, newId, undoStillValid, safetyStack, boardSummary, SAFETY_COPIES } from './store.js';
 import { deviceZone, localDate, addDays, startOfDate, dateLabel, instantLabel, isDateKey, isClockTime, zonedTime, partsIn } from './calendar.js';
@@ -16,7 +17,7 @@ import { buildSample } from './sample.js';
 import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices } from './packs.js';
 import {
   readyTodos, comingUp, todoReady, showDate, whenText, repeatText, validateRepeat, taskMessage, readTaskLink, tonightTime,
-  DEFAULT_SHOW_DAYS, SHOW_CHOICES, REPEAT_UNITS, MAX_REPEAT,
+  DEFAULT_SHOW_DAYS, SHOW_CHOICES, REPEAT_UNITS, REPEAT_MAX, MAX_REPEAT, everyText, repeatFrom, cleanTitle,
 } from './todos.js';
 import { STARTERS, FIRST_STARTER } from './templates.js';
 import { makeBackup, readBackup, backupFileName } from './backup.js';
@@ -25,9 +26,10 @@ import {
   FUN_FEATURES, funOn, computeRewards, gemsBetween, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff, pictureProgress, pictureIndex,
 } from './rewards.js';
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
+import { FIRST_PICTURE } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 
-export const APP_VERSION = 'm4.5-2026-12-02.1';
+export const APP_VERSION = 'm4.6-2026-12-02.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -110,7 +112,11 @@ async function reload() {
   }
   await ensurePicks();
   pruneAlerts();
+  prepareHello();
   render();
+  // The first lantern comes when a week ends, not with a log, so it is shown at the next look.
+  const lantern = rewards && rewards.badges.find(b => b.key === 'week-1');
+  if (lantern && lantern.earned && rewards.metrics.weeksOnTrack === 1 && !(state.kv.moments || {})['week-1']) await milestone(['week-1']);
 }
 
 const settingsOf = () => state.kv.settings || {};
@@ -254,7 +260,7 @@ function renderSetup() {
   const f = h('form', { novalidate: true, onsubmit: async e => {
     e.preventDefault();
     const data = readForm(f);
-    const problems = [...validateRowMeta(data), ...validateRule(data.rule)];
+    const problems = [...validateRowMeta(rowMeta(data)), ...validateRule(data.rule)];
     if (problems.length) { err.textContent = problems.join(' '); return; }
     try { await store.addRow(data); } catch { err.textContent = 'Not saved. Try again.'; return; }
     announce(`${data.name} added. ${explainRule(data.rule)}`);
@@ -321,7 +327,8 @@ function renderFocus() {
       if (next) box.append(h('p', { class: 'muted', id: 'focus-next', text: `Next up: ${next.row.name}, ${whenLabel(next.waitUntil)}.` }));
     }
   }
-  for (const s of list) box.append(rowCard(s, null));
+  if (!CLASSIC && list.some(s => s.row.when)) renderByTime(box, list);
+  else for (const s of list) box.append(rowCard(s, null));
   // Compact look: when each kind of row resets is said once here, not on every card.
   const words = { day: hw('Daily rows'), week: hw('Weekly rows'), month: hw('Monthly rows'), quarter: hw('Quarterly rows') };
   const resets = isCozy() ? Object.keys(words).map(p => {
@@ -332,6 +339,30 @@ function renderFocus() {
   $('reset-caption').hidden = !resets.length || !ui.filtersOpen;
   $('reset-caption').textContent = resets.join(' · ');
   renderDoneToday(lingering);
+}
+
+/**
+ * R2e: the list in time-of-day groups: Morning, Any time, Evening. Before noon (board time)
+ * the evening items wait, folded, under "This evening" at the end. A heading shows only when
+ * more than one group has something in it.
+ */
+function renderByTime(box, list) {
+  const hour = partsIn(now(), state.zone).H % 24;
+  const parts = splitByTime(list, hour);
+  const shown = [['morning', 'Morning'], ['any', 'Any time'], ['evening', 'Evening']].filter(([k]) => parts[k].length);
+  for (const [k, title] of shown) {
+    const sec = h('section', { class: 'time-group', 'data-time': k });
+    if (shown.length > 1 || parts.later.length) sec.append(h('h3', { class: 'time-head', text: title }));
+    for (const s of parts[k]) sec.append(rowCard(s, null));
+    box.append(sec);
+  }
+  if (parts.later.length) {
+    const d = h('details', { class: 'time-later', id: 'time-later', 'data-time': 'later', open: !!ui.laterOpen },
+      h('summary', { text: `This evening (${parts.later.length})` }),
+      ...parts.later.map(s => rowCard(s, null)));
+    d.addEventListener('toggle', () => { ui.laterOpen = d.open; });
+    box.append(d);
+  }
 }
 
 /** One Filter button for Show, Sort, Category and Resets, with what is active said beside it. */
@@ -411,7 +442,11 @@ function todoCard(st, coming) {
   };
   const card = h('article', { class: 'todo-card', 'data-todo': row.id, 'data-name': row.name, 'data-coming': coming ? 'true' : null },
     h('div', { class: 'todo-main' },
-      h('button', { class: 'btn todo-done', type: 'button', 'data-action': 'done', 'aria-label': `Done: ${row.name}`, text: 'Done', onclick: () => logAmount(st, 1) }),
+      // A to-do dated later is easy to tick by mistake: its button is smaller and asks first.
+      due && due.date > todayKey()
+        ? h('button', { class: 'btn btn-light todo-done todo-done-early', type: 'button', 'data-action': 'done', 'data-early': 'true', 'aria-label': `Done early: ${row.name}, due ${dateLabel(due.date, state.zone)}`, text: 'Done early',
+          onclick: () => { if (confirm(`${row.name} is due ${dateLabel(due.date, state.zone)}. Mark it done now?` + (row.repeat ? ` The next one is counted from ${dateLabel(due.date, state.zone)}.` : ''))) logAmount(st, 1); } })
+        : h('button', { class: 'btn todo-done', type: 'button', 'data-action': 'done', 'aria-label': `Done: ${row.name}`, text: 'Done', onclick: () => logAmount(st, 1) }),
       h('div', { class: 'todo-text' },
         h('p', { class: 'row-name', text: row.name }),
         // The date and time change in one tap: the line opens the date panel.
@@ -442,6 +477,7 @@ function todoCard(st, coming) {
 }
 
 const REMIND_HONEST = gw('Bead Board can’t alert you by itself. “Get Calendar file” makes a file for the date and time above: open it and tap “Add to Calendar”. After adding it, check the “Alert” line on the event in Calendar. The reminder then lives in Calendar, so change or delete it there.');
+const REMIND_HONEST_NOW = gw('Bead Board can’t alert you by itself. “Add to Calendar” makes a file for the date and time above: open it and tap “Add to Calendar”, then check the “Alert” line on the event. The reminder then lives in Calendar, so change or delete it there.');
 const ALERTS = [[0, 'At that time'], [15, '15 minutes before'], [60, '1 hour before'], [1440, '1 day before']];
 // On an iPhone, a "15 minutes before" alert from this file was kept; an at-the-time alert was
 // not seen to be (it may have been missed by hand), so "before" is the default.
@@ -508,29 +544,51 @@ function whenPanel(row, due) {
   const shows = [...new Set([...SHOW_CHOICES, draft.showDays])].sort((a, b) => a - b);
   const show = bind(h('select', { id: 'todo-show' }, shows.map(n => h('option', { value: String(n), selected: n === draft.showDays, text: n === 0 ? 'On the day' : n === 1 ? '1 day before' : `${n} days before` }))), 'showDays', true);
   const every = bind(h('input', { type: 'number', id: 'repeat-every', inputmode: 'numeric', min: '1', max: String(MAX_REPEAT), step: '1', value: draft.every, placeholder: 'No repeat' }), 'every');
-  const unit = bind(h('select', { id: 'repeat-unit' }, Object.keys(REPEAT_UNITS).map(u => h('option', { value: u, selected: u === draft.unit, text: u }))), 'unit');
+  const unit = bind(h('select', { id: 'repeat-unit' }, Object.keys(REPEAT_MAX).map(u => h('option', { value: u, selected: u === draft.unit, text: u }))), 'unit');
+  // "If done today, next due Mar 2": the repeat said as a date, updated while typing.
+  const preview = h('p', { class: 'muted small', id: 'repeat-preview', 'aria-live': 'polite' });
+  const showPreview = () => {
+    const r = { every: Number(draft.every), unit: draft.unit };
+    const ok = String(draft.every || '').trim() !== '' && !validateRepeat(r).length;
+    const from = draft.date && isDateKey(draft.date) && today <= draft.date ? draft.date : today;
+    preview.textContent = ok ? `${everyText(r).replace(/^e/, 'E')} after it’s done. If done ${from === today ? 'today' : 'on ' + dateLabel(from, state.zone)}, the next one is due ${dateLabel(repeatFrom(from, r), state.zone)}.` : '';
+    preview.hidden = !ok;
+  };
+  for (const el of [every, unit, date]) { el.addEventListener('input', showPreview); el.addEventListener('change', showPreview); }
+  showPreview();
   const alert = bind(h('select', { id: 'remind-alert' }, ALERTS.map(([n, t]) => h('option', { value: String(n), selected: n === draft.alert, text: t }))), 'alert', true);
   alert.addEventListener('change', () => rememberAlert(row.id, Number(alert.value)));
   const close = () => { ui.remindFor = null; ui.remindDraft = null; ui.rowMsg[row.id] = null; render(); };
+  // One clear step: the Calendar alert sits right under the date and time, and its button says
+  // which alert it adds. It stands out once there is a date and a time (and after Save).
+  const calText = () => (CLASSIC ? 'Get Calendar file' : `Add to Calendar (alert: ${alertWords(Number(draft.alert) || 0)})`);
+  const cal = h('button', { class: 'btn', type: 'button', 'data-action': 'remind-save', text: calText(), onclick: () => saveReminder(row, 'save') });
+  const calReady = () => { const on = !CLASSIC && !!draft.date && !!draft.time; cal.classList.toggle('btn-glow', on); cal.dataset.ready = String(on); cal.textContent = calText(); };
+  for (const el of [date, time, alert]) { el.addEventListener('input', calReady); el.addEventListener('change', calReady); }
+  calReady();
+  const share = canShareIcs() ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remind-share', text: 'Share Calendar file…', onclick: () => saveReminder(row, 'share') }) : null;
+  const calendar = [
+    h('label', { for: 'remind-alert', text: CLASSIC ? 'Alert' : 'Alert in Calendar' }), alert,
+    h('div', { class: 'row-actions todo-remind-actions' }, cal, share),
+  ];
   return h('div', { class: 'todo-panel', 'data-panel': 'remind' },
     h('div', { class: 'field-row' },
       h('div', {}, h('label', { for: 'remind-date', text: 'Date (optional)' }), date),
       h('div', {}, h('label', { for: 'remind-time', text: 'Time (optional)' }), time)),
-    h('label', { for: 'todo-show', text: 'Show it in To-dos' }), show,
+    ...(CLASSIC ? [] : calendar),
+    h('label', { for: 'todo-show', text: CLASSIC ? 'Show it in To-dos' : 'Put it on my To-do list' }), show,
     h('p', { class: 'muted small', text: 'Until then a dated to-do waits in Coming up.' }),
     h('label', { for: 'repeat-every', text: 'Repeat after it’s done: again…' }),
     h('div', { class: 'field-row' }, h('div', {}, every), h('div', {}, unit)),
     h('p', { class: 'muted small', text: '…after I finish it. Leave empty for no repeat.' }),
+    preview,
     h('div', { class: 'row-actions' },
-      h('button', { class: 'btn', type: 'button', 'data-action': 'when-save', text: 'Save', onclick: () => saveWhen(row) }),
+      h('button', { class: CLASSIC ? 'btn' : 'btn btn-light', type: 'button', 'data-action': 'when-save', text: 'Save', onclick: () => saveWhen(row) }),
       due ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remind-clear', text: 'Remove date', onclick: () => clearReminder(row) }) : null,
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remind-close', text: 'Close', onclick: close })),
-    h('h3', { text: 'Remind me at…' }),
-    h('p', { class: 'muted small', id: 'remind-honest', text: REMIND_HONEST }),
-    h('label', { for: 'remind-alert', text: 'Alert' }), alert,
-    h('div', { class: 'row-actions todo-remind-actions' },
-      h('button', { class: 'btn', type: 'button', 'data-action': 'remind-save', text: 'Get Calendar file', onclick: () => saveReminder(row, 'save') }),
-      canShareIcs() ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remind-share', text: 'Share Calendar file…', onclick: () => saveReminder(row, 'share') }) : null));
+    CLASSIC ? h('h3', { text: 'Remind me at…' }) : null,
+    h('p', { class: 'muted small', id: 'remind-honest', text: CLASSIC ? REMIND_HONEST : REMIND_HONEST_NOW }),
+    ...(CLASSIC ? calendar : []));
 }
 
 /** Reads the panel. Returns {due, showDays, repeat} or {error}. */
@@ -559,8 +617,11 @@ async function saveWhen(row) {
   if (v.error) { ui.rowMsg[row.id] = { text: v.error, error: true }; announce(v.error); render(); return; }
   const saved = await guarded(row.id, () => store.setTodo(row.id, v));
   if (!saved) return;
-  ui.remindFor = null; ui.remindDraft = null;
-  const text = 'Saved.' + whereNow(saved);
+  ui.remindDraft = null;
+  // With a date and a time the panel stays open on the Calendar button: saving alone sets no alert.
+  const timed = !CLASSIC && saved.due && saved.due.time;
+  if (!timed) ui.remindFor = null;
+  const text = 'Saved.' + whereNow(saved) + (timed ? ' For an alert, tap “Add to Calendar”.' : '');
   ui.rowMsg[row.id] = { text };
   announce(text);
   await reload();
@@ -593,7 +654,7 @@ async function saveReminder(row, how) {
   rememberAlert(row.id, alertMinutes);
   if (how === 'share') {
     try { await navigator.share({ files: [new File([blob], name, { type: 'text/calendar' })], title: row.name }); handed = 'Choose Calendar, or open the file and tap “Add to Calendar”.' + checkAlert; }
-    catch (e) { made = false; handed = e && e.name === 'AbortError' ? 'The Calendar file wasn’t shared, so there is no alert yet.' : 'Sharing didn’t work here. Use “Get Calendar file” instead.'; }
+    catch (e) { made = false; handed = e && e.name === 'AbortError' ? 'The Calendar file wasn’t shared, so there is no alert yet.' : (CLASSIC ? 'Sharing didn’t work here. Use “Get Calendar file” instead.' : 'Sharing didn’t work here. Use “Add to Calendar” instead.'); }
   } else {
     const url = URL.createObjectURL(blob);
     const a = h('a', { href: url, download: name, hidden: true });
@@ -923,6 +984,7 @@ function renderPacks() {
     level.addEventListener('change', () => { v.level = level.value; renderPacks(); });
     kids.push(h('label', { for: 'pack-level', text: 'Level (sets the starting numbers)' }), level);
   }
+  if (!CLASSIC && (v.pack.key === 'appointments' || v.pack.key === 'checkups')) kids.push(oneAppointment(v));
   const kinds = new Set(v.pack.items.map(it => it.kind));
   const heading = { row: hw('Rows'), todo: 'To-dos (each comes back after it’s done)', routine: 'Routines' };
   let lastKind = null;
@@ -939,23 +1001,27 @@ function renderPacks() {
       : itemLine(it, v.level, nSteps) + (hasSeparate(it, have) ? hw(' · You already have these as separate rows.') : '');
     const item = h('div', { class: 'pack-item', 'data-item': k, 'data-have': exists ? 'true' : null },
       h('label', { class: 'check' }, box, h('span', { class: 'pack-text' }, h('strong', { text: it.name }), h('small', { 'data-line': '', text: line }))));
-    const builds = CLASSIC || exists || !v.ticked.has(k) ? [] : buildChoices(it, v.level);
+    // Stable list: an item's extra fields keep their place whether it is ticked or not (greyed out
+    // until ticked), so ticking or unticking one never moves the items below it.
+    const on = v.ticked.has(k);
+    const builds = CLASSIC || exists ? [] : buildChoices(it, v.level);
     if (builds.length) {
       // Optional: grow the goal over time, one small earned step at a time.
       const id = 'pack-build-' + v.pack.items.indexOf(it);
-      const pick = h('select', { id, 'data-build': it.name },
+      const pick = h('select', { id, 'data-build': it.name, disabled: !on },
         h('option', { value: '', text: 'No, keep this goal' }),
         ...builds.map(b => h('option', { value: String(b.target), text: `Build up to ${b.label}`, selected: v.builds[it.name] === b.target })));
       pick.addEventListener('change', () => { if (pick.value) v.builds[it.name] = Number(pick.value); else delete v.builds[it.name]; renderPacks(); });
-      item.append(h('div', { class: 'pack-date pack-build' }, h('label', { for: id, text: 'Build up over time?' }), pick));
+      item.append(h('div', { class: 'pack-date pack-build', 'data-off': on ? null : 'true' }, h('label', { for: id, text: 'Build up over time?' }), pick));
     }
-    if (it.kind === 'todo' && it.askDate && v.ticked.has(k) && !exists) {
+    if (it.kind === 'todo' && it.askDate && !exists && (on || !CLASSIC)) {
       const id = 'pack-date-' + v.pack.items.indexOf(it);
       const date = h('input', { type: 'date', id, 'data-date': it.name, value: v.dates[it.name] || '', min: today });
-      const set = () => { v.dates[it.name] = date.value; };
+      // Picking a date ticks the item (a date means you want it).
+      const set = () => { v.dates[it.name] = date.value; if (date.value && !CLASSIC) v.ticked.add(k); };
       // The Add button counts this to-do once it has a date, so the sheet is redrawn when one is picked.
       date.addEventListener('input', set); date.addEventListener('change', () => { set(); renderPacks(); });
-      item.append(h('div', { class: 'pack-date' }, h('label', { for: id, text: !it.needDate ? 'Next date (optional)' : v.dates[it.name] ? 'Next date' : 'Next date: pick one to add this' }), date));
+      item.append(h('div', { class: 'pack-date', 'data-off': on ? null : 'true' }, h('label', { for: id, text: !it.needDate ? 'Next date (optional)' : v.dates[it.name] ? 'Next date' : on ? 'Next date: pick one to add this' : 'Next date' }), date));
     }
     kids.push(item);
   }
@@ -967,6 +1033,52 @@ function renderPacks() {
   // One thing to add is named on the button ("Add Oil change").
   const only = !CLASSIC && sel.rows.length + sel.todos.length + sel.routines.length === 1 ? (sel.rows[0] || sel.todos[0] || sel.routines[0]).name : null;
   $('packs-add').textContent = only ? `Add ${only}` : words ? `Add ${words}` : !CLASSIC && v.pack.items.some(it => it.needDate) ? 'Pick a date to add one' : 'Nothing to add';
+}
+
+// ---------- "Add one appointment": a name, a date, an optional time and an explicit repeat ----------
+const APPT_REPEATS = [['', 'No repeat (just this once)'], ['6:weeks', 'Every 6 weeks'], ['3:months', 'Every 3 months'], ['6:months', 'Every 6 months'], ['1:years', 'Every year']];
+function oneAppointment(v) {
+  const a = v.appt || (v.appt = { name: '', date: '', time: '', repeat: '' });
+  const keep = (el, key) => { el.addEventListener('input', () => { a[key] = el.value; }); el.addEventListener('change', () => { a[key] = el.value; }); return el; };
+  const name = keep(h('input', { type: 'text', id: 'appt-name', maxlength: String(MAX_TODO_TITLE), placeholder: 'Dentist, haircut, meeting…', value: a.name, autocomplete: 'off' }), 'name');
+  const date = keep(h('input', { type: 'date', id: 'appt-date', value: a.date, min: todayKey() }), 'date');
+  const time = keep(h('input', { type: 'time', id: 'appt-time', value: a.time }), 'time');
+  const repeat = keep(h('select', { id: 'appt-repeat' }, APPT_REPEATS.map(([val, t]) => h('option', { value: val, text: t, selected: val === a.repeat }))), 'repeat');
+  return h('section', { class: 'one-appt', id: 'one-appt' },
+    h('h3', { text: 'Add one appointment' }),
+    h('label', { for: 'appt-name', text: 'What is it?' }), name,
+    h('div', { class: 'field-row' },
+      h('div', {}, h('label', { for: 'appt-date', text: 'Date' }), date),
+      h('div', {}, h('label', { for: 'appt-time', text: 'Time (optional)' }), time)),
+    h('label', { for: 'appt-repeat', text: 'Repeat' }), repeat,
+    h('p', { class: 'muted small', id: 'appt-msg', role: 'status' }),
+    h('div', { class: 'row-actions' }, h('button', { class: 'btn', type: 'button', id: 'appt-add', text: 'Add this appointment', onclick: () => addOneAppointment(v) })),
+    h('h3', { class: 'one-appt-or', text: 'Or pick from the usual ones' }));
+}
+
+async function addOneAppointment(v) {
+  const a = v.appt;
+  const say = text => { $('appt-msg').textContent = text; announce(text); };
+  if (!cleanTitle(a.name)) return say('Type what the appointment is.');
+  if (!isDateKey(a.date)) return say('Pick its date.');
+  if (a.time && !isClockTime(a.time)) return say('Pick a time, or leave it empty.');
+  const [every, unit] = a.repeat ? a.repeat.split(':') : [];
+  const repeat = a.repeat ? { every: Number(every), unit } : null;
+  const row = await guarded(null, async () => {
+    const t = await store.addTodo(cleanTitle(a.name));
+    return store.setTodo(t.id, { due: { date: a.date, time: a.time || null }, repeat });
+  });
+  if (!row) return;
+  $('packs').close();
+  packView = null;
+  ui.view = 'focus'; ui.pane = 'tasks'; saveTab();
+  // With a time, the to-do opens on its Calendar button: adding it there is what sets an alert.
+  if (row.due && row.due.time) ui.remindFor = row.id;
+  ui.rowMsg[row.id] = { text: `Added ${row.name} for ${dueLabel(row.due, state.zone)}.` + whereNow(row) + (row.due.time ? ' For an alert, tap “Add to Calendar”.' : '') };
+  announce(ui.rowMsg[row.id].text);
+  await reload();
+  const card = document.querySelector(`[data-todo="${row.id}"]`);
+  if (card) card.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
 }
 
 let packSaving = false;
@@ -1081,6 +1193,71 @@ function go(view, pane) {
   render();
   window.scrollTo(0, 0);
 }
+// ---------- hello on open: "welcome back" after quiet days, and last week's recap on a new week ----------
+/**
+ * Worked out once a visit, at the first look. The greeting comes before any log is needed; the
+ * recap shows on the first open of a new week, when last week had any effort, and only kind words.
+ */
+function prepareHello() {
+  if (CLASSIC || ui.helloReady || !state.kv.setupDone) return;
+  ui.helloReady = true;
+  const today = todayKey();
+  if (!state.rows.some(r => !r.archived && !r.todo)) return;
+  const hello = {};
+  const gap = daysSinceLastLog(state.events, today, state.zone);
+  if (isWelcomeBack(gap)) {
+    hello.greet = `Welcome back! It’s been ${gap} days. Pick one small thing to start`
+      + (fun('welcome') ? gw('; your first log today adds a bonus bead to your jar.') : '.');
+  }
+  const thisWeek = weekStartOf(today), last = addDays(thisWeek, -7);
+  if (fun('recap') && state.kv.recapSeen !== thisWeek) {
+    const recap = lastWeekRecap(last);
+    if (recap) {
+      hello.recap = recap;
+      // Once a week. If this is not saved, the recap simply shows again at the next open.
+      store.setKv('recapSeen', thisWeek).then(() => { state.kv.recapSeen = thisWeek; }).catch(() => {});
+    }
+  }
+  ui.hello = hello.greet || hello.recap ? hello : null;
+}
+
+/** Last week's effort, row by row ("Walking: 2 days"), with one kind line; null when nothing was logged. */
+function lastWeekRecap(week) {
+  const end = addDays(week, 6);
+  const lines = [];
+  let effortDays = 0;
+  for (const rv of weekReview(state.rows, state.events, week, end, state.zone)) {
+    if (rv.row.todo) continue;
+    const days = rv.strip.filter(c => c.amount > 0).length;
+    if (!days) continue;
+    effortDays += days;
+    const sum = rv.strip.reduce((s, c) => s + c.amount, 0);
+    const byAmount = rv.rule.period !== 'day' && rv.rule.counting !== 'distinct-day' && !isChecklist(rv.rule);
+    lines.push({ days, text: byAmount ? `${rv.row.name}: ${sum} ${unitWord(rv.rule.unit, sum)}` : `${rv.row.name}: ${days} ${days === 1 ? 'day' : 'days'}` });
+  }
+  if (!lines.length) return null;
+  lines.sort((a, b) => b.days - a.days);
+  const shown = lines.slice(0, 4).map(l => l.text);
+  if (lines.length > 4) shown.push(`and ${lines.length - 4} more`);
+  const onTrack = fun('weeks') && (weeksNow(todayKey()).weeks.find(w => w.week === week) || {}).onTrack;
+  const kind = onTrack ? 'That week was on track. Lovely and steady.' : effortDays >= 3 ? 'Steady effort. Every bit counts.' : 'A start is a start, and this week is fresh.';
+  return { week, lines: shown, kind };
+}
+
+function renderHello(show) {
+  const box = $('hello');
+  const v = show && ui.hello;
+  box.hidden = !v;
+  if (!v) { box.replaceChildren(); return; }
+  box.replaceChildren(
+    v.greet ? h('p', { class: 'hello-greet', id: 'hello-greet', text: v.greet }) : null,
+    v.recap ? h('div', { class: 'hello-recap', id: 'hello-recap', 'data-week': v.recap.week },
+      h('p', { class: 'hello-title', text: `Last week (from ${dateLabel(v.recap.week, state.zone)})` }),
+      h('ul', { class: 'hello-lines' }, v.recap.lines.map(t => h('li', { text: t }))),
+      h('p', { class: 'hello-kind', text: v.recap.kind })) : null,
+    h('div', { class: 'row-actions' }, h('button', { class: 'btn btn-light', type: 'button', id: 'hello-ok', text: 'OK', onclick: () => { ui.hello = null; render(); } })));
+}
+
 function renderNav(showSetup) {
   if (CLASSIC) return;
   const tasks = ui.view === 'focus' && ui.pane === 'tasks';
@@ -1117,6 +1294,7 @@ function renderNav(showSetup) {
   tp.hidden = showSetup || !today || !n;
   // "Due" covers today and anything overdue.
   tp.textContent = due ? `${due} ${due === 1 ? 'task' : 'tasks'} due ›` : `${n} open ${n === 1 ? 'task' : 'tasks'} ›`;
+  renderHello(!showSetup && today);
 }
 
 /** A short card keeps its gems and buttons side by side only while both fit; otherwise the buttons go underneath (large text, narrow phones). */
@@ -1219,8 +1397,11 @@ function renderRoutinePanel() {
 
 function openRoutines() {
   const list = state.kv.routines || [];
-  const items = list.length ? list.map(r => h('div', { class: 'routine-row', 'data-routine': r.id },
-    h('span', { text: `${r.name} (${r.rowIds.length} ${hw(r.rowIds.length === 1 ? 'row' : 'rows')})` }),
+  // R2e: morning routines first, then any time, then evening ones.
+  const rank = r => (r.when === 'morning' ? 0 : r.when === 'evening' ? 2 : 1);
+  const ordered = CLASSIC ? list : list.map((r, i) => [r, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(x => x[0]);
+  const items = list.length ? ordered.map(r => h('div', { class: 'routine-row', 'data-routine': r.id, 'data-when': r.when || null },
+    h('span', { text: `${r.name} (${r.rowIds.length} ${hw(r.rowIds.length === 1 ? 'row' : 'rows')})${!CLASSIC && r.when ? ` · ${TIMES_OF_DAY[r.when]}` : ''}` }),
     h('button', { class: 'btn', type: 'button', 'data-action': 'start', text: 'Start', onclick: () => { ui.routineRun = { id: r.id, skipped: [], justStarted: true }; ui.view = 'focus'; ui.pane = 'habits'; $('routines').close(); render(); } }),
     h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'edit', text: 'Edit', onclick: () => editRoutine(r) })))
     : [h('p', { class: 'muted', text: 'No routines yet.' })];
@@ -1236,6 +1417,8 @@ function editRoutine(routine) {
   routineDraft = { id: routine ? routine.id : newId(), isNew: !routine, order: [...chosen, ...rest], picked: new Set(chosen) };
   $('routine-edit-title').textContent = routine ? `Edit ${routine.name}` : 'New routine';
   $('routine-name').value = routine ? routine.name : '';
+  $('routine-when-wrap').hidden = CLASSIC;
+  $('routine-when').value = (routine && routine.when) || '';
   $('routine-error').textContent = '';
   $('routine-delete').hidden = !routine;
   renderRoutineRows();
@@ -1264,6 +1447,9 @@ async function saveRoutine(e) {
   if (!rowIds.length) { $('routine-error').textContent = hw('Tick at least one row.'); return; }
   const list = [...(state.kv.routines || [])];
   const item = { id: d.id, name, rowIds };
+  const old = list.find(r => r.id === d.id);
+  const when = CLASSIC ? old && old.when : $('routine-when').value;
+  if (when) item.when = when;
   const i = list.findIndex(r => r.id === d.id);
   if (i >= 0) list[i] = item; else list.push(item);
   try { await store.saveRoutines(list); } catch (err) { $('routine-error').textContent = store.closed ? 'A newer version is ready. Reloading…' : 'Not saved. Try again.'; return; }
@@ -1451,7 +1637,28 @@ function jarRoom(full) {
     h('div', { class: 'room-shelf', 'aria-hidden': 'true' }),
     full.jars ? h('div', { class: 'shelf room-jars', id: 'shelf', role: 'img', 'aria-label': `${full.jars} full ${full.jars === 1 ? 'jar' : 'jars'} on the shelf` },
       h('div', { class: 'room-side' }, left), h('div', { class: 'room-side room-right' }, right)) : null,
+    roomFrame(full),
     jarArt(full.inJar));
+}
+
+/**
+ * The gem picture hangs on the wall once the first one has started: the one being filled, or the
+ * last finished one while a new one has no gems yet. Tapping it opens that picture.
+ */
+function roomFrame(full) {
+  if (CLASSIC || !fun('jar') || full.beads < 1) return null;
+  const p = picProgress(full.beads);
+  const finishedOne = p.filled === 0 && p.finished > 0;
+  const slot = finishedOne ? p.finished - 1 : p.finished;
+  const pic = picFor(slot), total = cellsOf(pic);
+  const c = pictureCanvas(pic, finishedOne ? total : p.filled, 4);
+  c.className = 'room-frame-canvas'; c.setAttribute('aria-hidden', 'true');
+  return h('button', { class: 'room-frame', type: 'button', id: 'room-frame', 'data-slot': String(slot), 'data-done': String(finishedOne),
+    'aria-label': finishedOne ? `Open your finished picture: ${pic.name}` : gw`Your bead picture on the wall: ${p.filled} of ${total} beads. Open it`,
+    onclick: () => {
+      if (finishedOne) openPicture({ slot });
+      else { const s = $('picture'); if (s) window.scrollTo({ top: Math.max(0, s.getBoundingClientRect().top + window.scrollY - 12), behavior: 'auto' }); }
+    } }, c);
 }
 
 /** One lantern per week: lit when the week was on track, a moon for a rest week, plain otherwise. Never a sad one. */
@@ -1470,8 +1677,9 @@ function lanternRow(weeks) {
 }
 
 /** A bead picture drawn on a canvas: placed beads in colour (from the bottom row up), the rest as faint sockets. */
-function pictureCanvas(pic, filled, cell) {
-  const n = PICTURE_SIZE, c = document.createElement('canvas');
+function pictureCanvas(pic, filled, cell16) {
+  // A smaller picture has bigger squares, so every picture is drawn the same size.
+  const n = pic.size || PICTURE_SIZE, cell = cell16 * PICTURE_SIZE / n, c = document.createElement('canvas');
   c.width = n * cell; c.height = n * cell;
   const g = c.getContext('2d');
   const dark = document.documentElement.dataset.mode !== 'light';
@@ -1490,20 +1698,28 @@ function pictureCanvas(pic, filled, cell) {
 }
 
 const PICTURE_KEYS = PICTURES.map(p => p.key);
-/** The picture in slot `slot`: the one the person chose for it, or the next in the usual order. */
-const picFor = slot => PICTURES[pictureIndex(slot, PICTURE_KEYS, settingsOf().pictures)];
+/**
+ * The picture in slot `slot`: in the current look the first is always the small Little heart;
+ * after it, the one the person chose for the slot, or the next in the usual order.
+ */
+const picFor = slot => (!CLASSIC && slot === 0 ? FIRST_PICTURE : PICTURES[pictureIndex(slot, PICTURE_KEYS, settingsOf().pictures, CLASSIC ? 0 : 1)]);
+const cellsOf = pic => (pic.size || PICTURE_SIZE) ** 2;
+const FULL_CELLS = PICTURE_SIZE * PICTURE_SIZE;
+const picProgress = beads => pictureProgress(beads, PICTURES.length, FULL_CELLS, CLASSIC ? FULL_CELLS : cellsOf(FIRST_PICTURE));
+/** The slot "Choose a picture" sets: while the fixed first picture fills, the one after it. */
+const chooseSlot = cur => (!CLASSIC && cur.finished === 0 ? 1 : cur.finished);
 
 function pictureBlock(full) {
-  const p = pictureProgress(full.beads, PICTURES.length, PICTURE_SIZE * PICTURE_SIZE);
+  const p = picProgress(full.beads);
   const pic = picFor(p.finished);
-  const total = PICTURE_SIZE * PICTURE_SIZE;
+  const total = cellsOf(pic);
   const big = pictureCanvas(pic, p.filled, 18);
   big.className = 'picture-canvas'; big.setAttribute('role', 'img');
   big.setAttribute('aria-label', gw`Bead picture, ${pic.name}: ${p.filled} of ${total} beads placed`);
   const done = [];
   for (let k = Math.max(0, p.finished - 12); k < p.finished; k++) {
     const d = picFor(k);
-    const t = pictureCanvas(d, total, 4);
+    const t = pictureCanvas(d, cellsOf(d), 4);
     t.className = 'picture-thumb'; t.setAttribute('role', 'img'); t.setAttribute('aria-label', `Finished: ${d.name}`); t.title = d.name;
     // A finished picture opens large, with Share.
     done.push(CLASSIC ? t : h('button', { class: 'picture-open', type: 'button', 'data-slot': String(k), 'aria-label': `Open finished picture: ${d.name}`, onclick: () => openPicture({ slot: k }) }, t));
@@ -1528,11 +1744,10 @@ function openPicture(what) {
 function renderPicture() {
   const v = ui.pic;
   if (!v) return;
-  const total = PICTURE_SIZE * PICTURE_SIZE;
-  const cur = pictureProgress(rewards.beads, PICTURES.length, total);
+  const cur = picProgress(rewards.beads);
   const parts = [];
   if (v.slot !== undefined) {
-    const pic = picFor(v.slot);
+    const pic = picFor(v.slot), total = cellsOf(pic);
     $('picture-view-title').textContent = v.fresh ? `Picture finished: ${pic.name}!` : pic.name;
     const big = pictureCanvas(pic, total, 20);
     big.className = 'picture-canvas picture-large'; big.setAttribute('role', 'img'); big.setAttribute('aria-label', `Finished picture: ${pic.name}`);
@@ -1542,16 +1757,18 @@ function renderPicture() {
       h('p', { class: 'note small', id: 'picture-share-msg', role: 'status' }));
   } else $('picture-view-title').textContent = 'Choose a picture';
   if (v.choose || v.fresh) {
-    const chosen = (settingsOf().pictures || {})[cur.finished];
+    const slot = chooseSlot(cur);
+    const chosen = (settingsOf().pictures || {})[slot];
     const option = (key, label, canvas) => h('button', { class: 'picture-option', type: 'button', 'data-pick': key || 'surprise', 'aria-pressed': String((chosen || null) === key && (key !== null || !PICTURE_KEYS.includes(chosen))),
-      onclick: () => choosePicture(cur.finished, key) }, canvas, h('span', { text: label }));
+      onclick: () => choosePicture(slot, key) }, canvas, h('span', { text: label }));
     const mystery = h('span', { class: 'picture-mystery', 'aria-hidden': 'true', text: '?' });
+    const afterFirst = slot !== cur.finished;
     parts.push(
-      h('h3', { id: 'picture-next-title', text: v.fresh ? 'Pick your next picture' : cur.filled ? 'The picture you are filling' : 'Your next picture' }),
-      h('p', { class: 'muted small', text: gw('Every bead you earn fills one square. You can change the picture at any time; your beads stay.') }),
+      h('h3', { id: 'picture-next-title', text: v.fresh ? 'Pick your next picture' : afterFirst ? 'The picture after your little heart' : cur.filled ? 'The picture you are filling' : 'Your next picture' }),
+      h('p', { class: 'muted small', text: afterFirst ? gw`Your first picture is a little heart of ${cellsOf(FIRST_PICTURE)} beads. Pick the bigger one that comes after it; your beads stay.` : gw('Every bead you earn fills one square. You can change the picture at any time; your beads stay.') }),
       h('div', { class: 'picture-options', id: 'picture-options' },
         option(null, 'Surprise me', mystery),
-        ...PICTURES.map(p => { const t = pictureCanvas(p, total, 4); t.className = 'picture-thumb'; t.setAttribute('aria-hidden', 'true'); return option(p.key, p.name, t); })));
+        ...PICTURES.map(p => { const t = pictureCanvas(p, cellsOf(p), 4); t.className = 'picture-thumb'; t.setAttribute('aria-hidden', 'true'); return option(p.key, p.name, t); })));
   }
   $('picture-view-body').replaceChildren(...parts);
 }
@@ -1572,7 +1789,7 @@ async function sharePicture(pic) {
   c.width = 1080; c.height = 1240;
   const g = c.getContext('2d');
   g.fillStyle = '#f6f1e8'; g.fillRect(0, 0, 1080, 1240);
-  g.drawImage(pictureCanvas(pic, PICTURE_SIZE * PICTURE_SIZE, 60), 60, 60);
+  g.drawImage(pictureCanvas(pic, cellsOf(pic), 60), 60, 60);
   g.fillStyle = '#1d1d1b'; g.font = 'bold 56px system-ui, sans-serif'; g.fillText(pic.name, 60, 1120);
   g.fillStyle = '#5d5850'; g.font = '36px system-ui, sans-serif'; g.fillText(gw`A bead picture from ${APP_TITLE}`, 60, 1180);
   const blob = await new Promise(res => c.toBlob(res, 'image/png'));
@@ -1742,6 +1959,34 @@ function dropToJar(rowId) {
   return true;
 }
 
+/**
+ * Big firsts: the first gem, the first full track, the first full jar and the first lantern.
+ * Each is shown once per board (kept on this phone through Undo and restore), at most one a visit,
+ * as its badge art for a moment. It never takes a tap: any tap ends it and goes through.
+ */
+const MOMENTS = { 'first-log': gw('Your first bead!'), 'goal-1': 'Your first full track!', 'jar-1': gw('Your first full jar!'), 'week-1': 'Your first lantern: a week on track!' };
+const MOMENT_MS = 1700;
+async function milestone(keys) {
+  const seen = state.kv.moments || {};
+  const fresh = Object.keys(MOMENTS).filter(k => keys.includes(k) && !seen[k]);
+  if (!fresh.length) return false;
+  const next = { ...seen };
+  for (const k of fresh) next[k] = new Date(now()).toISOString();
+  try { await store.setKv('moments', next); state.kv.moments = next; } catch { return false; }
+  if (CLASSIC || !loud() || ui.momentShown) return false;
+  ui.momentShown = true;
+  const key = fresh[fresh.length - 1];   // the biggest of them
+  $('moment-art').src = `art/badge-${key}.webp`;
+  $('moment-text').textContent = MOMENTS[key];
+  $('moment').dataset.moment = key;
+  $('moment').hidden = false;
+  const end = () => { $('moment').hidden = true; clearTimeout(milestone.t); document.removeEventListener('pointerdown', end, true); };
+  clearTimeout(milestone.t);
+  milestone.t = setTimeout(end, MOMENT_MS);
+  document.addEventListener('pointerdown', end, true);
+  return true;
+}
+
 function burst(container, count = 14) {
   if (!loud() || reducedMotion() || !container) return;
   const colors = ['var(--bead-color)', '#e0a100', '#d4622a', '#127a88', '#6a46b8', '#2f6e2d'];
@@ -1821,20 +2066,22 @@ function renderBoard() {
   if (!groups.length && state.kv.setupDone && !state.rows.some(r => r.todo && !r.archived)) {
     board.append(h('p', { class: 'muted', text: CLASSIC ? hw('No active rows. Tap “Add row” to add one.') : 'No habits yet. Tap “+ Add” to add one.' }));
   }
-  for (const g of groups) {
-    const isOpen = !collapsed[g.category];
-    const listId = 'cat-' + g.category.toLowerCase();
+  groups.forEach((g, gi) => {
+    // A group of the user's own folds open and shut under its own key, apart from the categories.
+    const key = g.custom ? 'group:' + g.category.toLowerCase() : g.category;
+    const isOpen = !collapsed[key];
+    const listId = g.custom ? 'grp-' + gi : 'cat-' + g.category.toLowerCase();
     const toggle = h('button', {
       class: 'group-toggle', type: 'button', 'aria-expanded': String(isOpen), 'aria-controls': listId,
-      'data-category': g.category, onclick: () => toggleCategory(g.category),
+      'data-category': g.custom ? null : g.category, 'data-group': g.custom ? g.category : null, onclick: () => toggleCategory(key),
     }, h('span', { text: g.category }));
     const body = h('div', { id: listId, hidden: !isOpen });
     for (const sg of g.subgroups) {
-      if (g.category === 'Workouts') body.append(h('h3', { text: sg.subgroup || 'Other' }));
+      if (!g.custom && g.category === 'Workouts') body.append(h('h3', { text: sg.subgroup || 'Other' }));
       for (const row of sg.rows) body.append(rowCard(stateOf(row.id), sg.rows));
     }
-    board.append(h('section', { class: 'category', 'data-category': g.category }, toggle, body));
-  }
+    board.append(h('section', { class: 'category', 'data-category': g.custom ? null : g.category, 'data-group': g.custom ? g.category : null }, toggle, body));
+  });
   // Tasks live on the Tasks tab only; the earlier Board listed them too.
   const todos = CLASSIC ? boardTodos() : null;
   if (todos) board.append(todos);
@@ -1904,7 +2151,11 @@ function rowCard(st, peers) {
   const plainReset = st.status === 'ready' && /^Resets /.test(st.note || '');
   const card = h('article', { class: 'row-card', 'data-row': row.id, 'data-category': row.category, 'data-checklist': st.items ? 'true' : null, 'data-name': row.name, 'data-status': st.status,
     'data-few': !st.items && (simple || distinct) && st.fills.length <= 5 ? 'true' : null, 'data-just-done': ui.justDone && ui.justDone.rowId === row.id ? 'true' : null },
-    h('div', { class: 'row-head' }, h('p', { class: 'row-name', text: row.name }), h('span', { class: 'row-sched', text: schedule })),
+    h('div', { class: 'row-head' }, h('p', { class: 'row-name', text: row.name }),
+      // A new best shows for a few seconds where the schedule is.
+      ui.bestChip && ui.bestChip.rowId === row.id && performance.now() < ui.bestChip.until
+        ? h('span', { class: 'best-chip', 'data-best': 'true', text: ui.bestChip.text })
+        : h('span', { class: 'row-sched', text: schedule })),
     row.pinned ? h('p', { class: 'pin-tag', 'data-pinned': 'true', text: 'Pinned' }) : null,
     // The count so far is the big number on the card; the sentence around it is unchanged.
     (() => { const shown = total + (st.extra || 0), txt = progressText(total, rule, st.extra || 0), lead = String(shown) + ' ';
@@ -2076,6 +2327,7 @@ async function logAmount(st, amount, itemId) {
   if (!result) return;
   if (result.status === 'committed') {
     ui.exactFor = null;
+    ui.hello = null;   // the first log answers the greeting
     const before = { ready: readyCount(), reached: st.reached, rewards,
       best: bestDay(row, state.events, result.event.boardDate, now()) };
     const gap = daysSinceLastLog([...state.events, result.event], result.event.boardDate, state.zone, result.event.id);
@@ -2106,22 +2358,30 @@ async function logAmount(st, amount, itemId) {
       clearTimeout(logAmount.linger);
       logAmount.linger = setTimeout(() => { if (ui.justDone && ui.justDone.rowId === row.id) { ui.justDone = null; render(); } }, LINGER_MS + 40);
     }
-    let newBest = false;
+    let newBest = false, firsts = [];
     if (fun('bests')) {
       const prev = before.best.previous;
       const nowBest = bestDay(after.row, state.events, result.event.boardDate, now());
       if (prev && prev.amount > 0 && before.best.today <= prev.amount && nowBest.today > prev.amount) {
         newBest = true;
         notes.push(`New personal best for ${row.name}: ${nowBest.today} ${unitWord(nowBest.unit, nowBest.today)} in a day!`);
+        // A workout also shows it right on its card, once a day for each habit.
+        const day = result.event.boardDate;
+        if (!CLASSIC && row.category === 'Workouts' && (ui.bestShown || {})[row.id] !== day) {
+          ui.bestShown = { ...(ui.bestShown || {}), [row.id]: day };
+          ui.bestChip = { rowId: row.id, text: `New best: ${nowBest.today}`, until: performance.now() + 4000 };
+          setTimeout(() => { if (ui.bestChip && performance.now() >= ui.bestChip.until) { ui.bestChip = null; render(); } }, 4050);
+        }
       }
     }
     if (before.rewards && rewards) {
       const newBadges = rewards.badges.filter(b => b.earned && !before.rewards.badges.find(x => x.key === b.key && x.earned));
       const newStyles = rewards.styles.filter(s => s.unlocked && !before.rewards.styles.find(x => x.key === s.key && x.unlocked));
+      firsts = newBadges.map(b => b.key);
       if (fun('three') && rewards.three.complete && !before.rewards.three.complete) notes.push(bonusNote(rewards.three.ids.length));
       if (fun('jar') && rewards.jars > before.rewards.jars) notes.push(gw('Your bead jar is full! It moved to the shelf and a new jar started.'));
       // A finished picture: said in the message, and shown large a moment later (when celebrations are on).
-      const cells = PICTURE_SIZE * PICTURE_SIZE, doneBefore = Math.floor(before.rewards.beads / cells), doneNow = Math.floor(rewards.beads / cells);
+      const doneBefore = picProgress(before.rewards.beads).finished, doneNow = picProgress(rewards.beads).finished;
       if (!CLASSIC && fun('jar') && doneNow > doneBefore) {
         notes.push(`Picture finished: ${picFor(doneNow - 1).name}!`);
         if (loud()) setTimeout(() => { if (!document.querySelector('dialog[open]')) openPicture({ slot: doneNow - 1, fresh: true }); }, 900);
@@ -2140,7 +2400,11 @@ async function logAmount(st, amount, itemId) {
     render();
     if (goalNow && !row.todo) dropToJar(row.id);
     feedback(allDone ? 'all' : goalNow ? 'goal' : 'drop');
-    if (allDone) bigCelebration('Everything ready is done for now!');
+    // A big first is shown with its badge art instead of the text box.
+    const moment = !CLASSIC && loud() && !ui.momentShown && firsts.some(k => MOMENTS[k] && !(state.kv.moments || {})[k]);
+    milestone(firsts);
+    if (moment) { /* the moment is the celebration */ }
+    else if (allDone) bigCelebration('Everything ready is done for now!');
     else if (goalNow || newBest) burst(document.querySelector(`[data-row="${row.id}"]`) || $('notice'));
     if (row.category === 'Workouts') startRest();
     return;
@@ -2550,6 +2814,7 @@ function rowForm(values, prefix) {
     h('div', { class: 'field-row' },
       h('div', {}, h('label', { for: id('period'), text: 'Repeats' }), period), countingWrap),
     countRow, itemsWrap,
+    CLASSIC ? null : timeAndGroup(values, id),
     preview);
   if (rule.counting === 'distinct-day') { perBead.value = '1'; unit.value = 'times'; }
   if (startsAsList) { beads.value = '10'; perBead.value = '5'; unit.value = 'reps'; }   // sensible numbers if switched to a count
@@ -2592,7 +2857,32 @@ function readRule(root) {
 function readForm(root) {
   const v = n => root.querySelector(`[name=${n}]`).value;
   const category = v('category');
-  return { name: v('name').trim(), category, subgroup: category === 'Workouts' ? v('subgroup') : null, rule: readRule(root) };
+  const out = { name: v('name').trim(), category, subgroup: category === 'Workouts' ? v('subgroup') : null, rule: readRule(root) };
+  // R2e fields: '' means any time / no own group. Absent fields (the older form) keep the row's own.
+  if (root.querySelector('[name=when]')) out.when = v('when') || '';
+  if (root.querySelector('[name=group]')) out.group = v('group');
+  return out;
+}
+
+/** The user's own group names now on the board, in board order (for the Group suggestions). */
+function ownGroups() {
+  const seen = new Map();
+  for (const r of boardOrder(state.rows)) { const g = customGroup(r); if (g && !seen.has(g.toLowerCase())) seen.set(g.toLowerCase(), g); }
+  return [...seen.values()];
+}
+
+/** R2e: time of day and an optional group of the user's own, below the goal. */
+function timeAndGroup(values, id) {
+  const when = h('select', { id: id('when'), name: 'when' },
+    h('option', { value: '', text: 'Any time', selected: !values.when }),
+    ...Object.entries(TIMES_OF_DAY).map(([k, t]) => h('option', { value: k, text: t, selected: values.when === k })));
+  const listId = id('groups');
+  const group = h('input', { id: id('group'), name: 'group', type: 'text', maxlength: String(MAX_GROUP), value: values.group || '', autocomplete: 'off',
+    placeholder: 'e.g. Skincare', list: listId, enterkeyhint: 'done' });
+  return h('div', { class: 'field-row', 'data-time-group': '' },
+    h('div', {}, h('label', { for: id('when'), text: 'Time of day' }), when),
+    h('div', {}, h('label', { for: id('group'), text: 'Own group (optional)' }), group,
+      h('datalist', { id: listId }, ownGroups().map(g => h('option', { value: g })))));
 }
 
 let editorTarget = null;
@@ -2616,7 +2906,7 @@ function openEditor(row, starter) {
 async function saveEditor(e) {
   e.preventDefault();
   const data = readForm($('editor-fields'));
-  const problems = [...validateRowMeta(data), ...validateRule(data.rule)];
+  const problems = [...validateRowMeta(rowMeta(data)), ...validateRule(data.rule)];
   if (problems.length) { $('editor-error').textContent = problems.join(' '); return; }
   try {
     if (editorTarget.mode === 'add') {
