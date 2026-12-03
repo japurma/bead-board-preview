@@ -457,3 +457,20 @@
 #tab-focus i, #tab-board i { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8 2h8l6 6v8l-6 6H8l-6-6V8z'/%3E%3C/svg%3E"); }
 #tab-review i { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8 2h8v3H8zM6 7h12a2 2 0 0 1 2 2v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V9a2 2 0 0 1 2-2z'/%3E%3C/svg%3E"); }
 #tab-settings i { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M10 2h4l.6 2.6 2.3 1.3 2.5-.8 2 3.4-1.9 1.8v2.6l1.9 1.8-2 3.4-2.5-.8-2.3 1.3L14 22h-4l-.6-2.6-2.3-1.3-2.5.8-2-3.4 1.9-1.8v-2.6L2.6 9.3l2-3.4 2.5.8 2.3-1.3zm2 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z'/%3E%3C/svg%3E"); }
+
+/* ---------- third audit, items 5 and 6: narrow phones and large text ---------- */
+/* Buttons wrap onto their own line; they never sit on the gem track. */
+:root[data-look="cozy"] .row-card > .row-actions { flex-wrap: wrap; }
+:root[data-look="cozy"] .row-card[data-few] { grid-template-columns: minmax(0, auto) minmax(0, 1fr); }
+:root[data-look="cozy"] .row-card[data-few] > .beads { min-width: 0; }
+@media (max-width: 359px) {
+  :root[data-look="cozy"] .row-card[data-few] > .beads, :root[data-look="cozy"] .row-card[data-few] > .row-actions { grid-column: 1 / -1; }
+  :root[data-look="cozy"] .row-card[data-few] > .row-actions { justify-content: flex-start; }
+}
+/* A card whose buttons do not fit beside its gems (large text) stacks the same way. */
+:root[data-look="cozy"] .row-card[data-few][data-stack] > .beads, :root[data-look="cozy"] .row-card[data-few][data-stack] > .row-actions { grid-column: 1 / -1; }
+:root[data-look="cozy"] .row-card[data-few][data-stack] > .row-actions { justify-content: flex-start; }
+.lantern figcaption { overflow: hidden; text-overflow: ellipsis; font-size: .72rem; }
+.lanterns { gap: 2px; }
+/* Tick boxes in a pack are all one size. */
+.pack-item .check input[type="checkbox"], .check input[type="checkbox"] { width: 26px; height: 26px; min-width: 26px; flex: none; margin: 0; box-sizing: border-box; }

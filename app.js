@@ -26,7 +26,7 @@ import {
 } from './rewards.js';
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
 
-export const APP_VERSION = 'm4.2-2026-12-02.1';
+export const APP_VERSION = 'm4.2-2026-12-02.2';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -162,6 +162,7 @@ function render() {
   if (showSetup && !$('setup-form').childElementCount) renderSetup();
   for (const v of ['focus', 'board', 'review']) $('tab-' + v).setAttribute('aria-pressed', String(ui.view === v));
   renderNav(showSetup);
+  requestAnimationFrame(stackTightCards);
   renderHead(showSetup);
   // The preview copy says what it is until it has a board; after that the footer mark and Settings do.
   $('preview-box').hidden = !IS_PREVIEW || hasRows;
@@ -1031,6 +1032,18 @@ function renderNav(showSetup) {
   const n = due || open.length;
   tp.hidden = showSetup || !today || !n;
   tp.textContent = due ? `${due} ${due === 1 ? 'task' : 'tasks'} due today ›` : `${n} open ${n === 1 ? 'task' : 'tasks'} ›`;
+}
+
+/** A short card keeps its gems and buttons side by side only while both fit; otherwise the buttons go underneath (large text, narrow phones). */
+function stackTightCards() {
+  for (const card of document.querySelectorAll('.row-card[data-few]')) {
+    card.removeAttribute('data-stack');
+    const beads = card.querySelector(':scope > .beads'), acts = card.querySelector(':scope > .row-actions');
+    if (!beads || !acts) continue;
+    const b = beads.getBoundingClientRect(), a = acts.getBoundingClientRect();
+    const overlap = b.right > a.left + 1 && b.bottom > a.top + 1 && a.bottom > b.top + 1;
+    if (overlap || beads.scrollWidth > beads.clientWidth + 1 || a.height > 70) card.setAttribute('data-stack', 'true');
+  }
 }
 
 function renderHead(showSetup) {
