@@ -105,6 +105,15 @@ const BOARD_KV = ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDon
 // Not in backup files, but kept in saved boards, so putting one back brings it back too.
 const DEVICE_KV = ['moments', 'momentsDue', 'recapSeen', 'notesDue'];
 const COPY_KV = [...BOARD_KV, ...DEVICE_KV];
+// Review m4.9 L1: a saved board records every device key, an absent one as null, so putting it back
+// clears what the board never had (held-back notes from a newer board would otherwise be announced).
+const copyKv = all => {
+  const cur = Object.fromEntries(Object.entries(all).filter(([k]) => COPY_KV.includes(k)));
+  for (const k of DEVICE_KV) if (!(k in cur)) cur[k] = null;
+  return cur;
+};
+// Saved boards made before m4.9-2026-12-03.3 left absent keys out; for these two, absent means none.
+const HELD_KV = ['notesDue', 'momentsDue'];
 export const SAFETY_COPIES = 3;
 export const CLEAR_SCOPES = ['habits', 'tasks', 'all'];
 // kv entries holding whole-board copies: never part of the everyday load (review H3).
@@ -867,7 +876,7 @@ class Store {
       req(rowsStore.getAll()), req(evStore.getAll()), req(kv.getAllKeys()), req(kv.getAll()),
     ]);
     const all = Object.fromEntries(keys.map((k, i) => [k, values[i]]));
-    const cur = Object.fromEntries(Object.entries(all).filter(([k]) => COPY_KV.includes(k)));
+    const cur = copyKv(all);
     let stack = safetyStack(all).filter(c => c.id !== takeCopyId);
     let copy = null;
     if (rows.length || events.length) {
@@ -885,7 +894,7 @@ class Store {
     }
     // A saved board brings back this device's reward memory with it; a backup file has none,
     // so restoring a file leaves it as it is.
-    for (const k of DEVICE_KV) if (Object.prototype.hasOwnProperty.call(data.kv, k)) kv.put(data.kv[k], k);
+    for (const k of DEVICE_KV) if (Object.prototype.hasOwnProperty.call(data.kv, k)) { if (data.kv[k] === null) kv.delete(k); else kv.put(data.kv[k], k); }
     const maxSeq = data.events.reduce((m, e) => Math.max(m, typeof e.seq === 'number' ? e.seq : 0), 0);
     kv.put(Math.max(maxSeq, typeof data.kv.seq === 'number' ? data.kv.seq : 0), 'seq');
     kv.put(true, 'setupDone');
@@ -919,7 +928,7 @@ class Store {
     // Everything belonging to a cleared row goes, and for "everything" any stray entry too.
     const goneEvents = events.filter(e => scope === 'all' || ids.has(e.rowId));
     if (!ids.size && !goneEvents.length) { t.abort(); await finished(t).catch(() => {}); return { rows: 0, events: 0, copy: null }; }
-    const cur = Object.fromEntries(Object.entries(all).filter(([k]) => COPY_KV.includes(k)));
+    const cur = copyKv(all);
     const copy = { id: newId(), savedAt: new Date(this.now()).toISOString(), reason: 'before-clear-' + scope, summary: boardSummary(rows, events), data: { ...extra, rows, events, kv: cur } };
     kv.put([copy, ...safetyStack(all)].slice(0, SAFETY_COPIES), 'safetyCopies');
     kv.delete('preRestore');
@@ -943,14 +952,22 @@ class Store {
    * Puts back a saved board as a swap: the current board becomes a new safety copy first,
    * so putting back can itself be undone (review G1).
    */
-  async putBack(copyId) {
+  async putBack(copyId, { keepSettings = [] } = {}) {
     const t = this.db.transaction('kv', 'readonly');
     const [keys, values] = await Promise.all([req(t.objectStore('kv').getAllKeys()), req(t.objectStore('kv').getAll())]);
     await finished(t);
-    const stack = safetyStack(Object.fromEntries(keys.map((k, i) => [k, values[i]])));
+    const all = Object.fromEntries(keys.map((k, i) => [k, values[i]]));
+    const stack = safetyStack(all);
     const saved = stack.find(c => c.id === copyId);
     if (!saved) throw new Error('That saved board is no longer here.');
-    return this.restoreData(saved.data, { reason: 'before-put-back', takeCopyId: copyId });
+    const data = { ...saved.data, kv: { ...(saved.data.kv || {}) } };
+    // Review m4.9 L1: an older saved board without held-back notes or moments had none.
+    for (const k of HELD_KV) if (!(k in data.kv)) data.kv[k] = null;
+    // Review m4.9 L2: this device's one-time look flags stay as they are, as for a restored file.
+    const mine = all.settings && typeof all.settings === 'object' ? all.settings : {};
+    const keep = Object.fromEntries(keepSettings.filter(k => k in mine).map(k => [k, mine[k]]));
+    if (Object.keys(keep).length) data.kv.settings = { ...(data.kv.settings || {}), ...keep };
+    return this.restoreData(data, { reason: 'before-put-back', takeCopyId: copyId });
   }
 
   /**

@@ -153,8 +153,8 @@ function threeBonusDates(picks, live) {
 }
 
 /**
- * Forgiving weeks on track. A finished week counts when more than half of its weekly-measurable
- * goals were hit. Effort counts, not only full goals: a daily row is hit by any effort (a tick,
+ * Forgiving weeks on track. A finished week counts when at least half of its weekly-measurable
+ * goals were hit, rounded down and at least one (see below; review m4.9 N1). Effort counts, not only full goals: a daily row is hit by any effort (a tick,
  * one set) on 3 days of the week; a weekly row by about two thirds of its goal. A week a row only
  * partly had (it started mid-week, or was paused some days) asks for that share. A week with no
  * logs is a rest week and a missed week doesn't count; neither resets the total.

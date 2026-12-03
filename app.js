@@ -30,7 +30,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.9-2026-12-03.2';
+export const APP_VERSION = 'm4.9-2026-12-03.3';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -569,7 +569,8 @@ function whenPanel(row, due) {
   const showPreview = () => {
     const r = { every: Number(draft.every), unit: draft.unit };
     const ok = String(draft.every || '').trim() !== '' && !validateRepeat(r).length;
-    const from = draft.date && isDateKey(draft.date) && today <= draft.date ? draft.date : today;
+    // Months and years count from the task's own date, also when it is past (review m4.9 L3).
+    const from = draft.date && isDateKey(draft.date) && (today <= draft.date || r.unit === 'months' || r.unit === 'years') ? draft.date : today;
     preview.textContent = ok ? `${everyText(r).replace(/^e/, 'E')} after it’s done. If done ${from === today ? 'today' : 'on ' + dateLabel(from, state.zone)}, the next one is due ${dateLabel(repeatFrom(from, r), state.zone)}.` : '';
     preview.hidden = !ok;
   };
@@ -1924,7 +1925,7 @@ function renderRewards() {
       h('h3', { text: `Weeks on track: ${weeks.total}` }),
       isCozy() ? lanternRow(weeks) : null,
       tw && tw.n ? h('p', { id: 'weeks-now', text: `This week so far: ${tw.hits} of ${tw.n} weekly goals on track.` }) : null,
-      h('p', { class: 'muted small', text: 'A week counts when most goals are hit. Daily goals need 4 good days, so rest days are fine. Rest weeks and missed weeks never reset the count.' })));
+      h('p', { class: 'muted small', text: 'A week counts when about half of its goals are met (1 of 3, 6 of 12). A daily habit counts with any effort on 3 days, so rest days are fine. Rest weeks and missed weeks never reset the count.' })));
   }
   if (fun('styles')) {
     const cur = activeStyle(settingsOf(), full);
@@ -2856,7 +2857,8 @@ function clearCounts(scope) {
   const undone = undoneIds(state.events);
   const habits = state.rows.filter(r => !r.todo), tasks = state.rows.filter(r => r.todo);
   const ids = new Set((scope === 'all' ? state.rows : scope === 'tasks' ? tasks : habits).map(r => r.id));
-  const live = state.events.filter(e => e.type === 'log' && !undone.has(e.id));
+  // Review m4.9 N3: extras past a goal are logs too, and go with their row.
+  const live = state.events.filter(e => (e.type === 'log' || e.type === 'extra') && !undone.has(e.id));
   return {
     habits: scope === 'tasks' ? 0 : habits.length,
     tasks: scope === 'habits' ? 0 : tasks.length,
@@ -3023,7 +3025,7 @@ async function putBack(copy) {
     + '\n\nYour current board is saved first as a safety copy, so you can switch back.';
   if (!confirm(text)) return;
   let counts;
-  try { counts = await store.putBack(copy.id); }
+  try { counts = await store.putBack(copy.id, { keepSettings: [LOOK_SWITCH, TIDE_SWITCH] }); }
   catch { $('import-result').replaceChildren(h('p', { class: 'error', text: 'Nothing was changed. Try again.' })); await reload().catch(() => {}); return; }
   // A board saved by Start over brings back this device's remembered alerts with it.
   const saved = copy.data && copy.data.alerts;

@@ -174,7 +174,8 @@ export function undoMove(row, moveId) {
 
 /**
  * The next occurrence of a repeating to-do. A dated one finished on or before its date counts
- * from that date (an appointment kept on the day, or ticked off early); one finished late, or an
+ * from that date (an appointment kept on the day, or ticked off early). A monthly or yearly one
+ * always counts from its date, also when finished late. A daily or weekly one finished late, or an
  * undated one, counts from the board date it was finished on.
  * Its ID comes from the finishing log, so the same tap can never schedule two.
  */
@@ -183,10 +184,13 @@ export function nextOccurrence(row, event, order) {
   if (!row.todo || validateRepeat(row.repeat).length || !row.repeat) return null;
   // The date the repeat counts from: the date it was due, even after "Tonight" moved it earlier (review m4.6 L4).
   const base = isDateKey(row.repeatBase) ? row.repeatBase : hasDue(row) ? row.due.date : null;
-  const onTime = !!base && event.boardDate <= base;
+  // Months and years (bills, checkups) always count from the date it was due, also when done late
+  // or moved by Tomorrow or Tonight (PM decision on review m4.9 L3): a bill due the 31st stays on the
+  // 31st, clamped to the month's last day. Weeks and days count from the day it was done when late.
+  const monthly = !!MONTH_UNITS[row.repeat.unit];
+  const onTime = !!base && (monthly || event.boardDate <= base);
   const from = onTime ? base : event.boardDate;
   // Months and years keep their day of the month: the task's own, or the date it counts from.
-  const monthly = !!MONTH_UNITS[row.repeat.unit];
   const day = monthly ? (onTime && Number.isInteger(row.repeat.day) ? row.repeat.day : Number(from.slice(8, 10))) : undefined;
   const date = repeatFrom(from, { ...row.repeat, day });
   const next = {
