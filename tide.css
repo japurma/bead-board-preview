@@ -1,0 +1,215 @@
+/* The Tidepool look (John, 2026-12-03): a small cove, each gem a piece of sea glass. It is the
+   Cozy layout repainted: the page carries data-look="cozy" and data-skin="tide", so every rule in
+   cozy.css still applies and these rules (loaded after it, one attribute stronger) win.
+   Day: pale sea-green paper, deep teal ink and buttons. Dusk: deep teal night, mint buttons, a
+   warm coral-and-sand sunset. One warm accent (coral/sand) marks the chip, the moon, the open tab
+   and every celebration. All art is drawn in code (tide.js) until painted art arrives. */
+
+:root[data-look][data-skin="tide"] {
+  --head-font: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  /* the sea-glass colours, under the Cozy names so every rule that picks a gem colour keeps working */
+  --rose-l: #ffd3b2; --rose-m: #ed947d; --rose-d: #c96163;      /* coral */
+  --violet-l: #d6daff; --violet-m: #a69dce; --violet-d: #756e9c;  /* lilac */
+  --teal-l: #a4f2d5; --teal-m: #5fc3ad; --teal-d: #168580;        /* mint */
+  --amber-l: #f5df9b; --amber-m: #e8bd70; --amber-d: #a7834e;     /* sand */
+  --blue-l: #a5e4e4; --blue-m: #64c1ca; --blue-d: #388aa1;        /* aqua */
+  --green-l: #c8f0b8; --green-m: #7fc48a; --green-d: #3f7f52;     /* kelp */
+  --gem-l: var(--teal-l); --gem-m: var(--teal-m); --gem-d: var(--teal-d);
+  --warm: #f0a27a; --warm-2: #e8bd70; --warm-3: #e0866b;
+  --stone: polygon(0 37.5%, 24.1% 4.2%, 75.9% 0, 100% 33.3%, 96.6% 70.8%, 58.6% 100%, 13.8% 83.3%);
+}
+
+/* Day */
+:root[data-look][data-skin="tide"][data-mode="light"] {
+  --ink: #173f3c; --muted: #4d6861; --bg: #eef3ec; --card: #fbfcf7; --line: #c7d3c7;
+  --accent: #17685d; --accent-ink: #f9fff3; --accent-soft: rgba(23, 104, 93, .11); --ok: #17603c; --error: #a11a1a;
+  --bead-empty: #e4ece3; --panel: rgba(255, 255, 255, .86); --field: #ffffff;
+  --glass: linear-gradient(160deg, #fbfcf7, #f3f6f0);
+  --card-edge: 0 2px 0 #c7d3c7, 0 10px 22px rgba(23, 63, 60, .10);
+  --tray: linear-gradient(180deg, #e9f0e7, #dde8de);
+  --tray-in: inset 0 2px 5px rgba(23, 63, 60, .14);
+  --bar: #fbfcf7;
+  --sheet: #f6f9f3; --toast: #173f3c; --toast-ink: #f9fff3;
+  --gold-1: #2a8a7b; --gold-2: #17685d; --gold-3: #175f55; --gold-ink: #f9fff3; --gold-edge: #0d4a42;
+  --warm-ink: #7a3a1c;
+  --page:
+    radial-gradient(70% 34% at 85% 0%, rgba(240, 162, 122, .20), transparent),
+    radial-gradient(60% 30% at 0% 100%, rgba(95, 195, 173, .16), transparent),
+    linear-gradient(180deg, #e4efe9 0%, #eef3ec 35%, #f3f6f0 100%);
+}
+
+/* Dusk */
+:root[data-look][data-skin="tide"][data-mode="dark"] {
+  --ink: #edeee0; --muted: #becbc0; --bg: #142c31; --card: #1c383b; --line: rgba(237, 238, 224, .17);
+  --accent: #afddc6; --accent-ink: #173e38; --accent-soft: rgba(175, 221, 198, .13); --ok: #a4f2d5; --error: #ffb9b0;
+  --bead-empty: #234448; --panel: rgba(237, 238, 224, .07); --field: rgba(0, 0, 0, .22);
+  --glass: linear-gradient(160deg, rgba(38, 72, 74, .94), rgba(28, 56, 59, .94));
+  --card-edge: 0 10px 26px rgba(0, 0, 0, .28);
+  --tray: radial-gradient(80% 120% at 50% 100%, rgba(240, 162, 122, .10), rgba(0, 0, 0, .25));
+  --tray-in: inset 0 2px 7px rgba(0, 0, 0, .38);
+  --bar: #10252a;
+  --sheet: #1a3437; --toast: rgba(9, 26, 30, .96); --toast-ink: #edeee0;
+  --gold-1: #cdeedd; --gold-2: #afddc6; --gold-3: #8fc9ad; --gold-ink: #173e38; --gold-edge: #5e9c86;
+  --warm-ink: #ffd9c2;
+  --page:
+    radial-gradient(1.5px 1.5px at 40px 60px, #fff 50%, transparent 51%), radial-gradient(1px 1px at 130px 26px, #fff 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 300px 70px, #fff 50%, transparent 51%), radial-gradient(1px 1px at 230px 120px, #fff 50%, transparent 51%),
+    radial-gradient(55% 22% at 75% 0%, rgba(224, 160, 140, .28), transparent),
+    linear-gradient(180deg, #38496d 0%, #4a5577 9%, #876e88 17%, #2a4549 26%, #142c31 42%, #142c31 100%);
+}
+
+/* ---------- heading, the moon and the gem chip ---------- */
+:root[data-look][data-skin="tide"] h1 { text-shadow: none; letter-spacing: .2px; }
+:root[data-look][data-skin="tide"][data-mode="light"] .head-sub { color: var(--muted); }
+:root[data-look][data-skin="tide"] .moon:not([hidden]) {
+  color: #5a2a14; background: radial-gradient(circle at 40% 35%, #fff1e2, #f5c09d 55%, var(--warm-3)); box-shadow: 0 0 20px rgba(240, 162, 122, .45);
+}
+.gem-chip { display: none; }
+:root[data-look][data-skin="tide"] .gem-chip:not([hidden]) {
+  display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 48px; padding: 0 14px 0 10px; margin: 0;
+  border-radius: 24px; border: 1.5px solid var(--warm); background: rgba(240, 162, 122, .14); color: var(--ink);
+  font: inherit; font-size: .9rem; font-weight: 700; white-space: nowrap; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+:root[data-look][data-skin="tide"] .gem-chip b { font-size: 1.05rem; font-weight: 800; color: var(--warm-ink); }
+:root[data-look][data-skin="tide"] .gem-chip:focus-visible { outline: 3px solid var(--warm); outline-offset: 2px; }
+.gem-chip-icon { display: block; width: 18px; height: 16px; clip-path: var(--stone);
+  background: linear-gradient(135deg, #ffd3b2 0 35%, #ed947d 35% 70%, #c96163 70%); }
+@media (max-width: 389px) { .gem-chip-word { display: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-look][data-skin="tide"] .gem-chip.jar-bump .gem-chip-icon { animation: jar-bump .4s ease; }
+}
+
+/* ---------- tabs ---------- */
+:root[data-look][data-skin="tide"] .tab[aria-pressed="true"] { color: var(--warm-ink); }
+:root[data-look][data-skin="tide"][data-mode="dark"] .tab[aria-pressed="true"] { color: #ffc9a8; }
+:root[data-look][data-skin="tide"] .tab[aria-pressed="true"] i { background: var(--warm-3); }
+:root[data-look][data-skin="tide"][data-mode="dark"] .tab[aria-pressed="true"] i { background: var(--warm); }
+:root[data-look][data-skin="tide"] .tab[aria-pressed="true"]::after { content: ""; position: absolute; top: 0; left: 30%; right: 30%; height: 3px; border-radius: 0 0 3px 3px; background: var(--warm); }
+:root[data-look][data-skin="tide"] .tab-badge { background: var(--warm-3); color: #fff; border-color: transparent; }
+:root[data-look][data-skin="tide"] #tab-focus i, :root[data-look][data-skin="tide"] #tab-board i {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 9 6 3l10-1 6 6-1 7-8 6-9-3z'/%3E%3C/svg%3E"); }
+
+/* ---------- buttons ---------- */
+:root[data-look][data-skin="tide"] .btn { box-shadow: 0 3px 0 var(--gold-edge); }
+:root[data-look][data-skin="tide"] .btn-light { box-shadow: none; }
+:root[data-look][data-skin="tide"] .btn:disabled { box-shadow: none; }
+:root[data-look][data-skin="tide"] .link-btn { color: var(--accent); }
+:root[data-look][data-skin="tide"][data-mode="light"] .link-btn { color: #17685d; }
+
+/* ---------- cards ---------- */
+:root[data-look][data-skin="tide"] .row-card, :root[data-look][data-skin="tide"] .card, :root[data-look][data-skin="tide"] .review-card,
+:root[data-look][data-skin="tide"] .reward-block, :root[data-look][data-skin="tide"] .three, :root[data-look][data-skin="tide"] .routine,
+:root[data-look][data-skin="tide"] .todo-card { border-color: var(--line); backdrop-filter: none; }
+:root[data-look][data-skin="tide"] .notice { border-color: var(--line); }
+:root[data-look][data-skin="tide"] .row-status[data-status="waiting"], :root[data-look][data-skin="tide"] .row-status[data-status="not-started"] { color: var(--muted); }
+:root[data-look][data-skin="tide"] .pin-tag { color: var(--warm-ink); }
+
+:root[data-look][data-skin="tide"][data-mode="light"] .pointer { color: #17685d; }
+:root[data-look][data-skin="tide"] .hello-card { border-color: var(--warm); }
+/* ---------- sea glass: the gems take a rounded stone shape ---------- */
+:root[data-look][data-skin="tide"] .bead, :root[data-look][data-skin="tide"] .jgem, :root[data-look][data-skin="tide"] .gem-fly { clip-path: var(--stone); }
+:root[data-look][data-skin="tide"] .bead {
+  background:
+    linear-gradient(to top, transparent calc(var(--fill) * 100%), var(--bead-empty) calc(var(--fill) * 100%)),
+    linear-gradient(28deg, transparent 0 58%, rgba(255, 255, 255, .55) 58% 62%, transparent 62%),
+    linear-gradient(135deg, var(--gem-l) 0 34%, var(--gem-m) 34% 68%, var(--gem-d) 68%);
+}
+:root[data-look][data-skin="tide"] .bead[data-fill="0.0000"] { clip-path: none; background: transparent; border-radius: 40% 50% 45% 55%; border-color: rgba(237, 238, 224, .38); }
+:root[data-look][data-skin="tide"][data-mode="light"] .bead[data-fill="0.0000"] { border-color: rgba(23, 104, 93, .42); }
+:root[data-look][data-skin="tide"][data-mode="dark"] .row-card .beads { box-shadow: var(--tray-in); }
+:root[data-look][data-skin="tide"] .jgem { --l: #ffd3b2; --m: #ed947d; --d: #c96163;
+  background: linear-gradient(28deg, transparent 0 58%, rgba(255, 255, 255, .6) 58% 63%, transparent 63%), linear-gradient(135deg, var(--l) 0 34%, var(--m) 34% 68%, var(--d) 68%); }
+:root[data-look][data-skin="tide"] .jgem[data-c="violet"] { --l: #d6daff; --m: #a69dce; --d: #756e9c; }
+:root[data-look][data-skin="tide"] .jgem[data-c="teal"] { --l: #a4f2d5; --m: #5fc3ad; --d: #168580; }
+:root[data-look][data-skin="tide"] .jgem[data-c="amber"] { --l: #f5df9b; --m: #e8bd70; --d: #a7834e; }
+:root[data-look][data-skin="tide"] .jgem[data-c="blue"] { --l: #a5e4e4; --m: #64c1ca; --d: #388aa1; }
+:root[data-look][data-skin="tide"] .jgem[data-c="green"] { --l: #c8f0b8; --m: #7fc48a; --d: #3f7f52; }
+:root[data-look][data-skin="tide"] .gem-fly { --gem-l: #ffd3b2; --gem-m: #ed947d; --gem-d: #c96163;
+  background: linear-gradient(135deg, var(--gem-l) 0 34%, var(--gem-m) 34% 68%, var(--gem-d) 68%); }
+:root[data-look][data-skin="tide"] .item-chip[data-done="true"] { background: linear-gradient(var(--teal-l), var(--teal-m) 80%); color: #0d3c37; border-color: var(--teal-m); }
+
+/* ---------- Progress: day cells, badges, styles ---------- */
+:root[data-look][data-skin="tide"] .day { background: #20403f; }
+:root[data-look][data-skin="tide"][data-mode="light"] .day { background: #fbfcf7; }
+:root[data-look][data-skin="tide"] .day.hit { background: linear-gradient(#ffd9bf, var(--warm)); color: #4a1f0c; border-color: #ffd3b2; }
+:root[data-look][data-skin="tide"] .day.hit b { color: #5a2410; }
+:root[data-look][data-skin="tide"] .badge.earned { border-color: var(--warm); }
+:root[data-look][data-skin="tide"] .style-btn[aria-pressed="true"] { border-color: var(--warm); }
+
+/* ---------- dialogs, the Undo band, the rest bar ---------- */
+:root[data-look][data-skin="tide"] dialog::backdrop { background: rgba(6, 22, 26, .55); }
+:root[data-look][data-skin="tide"] .undo-bar .btn-light, :root[data-look][data-skin="tide"] .undo-bar.mini #undo { color: #ffc9a8; }
+:root[data-look][data-skin="tide"] .rest-bar { background: linear-gradient(#2a8a7b, #175f55); }
+
+/* ---------- the cove (Progress): drawn in code, the jar standing on the beach ---------- */
+:root[data-look][data-skin="tide"] .room { background: #2a4549; aspect-ratio: 360 / 264; border: 1px solid var(--line); box-shadow: var(--card-edge); }
+:root[data-look][data-skin="tide"][data-mode="light"] .room { background: #cfe6dc; }
+.tide-cove-wrap { position: absolute; inset: 0; }
+.tide-cove-wrap svg { display: block; width: 100%; height: 100%; }
+:root[data-look][data-skin="tide"] .room-shelf { display: none; }
+:root[data-look][data-skin="tide"] .jar-art { left: 54%; bottom: 7%; width: 34%; }
+:root[data-look][data-skin="tide"] .room-jars { bottom: 6%; left: 2%; right: 2%; }
+:root[data-look][data-skin="tide"] .room-side { width: 30%; }
+/* The picture hangs from the cliff on the right, as driftwood, clear of the lighthouse on the left. */
+:root[data-look][data-skin="tide"] .room-frame { left: auto; right: 6%; top: 9%; width: 18%;
+  border: 5px solid #b89a74; border-radius: 6px; background: #fbf6ea; box-shadow: inset 0 0 0 2px #e6d4b6, 0 4px 10px rgba(10, 30, 34, .35); }
+:root[data-look][data-skin="tide"] .room-frame::before { border-color: #8a6f4e; }
+:root[data-look][data-skin="tide"] .room-frame:focus-visible { outline-color: var(--warm); }
+/* The jar card reads as the page's hero: the cove, then one warm line with the count. */
+:root[data-look][data-skin="tide"] #jar-text { font-size: 1.1rem; color: var(--ink); }
+:root[data-look][data-skin="tide"] #jar-text::first-letter { color: var(--warm-ink); }
+:root[data-look][data-skin="tide"] .lantern[data-kind="lit"] img { filter: drop-shadow(0 0 10px rgba(240, 162, 122, .7)); }
+
+/* ---------- celebrations: livelier, warm-rimmed, short ---------- */
+:root[data-look][data-skin="tide"] .moment-box, :root[data-look][data-skin="tide"] .celebrate-box {
+  position: relative; overflow: hidden; color: #f9fff3; border: 2px solid var(--warm); border-radius: 30px;
+  background:
+    radial-gradient(120% 60% at 50% 115%, rgba(95, 195, 173, .55), transparent 60%),
+    radial-gradient(90% 50% at 50% -10%, rgba(240, 162, 122, .45), transparent 65%),
+    linear-gradient(170deg, #1f5b5a, #143a3f 60%, #10303a);
+  box-shadow: 0 0 0 6px rgba(240, 162, 122, .18), 0 18px 44px rgba(6, 22, 26, .5), 0 0 40px rgba(240, 162, 122, .3);
+}
+:root[data-look][data-skin="tide"] .moment-box p, :root[data-look][data-skin="tide"] .celebrate-box p { position: relative; text-shadow: 0 1px 0 rgba(0, 0, 0, .25); }
+:root[data-look][data-skin="tide"] .moment-box img { position: relative; filter: drop-shadow(0 6px 12px rgba(6, 22, 26, .45)); }
+/* Two soft rings ripple out behind the art. */
+:root[data-look][data-skin="tide"] .moment-box::before, :root[data-look][data-skin="tide"] .moment-box::after {
+  content: ""; position: absolute; left: 50%; top: 96px; width: 150px; height: 150px; margin: -75px 0 0 -75px; border-radius: 50%;
+  border: 2px solid rgba(255, 211, 178, .5); pointer-events: none; opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-look][data-skin="tide"] .moment:not([hidden]) .moment-box::before { animation: tide-ripple 1.4s ease-out .1s; }
+  :root[data-look][data-skin="tide"] .moment:not([hidden]) .moment-box::after { animation: tide-ripple 1.4s ease-out .45s; }
+  :root[data-look][data-skin="tide"] .moment:not([hidden]) .moment-box img { animation: tide-bob 1.5s ease-in-out; }
+  @keyframes tide-ripple { 0% { transform: scale(.5); opacity: .9; } 100% { transform: scale(1.7); opacity: 0; } }
+  @keyframes tide-bob { 0% { transform: translateY(14px) rotate(-6deg) scale(.85); } 35% { transform: translateY(-6px) rotate(3deg) scale(1.06); } 65% { transform: translateY(2px) rotate(-1deg); } 100% { transform: none; } }
+}
+/* A short flash (goal, full jar, badge) is smaller than a big first. */
+.moment[data-moment^="flash-"] .moment-box { max-width: 240px; padding: 14px 18px 12px; }
+.moment[data-moment^="flash-"] .moment-box img { width: 112px; height: 112px; }
+.moment[data-moment^="flash-"] .moment-box::before, .moment[data-moment^="flash-"] .moment-box::after { top: 70px; width: 110px; height: 110px; margin: -55px 0 0 -55px; }
+.moment[data-moment^="flash-"] .moment-box p { font-size: 1.1rem; }
+
+/* ---------- iPad and wide screens: no big empty space ---------- */
+@media (min-width: 700px) {
+  :root[data-look][data-skin="tide"] .top, :root[data-look][data-skin="tide"] main { max-width: 1040px; margin-left: auto; margin-right: auto; }
+  :root[data-look][data-skin="tide"] .tabs { justify-content: center; gap: 24px; }
+  /* Habit cards sit two to a row; headings, notes and the to-do list keep the full width. */
+  :root[data-look][data-skin="tide"] #focus-list:not(:empty), :root[data-look][data-skin="tide"] #focus-list .time-group,
+  :root[data-look][data-skin="tide"] #board .category > div:not(.line-list) {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; align-items: start; }
+  :root[data-look][data-skin="tide"] #focus-list > :not(.row-card), :root[data-look][data-skin="tide"] #focus-list .time-group > :not(.row-card),
+  :root[data-look][data-skin="tide"] #board .category > div > :not(.row-card) { grid-column: 1 / -1; }
+  :root[data-look][data-skin="tide"] #board .line-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
+  :root[data-look][data-skin="tide"] #board .line-list > :not(.row-line) { grid-column: 1 / -1; }
+  /* Progress: the cove on the left, the week in short and the lanterns beside it. */
+  :root[data-look][data-skin="tide"] #review:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); column-gap: 16px; align-items: start; grid-auto-flow: row dense; }
+  :root[data-look][data-skin="tide"] #review > *, :root[data-look][data-skin="tide"] #rewards > * { grid-column: 1 / -1; }
+  :root[data-look][data-skin="tide"] #rewards > #jar { grid-column: 1; grid-row: span 3; }
+  :root[data-look][data-skin="tide"] #review > .week-nav, :root[data-look][data-skin="tide"] #rewards > #weeks, :root[data-look][data-skin="tide"] #rewards > #recap-block { grid-column: 2; }
+  :root[data-look][data-skin="tide"] #review-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; align-items: start; }
+  :root[data-look][data-skin="tide"] #review-list > :not(.review-card) { grid-column: 1 / -1; }
+  :root[data-look][data-skin="tide"] dialog { max-width: 620px; }
+}
+@media (min-width: 1100px) {
+  :root[data-look][data-skin="tide"] #focus-list:not(:empty), :root[data-look][data-skin="tide"] #focus-list .time-group,
+  :root[data-look][data-skin="tide"] #board .category > div:not(.line-list), :root[data-look][data-skin="tide"] #review-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

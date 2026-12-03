@@ -28,8 +28,9 @@ import {
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
 import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
+import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.8-2026-12-03.2';
+export const APP_VERSION = 'm4.9-2026-12-03.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -1162,20 +1163,24 @@ async function loadSample() {
 // mode); the earlier board looks stay selectable. `data-mode` is the light or dark actually
 // in use, worked out here once so the styles don't have to repeat every rule three times.
 const OLD_LOOKS = ['plain', 'wood', 'slate', 'pastel'];
-const lookOf = s => (OLD_LOOKS.includes(s.look) ? s.look : 'cozy');
+// Tidepool (John, 2026-12-03) is the main look now. It is the Cozy layout with its own colours and art: the page carries
+// data-look="cozy" and data-skin="tide", so every Cozy rule still applies and tide.css repaints it.
+const lookOf = s => (OLD_LOOKS.includes(s.look) || s.look === 'cozy' ? s.look : 'tide');
+const isTide = () => document.documentElement.dataset.skin === 'tide';
 const darkQuery = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
 /**
  * The first time this version opens a board, the look is set to Cozy once, whatever was saved
  * before, and a board that already has something on it gets a short note. It is recorded in
  * the settings (one flag), so it never happens a second time; every look stays selectable.
  */
-const LOOK_SWITCH = 'gemletLook';
+const LOOK_SWITCH = 'gemletLook', TIDE_SWITCH = 'tideLook';
 async function switchLookOnce() {
   const s = settingsOf();
-  if (s[LOOK_SWITCH]) return;
+  // Once for Gemlet's look, and once more for Tidepool: each board is switched one time, with a note.
+  if (s[LOOK_SWITCH] && s[TIDE_SWITCH]) return;
   const hadBoard = state.rows.length > 0 || !!state.kv.setupDone;
-  try { await store.setKv('settings', { ...s, look: 'cozy', [LOOK_SWITCH]: 1 }); } catch { return; }   // tried again next time
-  if (hadBoard) ui.notice = `You’re on the new ${APP_TITLE} look. You can change it in Settings.`;
+  try { await store.setKv('settings', { ...s, look: 'tide', [LOOK_SWITCH]: s[LOOK_SWITCH] || 1, [TIDE_SWITCH]: 1 }); } catch { return; }   // tried again next time
+  if (hadBoard) ui.notice = 'You’re on the new Tidepool look. You can change it in Settings.';
   await reload();
 }
 
@@ -1184,11 +1189,12 @@ function applyLook() {
   const root = document.documentElement;
   if (s.theme === 'light' || s.theme === 'dark') root.dataset.theme = s.theme; else delete root.dataset.theme;
   const look = lookOf(s);
-  if (look === 'plain') delete root.dataset.look; else root.dataset.look = look;
+  if (look === 'plain') delete root.dataset.look; else root.dataset.look = look === 'tide' ? 'cozy' : look;
+  if (look === 'tide') root.dataset.skin = 'tide'; else delete root.dataset.skin;
   const dark = s.theme === 'dark' || (s.theme !== 'light' && !!darkQuery && darkQuery.matches);
   root.dataset.mode = dark ? 'dark' : 'light';
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = look === 'cozy' ? (dark ? '#1b1442' : '#b9a0ec') : '#0a5279';
+  if (meta) meta.content = look === 'tide' ? (dark ? '#2d3d5e' : '#cfe6dc') : look === 'cozy' ? (dark ? '#1b1442' : '#b9a0ec') : '#0a5279';
 }
 const isCozy = () => document.documentElement.dataset.look === 'cozy';
 
@@ -1376,6 +1382,13 @@ function renderHead(showSetup) {
     $('moon').setAttribute('aria-label', CLASSIC ? `Today’s three: ${th.done.length} of ${th.ids.length} done` : `Today’s three bonus picks: ${th.done.length} of ${th.ids.length} logged. Show them.`);
     $('moon').setAttribute('role', 'button');
     $('moon').tabIndex = 0;
+  }
+  // Tidepool: the jar lives on Progress. The home tabs show one slim chip with its count; a tap opens Progress.
+  const chip = isTide() && !showSetup && ui.view !== 'review' && fun('jar') && !!rewards;
+  $('gem-chip').hidden = !chip;
+  if (chip) {
+    $('gem-chip').replaceChildren(h('span', { class: 'gem-chip-icon', 'aria-hidden': 'true' }), h('b', { text: String(rewards.inJar) }), ` of ${JAR_SIZE}`, h('span', { class: 'gem-chip-word', text: ' gems' }));
+    $('gem-chip').setAttribute('aria-label', `Gem jar: ${rewards.inJar} of ${JAR_SIZE} gems, ${JAR_SIZE - rewards.inJar} to go. Open Progress.`);
   }
 }
 
@@ -1660,18 +1673,24 @@ function jarArt(count) {
     g.style.bottom = `${r * 11.2 + jy}%`;
     gems.append(g);
   }
+  const tide = isTide();
   return h('div', { class: 'jar-art', role: 'img', 'aria-label': `${count} of ${JAR_SIZE} in this jar` },
-    h('img', { class: 'jar-layer', src: 'art/jar-back.webp', alt: '', width: '300', height: '360' }), gems,
-    h('img', { class: 'jar-layer', src: 'art/jar-front.webp', alt: '', width: '300', height: '360' }));
+    h('img', { class: 'jar-layer', src: tide ? TIDE_JAR.back : 'art/jar-back.webp', alt: '', width: '300', height: '360' }), gems,
+    h('img', { class: 'jar-layer', src: tide ? TIDE_JAR.front : 'art/jar-front.webp', alt: '', width: '300', height: '360' }));
 }
 
 /** The room: the jar on its shelf, with up to six finished jars beside it. */
+const TIDE_JAR = { back: jarBack(), front: jarFront() };
 function jarRoom(full) {
-  const small = i => h('img', { class: 'jar-small', src: `art/jar-small-${GEM_SET[i % GEM_SET.length]}.webp`, alt: '', width: '90', height: '120', 'data-jar': String(i + 1) });
+  const tide = isTide();
+  const small = i => h('img', { class: 'jar-small', src: tide ? smallJar(i) : `art/jar-small-${GEM_SET[i % GEM_SET.length]}.webp`, alt: '', width: '90', height: '120', 'data-jar': String(i + 1) });
+  // Tidepool: the room is a cove, drawn in code, with the jar standing on the beach.
+  const cove = tide ? h('div', { class: 'tide-cove-wrap', 'aria-hidden': 'true' }) : null;
+  if (cove) cove.innerHTML = coveSvg(document.documentElement.dataset.mode === 'dark');
   const shown = Math.min(full.jars, 6);
   const left = [], right = [];
   for (let i = 0; i < shown; i++) (i % 2 ? right : left).push(small(i));
-  return h('div', { class: 'room', id: 'room' },
+  return h('div', { class: 'room', id: 'room' }, cove,
     h('div', { class: 'room-shelf', 'aria-hidden': 'true' }),
     full.jars ? h('div', { class: 'shelf room-jars', id: 'shelf', role: 'img', 'aria-label': `${full.jars} full ${full.jars === 1 ? 'jar' : 'jars'} on the shelf` },
       h('div', { class: 'room-side' }, left), h('div', { class: 'room-side room-right' }, right)) : null,
@@ -1986,7 +2005,9 @@ const FLY_MS = 620;
 function dropToJar(rowId) {
   if (CLASSIC || !loud() || reducedMotion()) return false;
   const from = [...document.querySelectorAll(`[data-row="${rowId}"] .bead`)].filter(b => b.getClientRects().length && parseFloat(b.dataset.fill) >= 1).pop();
-  const tab = $('tab-review'), icon = tab && tab.querySelector('i');
+  // Tidepool: the gem drops into the chip at the top, which holds the jar's count.
+  const chipOn = isTide() && !$('gem-chip').hidden;
+  const tab = chipOn ? $('gem-chip') : $('tab-review'), icon = tab && tab.querySelector(chipOn ? '.gem-chip-icon' : 'i');
   if (!from || !icon || tab.hidden || !icon.getClientRects().length || typeof Element.prototype.animate !== 'function') return false;
   const a = from.getBoundingClientRect(), b = icon.getBoundingClientRect();
   const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2);
@@ -2043,13 +2064,33 @@ async function milestone(keys) {
   } catch { return false; }
   if (!key) return false;
   ui.momentShown = true;
-  $('moment-art').src = `art/badge-${key}.webp`;
+  $('moment-art').src = isTide() ? celebrationArt(key) : `art/badge-${key}.webp`;
   $('moment-text').textContent = MOMENTS[key];
   $('moment').dataset.moment = key;
   $('moment').hidden = false;
   const end = () => { $('moment').hidden = true; clearTimeout(milestone.t); document.removeEventListener('pointerdown', end, true); };
   clearTimeout(milestone.t);
   milestone.t = setTimeout(end, MOMENT_MS);
+  document.addEventListener('pointerdown', end, true);
+  return true;
+}
+
+/**
+ * Tidepool's short celebrations (John: "celebrating and showing progress, but not staying on the main
+ * screen"): a goal, a full jar or a new badge shows its sea-glass art for a moment, then goes. Same
+ * rules as a big first: only when celebrations are on and not quiet, never over another one, and any
+ * tap ends it and goes through. It is not remembered, so it does not use up the visit's big first.
+ */
+const FLASH_MS = 1500;
+function flash(kind, text) {
+  if (CLASSIC || !isTide() || !loud() || !$('moment').hidden || document.querySelector('dialog[open]')) return false;
+  $('moment-art').src = celebrationArt(kind);
+  $('moment-text').textContent = text;
+  $('moment').dataset.moment = 'flash-' + kind;
+  $('moment').hidden = false;
+  const end = () => { $('moment').hidden = true; clearTimeout(milestone.t); document.removeEventListener('pointerdown', end, true); };
+  clearTimeout(milestone.t);
+  milestone.t = setTimeout(end, FLASH_MS);
   document.addEventListener('pointerdown', end, true);
   return true;
 }
@@ -2225,7 +2266,8 @@ function rowCard(st, peers) {
       st.unnamed ? h('p', { class: 'row-status', 'data-unnamed': String(st.unnamed), text: `${st.unnamed} ${st.unnamed === 1 ? 'tick' : 'ticks'} without a name, made in an older version. ${st.unnamed === 1 ? 'It counts' : 'They count'} toward the total.` }) : null)
     : dots(false);
   let label;
-  if (st.ready && st.items) label = `Next: ${st.nextItem.name} · ${total + 1} of ${goal}`;
+  // A checklist's button names the move it ticks ("+ Touch toes"); the line under the gems already gives the count.
+  if (st.ready && st.items) label = `+ ${st.nextItem.name}`;
   else if (st.ready) label = presetLabel(st.preset, rule.unit);
   else if (st.status === 'paused') label = 'Paused';
   else if (st.reached) label = 'Goal reached ✓';
@@ -2233,7 +2275,7 @@ function rowCard(st, peers) {
   else label = 'Not started yet';
   const presetBtn = h('button', {
     class: 'btn btn-big', type: 'button', 'data-action': 'preset', disabled: !st.ready,
-    'aria-label': `${row.name}: ${label}`, text: label, onclick: () => logAmount(st, st.preset),
+    'aria-label': st.ready && st.items ? `${row.name}: tick ${st.nextItem.name}, ${total + 1} of ${goal}` : `${row.name}: ${label}`, text: label, onclick: () => logAmount(st, st.preset),
   });
   // A one-per-tap row ("Log one") has no use for another amount beside its button: there it
   // sits in More. Rows counted in reps or minutes keep it beside the button.
@@ -2502,7 +2544,7 @@ async function logAmount(st, amount, itemId) {
       clearTimeout(logAmount.linger);
       logAmount.linger = setTimeout(() => { if (ui.justDone && ui.justDone.rowId === row.id) { ui.justDone = null; render(); } }, LINGER_MS + 40);
     }
-    let firsts = [];
+    let firsts = [], badgeNow = null, jarNow = false, pictureNow = false;
     const bestNote = newBestNote(row, after.row, before.best, result.event.boardDate);
     const newBest = !!bestNote;
     if (bestNote) notes.push(bestNote);
@@ -2510,12 +2552,15 @@ async function logAmount(st, amount, itemId) {
       const newBadges = rewards.badges.filter(b => b.earned && !before.rewards.badges.find(x => x.key === b.key && x.earned));
       const newStyles = rewards.styles.filter(s => s.unlocked && !before.rewards.styles.find(x => x.key === s.key && x.unlocked));
       firsts = newBadges.map(b => b.key);
+      badgeNow = newBadges.length ? newBadges[newBadges.length - 1] : null;
+      jarNow = fun('jar') && rewards.jars > before.rewards.jars;
       if (fun('three') && rewards.three.complete && !before.rewards.three.complete) notes.push(bonusNote(rewards.three.ids.length));
       if (fun('jar') && rewards.jars > before.rewards.jars) notes.push(gw('Your bead jar is full! It moved to the shelf and a new jar started.'));
       // A finished picture: said in the message, and shown large a moment later (when celebrations are on).
       const doneBefore = picProgress(before.rewards.beads).finished, doneNow = picProgress(rewards.beads).finished;
       if (!CLASSIC && fun('jar') && doneNow > doneBefore) {
         notes.push(`Picture finished: ${picFor(doneNow - 1).name}!`);
+        pictureNow = true;
         if (loud()) {
           setTimeout(() => { if (!document.querySelector('dialog[open]')) openPicture({ slot: doneNow - 1, fresh: true }); }, 900);
           // Pre-wife audit: the picture card is this tap's moment. A big first that came with it
@@ -2549,7 +2594,15 @@ async function logAmount(st, amount, itemId) {
     milestone(firsts);
     if (moment) { /* the moment is the celebration */ }
     else if (allDone) bigCelebration('Everything ready is done for now!');
-    else if (goalNow || newBest) burst(document.querySelector(`[data-row="${row.id}"]`) || $('notice'));
+    else {
+      if (goalNow || newBest) burst(document.querySelector(`[data-row="${row.id}"]`) || $('notice'));
+      // Tidepool: the biggest thing this tap did shows for a moment (a finished picture opens by itself).
+      if (!pictureNow) {
+        if (jarNow) flash('jar', 'Jar full! It’s on the shelf now.');
+        else if (badgeNow && fun('badges')) flash('badge', `New badge: ${badgeNow.name}`);
+        else if (goalNow && !row.todo) flash('goal', `Goal reached: ${row.name}!`);
+      }
+    }
     if (row.category === 'Workouts') startRest();
     return;
   } else if (result.status === 'rejected') {
@@ -2917,6 +2970,7 @@ async function confirmImport() {
   // look saved in it, and is not switched (or announced) a second time.
   const mine = settingsOf();
   if (mine[LOOK_SWITCH]) res.data.kv.settings = { ...(res.data.kv.settings || {}), [LOOK_SWITCH]: mine[LOOK_SWITCH] };
+  if (mine[TIDE_SWITCH]) res.data.kv.settings = { ...(res.data.kv.settings || {}), [TIDE_SWITCH]: mine[TIDE_SWITCH] };
   try { counts = await store.restoreData(res.data); }
   catch {
     $('import-result').replaceChildren(h('p', { class: 'error', 'data-import': 'failed', text: 'Restore didn’t finish, so nothing was changed. Try again.' }));
@@ -3493,6 +3547,7 @@ async function main() {
   $('tab-settings').addEventListener('click', openSettings);
   document.documentElement.dataset.nav = CLASSIC ? 'classic' : 'tabs';
   $('moon').addEventListener('click', () => { if (!CLASSIC && !$('three').hidden) $('three').scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
+  $('gem-chip').addEventListener('click', () => { $('tab-review').click(); window.scrollTo({ top: 0, behavior: 'auto' }); });
   $('f-toggle').addEventListener('click', () => { ui.filtersOpen = !ui.filtersOpen; render(); });
   $('load-sample').addEventListener('click', loadSample);
   $('load-sample-2').addEventListener('click', async () => { $('settings').close(); await loadSample(); });

@@ -7,11 +7,11 @@
 // prefix, so a preview build cannot touch the real app's offline files (or the other way
 // round) even when both are served from the same web address.
 const CHANNEL = 'production';
-const VERSION = 'm4.8-2026-12-03.2';
+const VERSION = 'm4.9-2026-12-03.1';
 const PREFIX = CHANNEL === 'preview' ? 'gemlet-preview-' : 'bead-board-';
 const CACHE = PREFIX + VERSION;
 const SHELL = [
-  './', './index.html', './styles.css', './cozy.css', './app.js', './model.js', './calendar.js', './store.js', './templates.js', './backup.js', './rewards.js', './extras.js', './ics.js', './todos.js', './packs.js', './pictures.js', './first-picture.js', './plan.js',
+  './', './index.html', './styles.css', './cozy.css', './tide.css', './app.js', './tide.js', './model.js', './calendar.js', './store.js', './templates.js', './backup.js', './rewards.js', './extras.js', './ics.js', './todos.js', './packs.js', './pictures.js', './first-picture.js', './plan.js',
   './channel.js', './words.js', './sample.js',
   './manifest.webmanifest', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
   // Art for the new look (made by tools/make-art.cjs).

@@ -14,12 +14,14 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="cozy.css">
-<style id="boot-style">html{background:#2e2262;color:#fff6ea}@media (prefers-color-scheme: light){html{background:#d3c0f4;color:#26144a}}</style>
+<link rel="stylesheet" href="tide.css">
+<style id="boot-style">html{background:#142c31;color:#edeee0}@media (prefers-color-scheme: light){html{background:#eef3ec;color:#173f3c}}</style>
 </head>
 <body>
 <header class="top">
   <div class="head-text"><h1 id="app-title">Gemlet</h1><p id="head-sub" class="head-sub" hidden></p></div>
   <span id="moon" class="moon" hidden></span>
+  <button id="gem-chip" class="gem-chip" type="button" hidden></button>
   <button id="add-row" class="btn" type="button" hidden>Add row</button>
 </header>
 <p id="preview-box" class="notice preview-box" hidden><span>This is a preview copy for trying the new look. It keeps its own separate board and cannot see or change your real one.</span> <button id="load-sample" class="btn btn-light" type="button">Load sample board</button></p>
@@ -260,7 +262,7 @@
     <div><label for="set-theme">Colors</label>
       <select id="set-theme"><option value="auto">Match this phone</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
     <div><label for="set-look">Board look</label>
-      <select id="set-look"><option value="cozy">Cozy</option><option value="plain">Plain</option><option value="wood">Wood</option><option value="slate">Slate</option><option value="pastel">Pastel</option></select></div>
+      <select id="set-look"><option value="tide">Tidepool</option><option value="cozy">Cozy</option><option value="plain">Plain</option><option value="wood">Wood</option><option value="slate">Slate</option><option value="pastel">Pastel</option></select></div>
   </div>
   <h3>Workouts</h3>
   <label class="check"><input type="checkbox" id="set-rest"> Show a rest timer after each workout set</label>
