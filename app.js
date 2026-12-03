@@ -27,7 +27,7 @@ import {
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 
-export const APP_VERSION = 'm4.4-2026-12-02.2';
+export const APP_VERSION = 'm4.5-2026-12-02.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -1712,8 +1712,38 @@ async function shareRecap(weeks, full) {
 }
 
 // ---------- celebrations ----------
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Quiet celebrations: no pop-ups, confetti or sounds. Until it is set, it follows the phone's "reduce motion". */
+function quiet(s = state.kv.settings || {}) { return typeof s.quiet === 'boolean' ? s.quiet : reducedMotion(); }
+const loud = () => fun('celebrate') && !quiet();
+
+/** The gem that finishes a goal drops into the jar (the Progress tab). Never blocks a tap. */
+const FLY_MS = 620;
+function dropToJar(rowId) {
+  if (CLASSIC || !loud() || reducedMotion()) return false;
+  const from = [...document.querySelectorAll(`[data-row="${rowId}"] .bead`)].filter(b => b.getClientRects().length && parseFloat(b.dataset.fill) >= 1).pop();
+  const tab = $('tab-review'), icon = tab && tab.querySelector('i');
+  if (!from || !icon || tab.hidden || !icon.getClientRects().length || typeof Element.prototype.animate !== 'function') return false;
+  const a = from.getBoundingClientRect(), b = icon.getBoundingClientRect();
+  const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2);
+  const g = h('span', { class: 'gem-fly', 'aria-hidden': 'true' });
+  g.style.left = `${a.left + a.width / 2}px`; g.style.top = `${a.top + a.height / 2}px`;
+  const cs = getComputedStyle(from);
+  for (const v of ['--gem-l', '--gem-m', '--gem-d']) { const c = cs.getPropertyValue(v).trim(); if (c) g.style.setProperty(v, c); }
+  document.body.append(g);
+  const lift = Math.min(70, Math.abs(dy) * 0.25 + 20);
+  const fly = g.animate([
+    { transform: 'translate(0, 0) rotate(45deg) scale(1)' },
+    { transform: `translate(${Math.round(dx * 0.3)}px, ${Math.round(dy * 0.1 - lift)}px) rotate(170deg) scale(1.15)`, offset: 0.35 },
+    { transform: `translate(${Math.round(dx)}px, ${Math.round(dy)}px) rotate(405deg) scale(.5)`, opacity: 0.85 },
+  ], { duration: FLY_MS, easing: 'cubic-bezier(.45, 0, .75, 1)' });
+  const land = () => { g.remove(); tab.classList.add('jar-bump'); setTimeout(() => tab.classList.remove('jar-bump'), 420); };
+  fly.onfinish = land; fly.oncancel = () => g.remove();
+  return true;
+}
+
 function burst(container, count = 14) {
-  if (!fun('celebrate') || matchMedia('(prefers-reduced-motion: reduce)').matches || !container) return;
+  if (!loud() || reducedMotion() || !container) return;
   const colors = ['var(--bead-color)', '#e0a100', '#d4622a', '#127a88', '#6a46b8', '#2f6e2d'];
   const b = h('span', { class: 'burst', 'aria-hidden': 'true' });
   for (let i = 0; i < count; i++) {
@@ -1725,7 +1755,7 @@ function burst(container, count = 14) {
 }
 
 function bigCelebration(text) {
-  if (!fun('celebrate')) return;
+  if (!loud()) return;
   $('celebrate-text').textContent = text;
   $('celebrate').hidden = false;
   burst($('celebrate').querySelector('.celebrate-box'), 28);
@@ -2094,7 +2124,7 @@ async function logAmount(st, amount, itemId) {
       const cells = PICTURE_SIZE * PICTURE_SIZE, doneBefore = Math.floor(before.rewards.beads / cells), doneNow = Math.floor(rewards.beads / cells);
       if (!CLASSIC && fun('jar') && doneNow > doneBefore) {
         notes.push(`Picture finished: ${picFor(doneNow - 1).name}!`);
-        if (fun('celebrate')) setTimeout(() => { if (!document.querySelector('dialog[open]')) openPicture({ slot: doneNow - 1, fresh: true }); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 900);
+        if (loud()) setTimeout(() => { if (!document.querySelector('dialog[open]')) openPicture({ slot: doneNow - 1, fresh: true }); }, 900);
       }
       if (fun('styles')) for (const s of newStyles) notes.push(gw`New bead style unlocked: ${s.name}. ${CLASSIC ? 'Pick it in Review' : 'See it in Progress, under Gem styles'}.`);
       if (fun('badges')) for (const b of newBadges) notes.push(`New badge: ${b.name}${/[!?.]$/.test(b.name) ? '' : '!'}`);
@@ -2108,6 +2138,7 @@ async function logAmount(st, amount, itemId) {
       setTimeout(() => { ui.pop = null; document.querySelectorAll('.bead.pop, .item-chip.pop').forEach(b => b.classList.remove('pop')); }, 380);
     }
     render();
+    if (goalNow && !row.todo) dropToJar(row.id);
     feedback(allDone ? 'all' : goalNow ? 'goal' : 'drop');
     if (allDone) bigCelebration('Everything ready is done for now!');
     else if (goalNow || newBest) burst(document.querySelector(`[data-row="${row.id}"]`) || $('notice'));
@@ -2166,18 +2197,21 @@ async function pause(row, paused) {
 
 // ---------- sound and buzz (optional; fail quietly where unsupported) ----------
 let audio = null;
-/** Short sounds made in code: a bead drop, a goal chime, and a bigger all-done chime. */
-function tone(freqs, step = 0.09, len = 0.16, type = 'triangle') {
+/**
+ * One small set of sounds, made in code: a soft rising blip for a gem, a rising chime for a goal
+ * (ending in a glass clink as its gem lands in the jar), and a longer chime when everything is done.
+ */
+function tone(freqs, step = 0.09, len = 0.16, type = 'triangle', { delay = 0, gain = 0.16 } = {}) {
   audio = audio || new (window.AudioContext || window.webkitAudioContext)();
   if (audio.state === 'suspended') audio.resume();
   freqs.forEach((f, i) => {
-    const t0 = audio.currentTime + i * step;
+    const t0 = audio.currentTime + delay + i * step;
     const o = audio.createOscillator(), g = audio.createGain();
     o.type = type;
     o.frequency.setValueAtTime(Array.isArray(f) ? f[0] : f, t0);
     if (Array.isArray(f)) o.frequency.exponentialRampToValueAtTime(f[1], t0 + len * 0.8);
     g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(0.16, t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(gain, t0 + 0.01);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + len);
     o.connect(g).connect(audio.destination);
     o.start(t0); o.stop(t0 + len + 0.02);
@@ -2185,15 +2219,17 @@ function tone(freqs, step = 0.09, len = 0.16, type = 'triangle') {
 }
 function feedback(kind = 'drop') {
   const s = state.kv.settings || {};
-  if (s.sound) {
+  if (s.sound && !quiet(s)) {
     try {
-      if (kind === 'all') tone([523, 659, 784, 1047, 1319], 0.08, 0.22);
-      else if (kind === 'goal') tone([659, 784, 1047], 0.09, 0.2);
-      else tone([[1400, 700]], 0, 0.12, 'sine');
+      const clink = at => tone([2637, 3951], 0, 0.14, 'sine', { delay: at, gain: 0.06 });
+      if (kind === 'all') { tone([523, 659, 784, 1047, 1319], 0.08, 0.22); clink(0.45); }
+      else if (kind === 'goal') { tone([659, 784, 1047], 0.09, 0.2); clink(FLY_MS / 1000); }
+      else tone([[740, 1110]], 0, 0.09, 'sine', { gain: 0.12 });
     } catch { /* no sound available: stay quiet */ }
   }
   if (s.buzz) {
-    try { if (typeof navigator.vibrate === 'function') navigator.vibrate(kind === 'drop' ? 25 : [30, 40, 30]); } catch { /* not allowed: stay quiet */ }
+    // Light: a tick for a gem, a short double tap for a goal.
+    try { if (typeof navigator.vibrate === 'function') navigator.vibrate(kind === 'drop' ? 12 : kind === 'goal' ? [15, 40, 15] : [20, 40, 20, 40, 30]); } catch { /* not allowed: stay quiet */ }
   }
 }
 const canBuzz = () => typeof navigator.vibrate === 'function';
@@ -2204,6 +2240,7 @@ function openSettings() {
   $('set-sound').checked = !!s.sound;
   $('set-buzz').checked = !!s.buzz;
   $('buzz-note').hidden = canBuzz();
+  quietNote(s);
   $('set-theme').value = s.theme === 'light' || s.theme === 'dark' ? s.theme : 'auto';
   $('set-look').value = lookOf(s);
   $('set-rest').checked = !!(s.rest && s.rest.on);
@@ -2265,7 +2302,24 @@ async function saveSettings() {
   const settings = { ...(state.kv.settings || {}), sound: $('set-sound').checked, buzz: $('set-buzz').checked };
   if ((await guarded(null, () => store.setKv('settings', settings).then(() => true))) === undefined) return;
   await reload();
+  quietNote(settings);
   if (settings.sound || settings.buzz) feedback();
+}
+
+/** The Quiet celebrations switch, and a line saying why it is on or what it keeps quiet. */
+function quietNote(s) {
+  const on = quiet(s), auto = typeof s.quiet !== 'boolean';
+  $('set-quiet').checked = on;
+  const why = [on && auto ? 'On because this phone asks for less motion.' : '', on && s.sound ? 'Sounds stay off while this is on.' : ''].filter(Boolean).join(' ');
+  $('quiet-note').textContent = why;
+  $('quiet-note').hidden = !why;
+}
+
+async function saveQuiet() {
+  const settings = { ...(state.kv.settings || {}), quiet: $('set-quiet').checked };
+  if ((await guarded(null, () => store.setKv('settings', settings).then(() => true))) === undefined) { quietNote(state.kv.settings || {}); return; }
+  await reload();
+  quietNote(settings);
 }
 
 async function saveFun(key, on) {
@@ -2914,6 +2968,7 @@ async function main() {
   $('settings-close').addEventListener('click', () => $('settings').close());
   $('set-sound').addEventListener('change', saveSettings);
   $('set-buzz').addEventListener('change', saveSettings);
+  $('set-quiet').addEventListener('change', saveQuiet);
   $('export').addEventListener('click', exportBackup);
   $('share-backup').addEventListener('click', shareBackup);
   $('import-file').addEventListener('change', chooseImport);

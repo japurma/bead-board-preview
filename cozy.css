@@ -545,3 +545,17 @@
 :root[data-look="cozy"] #settings select { width: 100%; box-sizing: border-box; }
 :root[data-look="cozy"] #settings h3 { margin-top: 20px; }
 @media (prefers-reduced-motion: reduce) { :root[data-look="cozy"] #settings .check input[type="checkbox"], :root[data-look="cozy"] #settings .check input[type="checkbox"]::before { transition: none; } }
+/* ---------- tap feel: a new gem squashes and settles; the gem that finishes a goal drops into the jar (Progress tab) ---------- */
+.gem-fly { position: fixed; z-index: 40; width: 26px; height: 26px; margin: -13px 0 0 -13px; pointer-events: none;
+  --gem-l: #ffb3d9; --gem-m: #e0408a; --gem-d: #7b1d4f;
+  clip-path: polygon(29.3% 0, 70.7% 0, 100% 29.3%, 100% 70.7%, 70.7% 100%, 29.3% 100%, 0 70.7%, 0 29.3%);
+  background: radial-gradient(circle at 31% 27%, #fff 0 6%, transparent 9%),
+    radial-gradient(circle at 44% 42%, #fff 0, var(--gem-l) 14%, var(--gem-m) 30%, transparent 31%),
+    conic-gradient(from -22.5deg, var(--gem-l) 0 45deg, var(--gem-m) 45deg 90deg, var(--gem-d) 90deg 225deg, var(--gem-m) 225deg 270deg, var(--gem-l) 270deg 360deg); }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-look="cozy"] .bead.pop { animation: gem-pop .42s cubic-bezier(.3, 1.4, .5, 1); }
+  @keyframes gem-pop { 0% { transform: scale(.6); } 30% { transform: scale(1.28, .8); } 55% { transform: scale(.9, 1.14); } 78% { transform: scale(1.05, .97); } 100% { transform: scale(1); } }
+  :root[data-look="cozy"] .tab.jar-bump i { animation: jar-bump .4s ease; }
+  @keyframes jar-bump { 0% { transform: scale(1); } 35% { transform: scale(1.35, .8); } 65% { transform: scale(.92, 1.1); } 100% { transform: scale(1); } }
+}
+@media (prefers-reduced-motion: reduce) { .gem-fly { display: none; } }
