@@ -474,3 +474,10 @@
 .lanterns { gap: 2px; }
 /* Tick boxes in a pack are all one size. */
 .pack-item .check input[type="checkbox"], .check input[type="checkbox"] { width: 26px; height: 26px; min-width: 26px; flex: none; margin: 0; box-sizing: border-box; }
+
+/* ---------- build-up plan ---------- */
+.row-plan { margin: 2px 0 0; font-size: .9rem; color: var(--muted); }
+:root[data-look="cozy"] .row-card > .row-plan { order: 6; margin: 0; }
+.row-plan[data-plan="reached"] { color: var(--ok); font-weight: 700; }
+.plan-actions { margin-top: 12px; flex-wrap: wrap; }
+#plan-now { font-weight: 700; margin: 0 0 4px; }

@@ -9,7 +9,8 @@ import { stampFunOff } from './rewards.js';
 import { DB_NAME } from './channel.js';
 import { onBoard } from './packs.js';
 import { moveToTomorrow, undoMove, nextOccurrence, nextOccurrenceId, validateShowDays, validateRepeat } from './todos.js';
-import { deviceZone, isValidZone, localDate, periodAt, dateLabel, WEEK_START } from './calendar.js';
+import { deviceZone, isValidZone, localDate, periodAt, dateLabel, WEEK_START, startOfDate } from './calendar.js';
+import { planTakes, validatePlan, planDecision, ruleForGoal, PLAN_NEED, PLAN_OF } from './plan.js';
 import { validateRoutines, MAX_NOTE } from './extras.js';
 
 // The database name comes from the channel: the real app's name never changes; the preview
@@ -657,6 +658,106 @@ class Store {
     if (problems.length) { t.abort(); await finished(t).catch(() => {}); throw new Error(problems.join(' ')); }
     t.objectStore('kv').put(list, 'routines');
     await finished(t);
+  }
+
+  /**
+   * Sets, changes or removes (null) a habit's build-up plan. The plan's own bookkeeping (when it
+   * last stepped, which period it last decided for) is kept when a plan is only changed.
+   */
+  async setPlan(rowId, plan) {
+    const t = this.db.transaction('rows', 'readwrite');
+    const s = t.objectStore('rows');
+    const row = await req(s.get(rowId));
+    const stop = err => { t.abort(); return finished(t).catch(() => {}).then(() => { throw err; }); };
+    if (!row) return stop(new Error('That row no longer exists.'));
+    const now = this.now();
+    if (plan === null) delete row.plan;
+    else {
+      const latest = row.revisions.reduce((a, b) => (b.effectiveFrom >= a.effectiveFrom ? b : a));   // a goal change that is waiting counts
+      if (!planTakes(row, latest.rule)) return stop(fail('invalid', 'A build-up plan needs a habit counted in amounts, every day or every week.'));
+      const goal = goalOf(normalizeRule(latest.rule));
+      const old = row.plan || {};
+      const clean = {
+        target: plan.target, pace: plan.pace, step: plan.step, need: plan.need ?? old.need ?? PLAN_NEED, of: plan.of ?? old.of ?? PLAN_OF,
+        paused: !!plan.paused, reached: false, lastStep: old.lastStep ?? null, decided: old.decided ?? null,
+      };
+      if (old.reachedCount) clean.reachedCount = old.reachedCount;
+      const problems = validatePlan(clean, goal);
+      if (problems.length) return stop(fail('invalid', problems.join(' ')));
+      row.plan = clean;
+    }
+    row.updatedAt = new Date(now).toISOString();
+    s.put(row);
+    await finished(t);
+    return row;
+  }
+
+  /**
+   * Makes each plan's decision for the period that contains now, in one write: step the goal up
+   * (an ordinary new goal, starting with this period) when it has been earned, or hold. The
+   * period decided for is recorded on the plan inside the same write, so a reload, a replay or a
+   * second tab finds it already decided and cannot step twice. Returns the steps taken.
+   */
+  async advancePlans() {
+    const t = this.db.transaction(['rows', 'events', 'kv'], 'readwrite');
+    const rowsStore = t.objectStore('rows');
+    const rows = await req(rowsStore.getAll());
+    const zone = await this.#zone(t.objectStore('kv'));
+    const now = this.now();
+    const out = [];
+    for (const row of rows) {
+      if (!row.plan) continue;
+      const events = await req(t.objectStore('events').index('rowId').getAll(row.id));
+      const d = planDecision(row, events, now, zone);
+      if (d.action === 'none') continue;
+      row.plan = { ...row.plan, decided: d.period.key };
+      if (d.action === 'step') {
+        const cur = revisionAt(row, now);
+        const start = startOfDate(d.period.startDate, zone);
+        row.revisions.push({ revision: Math.max(...row.revisions.map(r => r.revision)) + 1, rule: ruleForGoal(cur.rule, d.newGoal),
+          startedAt: new Date(now).toISOString(), effectiveFrom: Math.max(start, cur.effectiveFrom + 1) });
+        row.plan.lastStep = localDate(now, zone);
+        if (d.newGoal >= row.plan.target) { row.plan.reached = true; row.plan.reachedCount = (row.plan.reachedCount || 0) + 1; }
+        row.updatedAt = new Date(now).toISOString();
+        out.push({ rowId: row.id, name: row.name, from: d.goal, to: d.newGoal, reached: !!row.plan.reached });
+      }
+      rowsStore.put(row);
+    }
+    await finished(t);
+    return out;
+  }
+
+  /**
+   * One step by hand: 'down' (ease off) or 'up' (step up now). When this period already has
+   * logs, the new goal starts with the next period, like any goal change; otherwise it starts now.
+   */
+  async planNudge(rowId, dir) {
+    const t = this.db.transaction(['rows', 'events', 'kv'], 'readwrite');
+    const s = t.objectStore('rows');
+    const row = await req(s.get(rowId));
+    const stop = err => { t.abort(); return finished(t).catch(() => {}).then(() => { throw err; }); };
+    if (!row || !row.plan) return stop(fail('invalid', 'That habit has no build-up plan.'));
+    const now = this.now();
+    const zone = await this.#zone(t.objectStore('kv'));
+    const cur = revisionAt(row, now);
+    if (!cur) return stop(fail('invalid', 'This habit hasn’t started yet.'));
+    if (row.revisions.some(r => r.effectiveFrom > now)) return stop(fail('invalid', 'A new goal is already waiting for the next reset.'));
+    const rule = normalizeRule(cur.rule);
+    const goal = goalOf(rule);
+    const plan = row.plan;
+    const to = dir === 'up' ? Math.min(plan.target, goal + plan.step) : Math.max(1, goal - plan.step);
+    if (to === goal) return stop(fail('invalid', dir === 'up' ? 'The goal is already at the target.' : 'The goal can’t go lower.'));
+    const period = periodAt(rule.period, now, zone, cur.revision);
+    const events = await req(t.objectStore('events').index('rowId').getAll(rowId));
+    const hasLogs = liveLogs(events, rowId, cur.revision, period.key).length > 0;
+    row.revisions.push({ revision: Math.max(...row.revisions.map(r => r.revision)) + 1, rule: ruleForGoal(cur.rule, to),
+      startedAt: new Date(now).toISOString(), effectiveFrom: hasLogs ? period.end : now });
+    row.plan = { ...plan, lastStep: hasLogs ? period.endDate : localDate(now, zone), decided: period.key, reached: to >= plan.target };
+    if (row.plan.reached && !plan.reached) row.plan.reachedCount = (plan.reachedCount || 0) + 1;
+    row.updatedAt = new Date(now).toISOString();
+    s.put(row);
+    await finished(t);
+    return { from: goal, to, startsNow: !hasLogs, reached: row.plan.reached };
   }
 
   /** Pause or resume a row. Goal and logs are kept; pauses are recorded with their times. */

@@ -5,6 +5,7 @@ import { isValidZone, localDate, periodAt } from './calendar.js';
 import { validateRoutines, MAX_NOTE } from './extras.js';
 import { validateTodoFields } from './todos.js';
 import { CHANNEL } from './channel.js';
+import { validatePlan } from './plan.js';
 import { APP_TITLE, gw } from './words.js';
 
 export const BACKUP_APP = 'bead-board';
@@ -116,6 +117,7 @@ export function readBackup(text, channel = CHANNEL) {
     if (r.todo !== undefined && typeof r.todo !== 'boolean') problems.push(`${where} has a damaged to-do mark.`);
     if (validateDue(r.due).length) problems.push(`${where} has a damaged due date.`);
     for (const p of validateTodoFields(r)) problems.push(`${where} has a ${p}.`);
+    if (r.plan !== undefined) for (const p of validatePlan(r.plan, 0)) problems.push(`${where}: its build-up plan is not readable (${p})`);
     if (!Array.isArray(r.revisions) || !r.revisions.length) { problems.push(`${where} has no goal.`); return; }
     const nums = new Set();
     for (const rev of r.revisions) {

@@ -25,8 +25,9 @@ import {
   FUN_FEATURES, funOn, computeRewards, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff, pictureProgress,
 } from './rewards.js';
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
+import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 
-export const APP_VERSION = 'm4.2-2026-12-02.2';
+export const APP_VERSION = 'm4.3-2026-12-02.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -85,6 +86,19 @@ async function guarded(rowId, fn) {
 
 async function reload() {
   state = await store.loadAll();
+  // Build-up plans: at the first look in a new day (or week), each plan decides once whether its
+  // goal steps up or holds. The store makes the decision in one write; here it is only shown.
+  if (state.rows.some(r => r.plan && planDecision(r, state.events, now(), state.zone).action !== 'none')) {
+    try {
+      const steps = await store.advancePlans();
+      if (steps.length) {
+        state = await store.loadAll();
+        ui.notice = steps.map(s => (s.reached ? `${s.name}: you reached your target of ${s.to}.` : `${s.name}: today’s goal is ${s.to}, up from ${s.from}. Go at your own pace.`)).join(' ');
+        announce(ui.notice);
+        ui.planCheer = steps.find(s => s.reached) || null;
+      }
+    } catch { /* decided at the next look */ }
+  }
   // A bonus switched off before switch-off dates were kept gets today's date once (review J1).
   const today = localDate(now(), state.zone);
   if (stampFunOff(state.kv.settings, today)) {
@@ -163,6 +177,7 @@ function render() {
   for (const v of ['focus', 'board', 'review']) $('tab-' + v).setAttribute('aria-pressed', String(ui.view === v));
   renderNav(showSetup);
   requestAnimationFrame(stackTightCards);
+  if (ui.planCheer) { const c = ui.planCheer; ui.planCheer = null; bigCelebration(`${c.name}: target reached!`); }
   renderHead(showSetup);
   // The preview copy says what it is until it has a board; after that the footer mark and Settings do.
   $('preview-box').hidden = !IS_PREVIEW || hasRows;
@@ -1664,6 +1679,9 @@ function rowCard(st, peers) {
     (() => { const shown = total + (st.extra || 0), txt = progressText(total, rule, st.extra || 0), lead = String(shown) + ' ';
       return h('p', { class: 'row-progress' + (st.reached ? ' done' : ''), 'data-progress': String(total), 'data-extra': st.extra ? String(st.extra) : null }, txt.startsWith(lead) ? [h('b', { class: 'big-num', text: String(shown) }), txt.slice(lead.length - 1)] : txt); })(),
     st.note ? h('p', { class: 'row-status' + (plainReset ? ' reset-note' : ''), 'data-status': st.status, text: st.note }) : null,
+    // A build-up plan says where it stands: the target and what the next step needs.
+    (() => { const ps = row.plan && st.started ? planStatus(row, state.events, now(), state.zone) : null;
+      return ps ? h('p', { class: 'row-plan', 'data-plan': ps.state, text: ps.line }) : null; })(),
     st.pending ? h('p', { class: 'row-pending', text: `New goal from ${dateLabel(localDate(st.pending.effectiveFrom, state.zone), state.zone)}: ${ruleSummary(st.pending.rule)}` }) : null,
     row.category === 'Workouts' ? (() => {
       const n = setsToday(state.events, row.id, localDate(now(), state.zone));
@@ -1696,6 +1714,7 @@ function rowCard(st, peers) {
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'pin', text: row.pinned ? 'Unpin' : 'Pin', onclick: () => pin(row, !row.pinned) }),
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'pause', text: row.paused ? 'Resume' : 'Pause', onclick: () => pause(row, !row.paused) }),
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'history', text: 'History', onclick: () => openHistory(row) }),
+      st.started && planTakes(row, rule) ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'plan', text: row.plan ? 'Build-up plan' : 'Build up to a target…', onclick: () => openPlan(row) }) : null,
       // Corrections for this period only (a tap by mistake, or starting the count again).
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remove-last', text: 'Remove last log', disabled: !st.started || total === 0, onclick: () => correctRow(st, 'last') }),
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'reset-period', text: 'Reset to zero', disabled: !st.started || total === 0, onclick: () => correctRow(st, 'reset') }),
@@ -2349,6 +2368,74 @@ async function saveEditor(e) {
   }
 }
 
+// ---------- build-up plan: a goal that rises toward a target, only when earned ----------
+let planFor = null;
+function openPlan(row) {
+  planFor = row.id;
+  const st = stateOf(row.id);
+  const plan = row.plan || null;
+  const latest = row.revisions.reduce((a, b) => (b.effectiveFrom >= a.effectiveFrom ? b : a));
+  const goal = goalOf(normalizeRule(latest.rule));
+  const unit = unitWord(st.rule.unit, 2);
+  const per = st.rule.period === 'week' ? 'week' : 'day';
+  const ps = plan ? planStatus(row, state.events, now(), state.zone) : null;
+  $('plan-title').textContent = `Build-up plan: ${row.name}`;
+  $('plan-about').textContent = `The goal starts where it is now (${goal} ${unit} a ${per}) and rises in small steps toward your target. It steps up only after you reach it on ${plan ? plan.need : PLAN_NEED} of the last ${plan ? plan.of : PLAN_OF} ${per}s. If not, it simply holds. It never goes down by itself. Go at your own pace.`;
+  $('plan-error').textContent = '';
+  const num = (id, value, label) => [h('label', { for: id, text: label }), h('input', { id, type: 'number', inputmode: 'numeric', min: '1', step: '1', value: String(value) })];
+  const target = plan ? plan.target : Math.max(goal + defaultStep(goal), goal <= 25 ? 50 : goal <= 60 ? 100 : goal * 2);
+  const pace = h('select', { id: 'plan-pace' }, Object.entries(PACES).filter(([k]) => per === 'day' || k === 'weekly').map(([k, p]) => h('option', { value: k, text: p.label, selected: k === (plan ? plan.pace : per === 'week' ? 'weekly' : 'alternate') })));
+  const kids = [];
+  if (ps) kids.push(h('p', { id: 'plan-now', 'data-state': ps.state, text: `Today’s goal ${ps.goal} · ${ps.line.charAt(0).toLowerCase()}${ps.line.slice(1)}` }));
+  if (ps && ps.estimate) kids.push(h('p', { class: 'muted small', id: 'plan-estimate', text: ps.estimate }));
+  if (ps && ps.state === 'reached') kids.push(h('p', { id: 'plan-reached', text: 'You reached this target. Set a higher one to keep building, or keep this level as it is.' }));
+  kids.push(...num('plan-target', target, `Target (${unit} a ${per})`),
+    h('label', { for: 'plan-pace', text: 'The goal may step up' }), pace,
+    ...num('plan-step', plan ? plan.step : defaultStep(goal), `Each step adds (${unit})`));
+  if (plan) {
+    const act = (key, text, fn, off) => h('button', { class: 'btn btn-light', type: 'button', 'data-action': key, text, disabled: !!off, onclick: fn });
+    kids.push(h('div', { class: 'row-actions plan-actions' },
+      act('plan-pause', plan.paused ? 'Resume plan' : 'Pause plan', () => planChange(row, () => store.setPlan(row.id, { ...row.plan, paused: !plan.paused }), plan.paused ? 'Plan resumed.' : 'Plan paused. Your goal stays where it is.')),
+      act('plan-ease', 'Ease off (one step down)', () => { if (confirm(`Ease off?\n\n${row.name}: the goal goes down by ${plan.step}, to ${Math.max(1, goal - plan.step)}. Your target stays ${plan.target}, and the plan carries on from there.`)) planNudge(row, 'down'); }, goal <= 1),
+      // Offered when more than the goal was logged in this period.
+      st.extra > 0 && !plan.reached ? act('plan-up', 'Step up now', () => planNudge(row, 'up')) : null,
+      act('plan-remove', 'Remove plan', () => { if (confirm(`Remove the build-up plan from ${row.name}?\n\nThe goal stays at ${goal}. Nothing logged changes.`)) planChange(row, () => store.setPlan(row.id, null), 'Plan removed. The goal stays as it is.'); })));
+  }
+  $('plan-body').replaceChildren(...kids);
+  $('plan-save').textContent = plan ? 'Save changes' : 'Start plan';
+  if (!$('plan').open) $('plan').showModal();
+}
+
+async function planChange(row, fn, said) {
+  try { await fn(); }
+  catch (err) { $('plan-error').textContent = store.closed ? 'A newer version is ready. Reloading…' : err.code === 'invalid' ? err.message : 'Not saved. Try again.'; return; }
+  $('plan').close();
+  ui.moreFor = null;
+  ui.rowMsg[row.id] = { text: said };
+  announce(said);
+  await reload();
+}
+
+async function savePlan() {
+  const row = rowById(planFor);
+  if (!row) { $('plan').close(); return; }
+  const latest = row.revisions.reduce((a, b) => (b.effectiveFrom >= a.effectiveFrom ? b : a));
+  const goal = goalOf(normalizeRule(latest.rule));
+  const target = Number($('plan-target').value), step = Number($('plan-step').value), pace = $('plan-pace').value;
+  const plan = row.plan ? { ...row.plan, target, step, pace, reached: false } : newPlan(goal, { target, pace, step });
+  const problems = validatePlan({ ...plan, reached: false }, goal);
+  if (problems.length) { $('plan-error').textContent = problems.join(' '); return; }
+  await planChange(row, () => store.setPlan(row.id, plan), row.plan ? 'Plan saved.' : `Plan started: ${row.name} builds up to ${target}. The goal steps up only when you’ve earned it.`);
+}
+
+async function planNudge(row, dir) {
+  let res;
+  try { res = await store.planNudge(row.id, dir); }
+  catch (err) { $('plan-error').textContent = store.closed ? 'A newer version is ready. Reloading…' : err.code === 'invalid' ? err.message : 'Not saved. Try again.'; return; }
+  const when = res.startsNow ? 'from now' : 'from the next reset';
+  await planChange(row, async () => {}, dir === 'up' ? `Stepped up: the goal is ${res.to} ${when}.` : `Eased off: the goal is ${res.to} ${when}. That’s fine.`);
+}
+
 /** "+ Add" on the Tasks tab: a task, or a ready-made list of appointments or checkups. */
 function openTaskPicker() {
   $('picker-title').textContent = 'Add to Tasks';
@@ -2575,6 +2662,8 @@ async function main() {
   $('editor-form').addEventListener('submit', saveEditor);
   $('editor-cancel').addEventListener('click', () => $('editor').close());
   $('picker-cancel').addEventListener('click', () => $('picker').close());
+  $('plan-close').addEventListener('click', () => $('plan').close());
+  $('plan-save').addEventListener('click', savePlan);
   $('history-close').addEventListener('click', () => $('history').close());
   $('archived-toggle').addEventListener('click', () => { ui.archivedOpen = !ui.archivedOpen; render(); });
   setupFocusControls();

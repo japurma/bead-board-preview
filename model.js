@@ -33,7 +33,7 @@ export const MAX_PER_BEAD = 1000;
 
 const isPosInt = n => Number.isInteger(n) && n > 0;
 
-export function goalOf(rule) { return rule.beads * rule.perBead; }
+export function goalOf(rule) { return Number.isInteger(rule.goal) && rule.goal > 0 ? rule.goal : rule.beads * rule.perBead; }
 
 export function unitWord(unit, n) {
   const u = UNITS[unit];
@@ -52,6 +52,8 @@ const cleanItems = items => items.map(i => ({ id: i && i.id, name: i && i.name }
 /** Fills in schedule fields for rules saved before M2 (one-time, any time). Keeps a checklist's items. */
 export function normalizeRule(rule) {
   const out = { beads: rule.beads, perBead: rule.perBead, unit: rule.unit, period: rule.period || 'once', counting: rule.counting || 'any' };
+  // An exact goal that is not a whole number of taps (a build-up plan's 32 at 5 per tap): the last tap logs what is left.
+  if (rule.goal !== undefined) out.goal = rule.goal;
   if (Array.isArray(rule.items)) out.items = cleanItems(rule.items);
   return out;
 }
@@ -118,6 +120,11 @@ export function validateRule(rule) {
     if (!isPosInt(rule.perBead) || rule.perBead > MAX_PER_BEAD) problems.push(gw`Amount per bead must be a whole number from 1 to ${MAX_PER_BEAD}.`);
     if (!AMOUNT_UNITS.includes(rule.unit)) problems.push('Choose a unit.');
   }
+  // An exact goal fits its last gem: more than one gem fewer would hold, and no more than all of them hold.
+  if (rule.goal !== undefined) {
+    if (rule.counting === 'distinct-day' || rule.items !== undefined) problems.push('Only a habit counted in amounts can have an exact goal.');
+    else if (!isPosInt(rule.goal) || rule.goal > rule.beads * rule.perBead || rule.goal <= (rule.beads - 1) * rule.perBead) problems.push(gw('The goal does not fit its beads.'));
+  }
   return problems;
 }
 
@@ -134,7 +141,7 @@ export function validateRowMeta(meta) {
 
 export function sameRule(a, b) {
   const x = normalizeRule(a), y = normalizeRule(b);
-  return x.beads === y.beads && x.perBead === y.perBead && x.unit === y.unit && x.period === y.period && x.counting === y.counting
+  return x.beads === y.beads && x.perBead === y.perBead && x.unit === y.unit && x.period === y.period && x.counting === y.counting && (x.goal || null) === (y.goal || null)
     && JSON.stringify(x.items || null) === JSON.stringify(y.items || null);
 }
 
@@ -186,9 +193,12 @@ export function totalFor(events, rowId, revision, periodKey) {
 /** Fill fraction (0..1) for each bead from the exact total. */
 export function beadFill(total, rule) {
   const out = [];
+  const goal = goalOf(rule);
   for (let i = 0; i < rule.beads; i++) {
     const inBead = total - i * rule.perBead;
-    out.push(Math.max(0, Math.min(1, inBead / rule.perBead)));
+    // The last gem of an exact goal holds only what is left of it, and is full when the goal is reached.
+    const holds = Math.max(1, Math.min(rule.perBead, goal - i * rule.perBead));
+    out.push(Math.max(0, Math.min(1, inBead / holds)));
   }
   return out;
 }
