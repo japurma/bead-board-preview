@@ -1,6 +1,7 @@
 // Bead Board M3.6: nice-to-have helpers (pure). Like the rewards, everything here is worked
 // out from the saved logs; nothing changes a logged count.
 import { normalizeRule, undoneIds, boardOrder, revisionAt, gemWorth } from './model.js';
+import { hw } from './words.js';
 import { addDays, localDate, windowDates } from './calendar.js';
 
 export const MAX_NOTE = 140;
@@ -93,7 +94,7 @@ export function validateRoutines(list, rowIds) {
     if (!r || typeof r.id !== 'string' || !r.id || ids.has(r.id)) problems.push(`Routine ${i + 1} has no valid ID.`);
     else ids.add(r.id);
     if (!r || typeof r.name !== 'string' || !r.name.trim() || r.name.length > 40) problems.push(`Routine ${i + 1} needs a name of 40 characters or fewer.`);
-    if (!r || !Array.isArray(r.rowIds) || r.rowIds.some(id => !rowIds.has(id))) problems.push(`Routine ${i + 1} refers to a row that is not in the backup.`);
+    if (!r || !Array.isArray(r.rowIds) || r.rowIds.some(id => !rowIds.has(id))) problems.push(hw`Routine ${i + 1} refers to a row that is not in the backup.`);
   });
   return problems;
 }

@@ -3,7 +3,7 @@
 import {
   UNITS, AMOUNT_UNITS, PERIODS, COUNTING, CATEGORIES, WORKOUT_GROUPS, MAX_BEADS, goalOf, presetLabel, effortFirst,
   explainRule, progressText, checkLogAmount, checkExtraAmount, takesExtra, groupRows, moveRow, unitWord, undoneIds, liveLogs, liveEntries, validateRule, validateRowMeta,
-  rowState, focusList, normalizeRule, revisionAt, pendingRevision, MAX_PINS, weekReview, weekStartOf, boardOrder,
+  rowState, focusList, normalizeRule, revisionAt, pendingRevision, MAX_PINS, weekReview, weekSummary, weekStartOf, boardOrder,
   daysSinceLastLog, WELCOME_BACK_DAYS, isWelcomeBack, isChecklist, checklistRule, MAX_ITEM_NAME, FOCUS_FILTERS, FOCUS_SORTS,
   TODOS_LABEL, MAX_TODO_TITLE, validateDue, dueInstant, dueLabel, doneTodos,
 } from './model.js';
@@ -11,7 +11,7 @@ import { openStore, newId, undoStillValid, safetyStack, boardSummary, SAFETY_COP
 import { deviceZone, localDate, addDays, startOfDate, dateLabel, instantLabel, isDateKey, isClockTime, zonedTime, partsIn } from './calendar.js';
 import { buildIcs, icsFileName } from './ics.js';
 import { IS_PREVIEW, CACHE_PREFIX, CHANNEL, DB_NAME } from './channel.js';
-import { APP_TITLE, W, gw, CLASSIC } from './words.js';
+import { APP_TITLE, W, gw, hw, CLASSIC } from './words.js';
 import { buildSample } from './sample.js';
 import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, hasSeparate, packSelection, routinesOffNote } from './packs.js';
 import {
@@ -22,12 +22,12 @@ import { STARTERS, FIRST_STARTER } from './templates.js';
 import { makeBackup, readBackup, backupFileName } from './backup.js';
 import { mostUsed, setsToday, bestDay, chartSeries, routineProgress, MAX_NOTE } from './extras.js';
 import {
-  FUN_FEATURES, funOn, computeRewards, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff, pictureProgress,
+  FUN_FEATURES, funOn, computeRewards, gemsBetween, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff, pictureProgress,
 } from './rewards.js';
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 
-export const APP_VERSION = 'm4.3-2026-12-02.3';
+export const APP_VERSION = 'm4.3-2026-12-02.4';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -156,7 +156,16 @@ function derive() {
   const t = now();
   const undone = undoneIds(state.events);
   states = state.rows.map(r => rowState(r, state.events, t, state.zone, undone));
-  rewards = computeRewards(state, localDate(t, state.zone), state.zone);
+  // Weeks on track are part of the rewards everywhere, so a badge for a good week is announced when it is earned.
+  const day = localDate(t, state.zone);
+  rewards = computeRewards(state, day, state.zone, fun('weeks') || fun('badges') || fun('recap') ? weeksNow(day) : null);
+}
+
+// Worked out once for each loaded board and day, not on every redraw.
+let weeksMemo = null;
+function weeksNow(day) {
+  if (!weeksMemo || weeksMemo.state !== state || weeksMemo.day !== day) weeksMemo = { state, day, weeks: weeksOnTrack(state.rows, state.events, day, state.zone) };
+  return weeksMemo.weeks;
 }
 
 function render() {
@@ -170,8 +179,8 @@ function render() {
   $('setup').hidden = !showSetup;
   // In the compact look Add is a small secondary button, and Review has none: the log buttons are the loud ones.
   $('add-row').hidden = showSetup || (isCozy() && ui.view === 'review');
-  $('add-row').textContent = isCozy() ? '+ Add' : 'Add row';
-  $('add-row').setAttribute('aria-label', 'Add row');
+  $('add-row').textContent = isCozy() ? '+ Add' : hw('Add row');
+  $('add-row').setAttribute('aria-label', hw('Add row'));
   $('add-row').classList.toggle('btn-light', isCozy());
   $('tabs').hidden = showSetup;
   if (showSetup && !$('setup-form').childElementCount) renderSetup();
@@ -215,8 +224,8 @@ const FIRST_CHOICES = [
 function showOwnRow(show) {
   $('setup-own').hidden = !show;
   $('setup-choices').hidden = show;
-  $('setup-title').textContent = show ? 'Your first row' : 'What do you want help with?';
-  $('setup-lead').textContent = show ? 'Start with one row. You can change it now or later, and add more any time.' : 'Pick one to start. You can add more, change anything or remove it later.';
+  $('setup-title').textContent = show ? hw('Your first row') : 'What do you want help with?';
+  $('setup-lead').textContent = show ? hw('Start with one row. You can change it now or later, and add more any time.') : 'Pick one to start. You can add more, change anything or remove it later.';
   if (show) $('setup-own').querySelector('input')?.focus();
 }
 
@@ -237,7 +246,7 @@ function renderSetup() {
   const starter = STARTERS.find(s => s.key === FIRST_STARTER);
   const form = rowForm({ name: starter.name, category: starter.category, subgroup: starter.subgroup, rule: starter.rule }, 'setup');
   const err = h('p', { class: 'error', role: 'alert', id: 'setup-error' });
-  const start = h('button', { class: 'btn btn-big', type: 'submit', id: 'setup-start', text: 'Start with this row' });
+  const start = h('button', { class: 'btn btn-big', type: 'submit', id: 'setup-start', text: hw('Start with this row') });
   const other = h('button', { class: 'link-btn', type: 'button', id: 'setup-other', text: 'Choose a different starter', onclick: () => openPicker() });
   const f = h('form', { novalidate: true, onsubmit: async e => {
     e.preventDefault();
@@ -257,7 +266,7 @@ function renderSetup() {
       h('strong', { text: c.title }), h('small', { text: c.sub })))),
     h('div', { class: 'choice-more' },
       h('button', { class: 'btn btn-light', type: 'button', id: 'setup-all', text: 'See all starter packs', onclick: () => openPacks() }),
-      h('button', { class: 'btn btn-light', type: 'button', id: 'setup-blank', text: 'Start with one row of my own', onclick: () => showOwnRow(true) })));
+      h('button', { class: 'btn btn-light', type: 'button', id: 'setup-blank', text: hw('Start with one row of my own'), onclick: () => showOwnRow(true) })));
   const back = h('button', { class: 'link-btn', type: 'button', id: 'setup-back', text: '‹ Back to the choices', onclick: () => showOwnRow(false) });
   $('setup-form').append(choices, h('div', { id: 'setup-own' }, isCozy() ? back : null, f));
   // The other looks keep the one-row form as the first screen.
@@ -298,12 +307,12 @@ function renderFocus() {
   box.dataset.count = String(list.length);
   const hasRows = state.rows.some(r => !r.archived && !r.todo);
   if (!list.length) {
-    const msg = { ready: 'Nothing is ready right now.', unfinished: 'Every row has reached its goal.', today: 'Nothing logged today yet.', reached: 'No goals reached yet in this period.' }[o.filter];
+    const msg = { ready: 'Nothing is ready right now.', unfinished: hw('Every row has reached its goal.'), today: 'Nothing logged today yet.', reached: 'No goals reached yet in this period.' }[o.filter];
     // A board with only to-dos gets no talk about rows.
     // In the compact look, "nothing left to do" gets its own small picture.
     if (isCozy() && hasRows && o.filter === 'ready' && states.some(s => !s.row.archived && !s.row.todo && s.reached)) {
       box.append(h('div', { class: 'alldone', id: 'alldone' }, h('img', { src: 'art/empty-alldone.webp', alt: '', width: '360', height: '270' }), h('p', { class: 'empty', text: 'Everything ready is done for now.' })));
-    } else if (hasRows || !state.rows.some(r => r.todo && !r.archived) || !CLASSIC) box.append(h('p', { class: 'muted empty', text: hasRows ? msg : CLASSIC ? 'No active rows. Tap “Add row” to add one.' : 'No habits yet. Tap “+ Add” to add one.' }));
+    } else if (hasRows || !state.rows.some(r => r.todo && !r.archived) || !CLASSIC) box.append(h('p', { class: 'muted empty', text: hasRows ? msg : CLASSIC ? hw('No active rows. Tap “Add row” to add one.') : 'No habits yet. Tap “+ Add” to add one.' }));
     if (o.filter === 'ready') {
       const next = states.filter(s => !s.row.archived && !s.row.todo && !s.reached && s.waitUntil).sort((a, b) => a.waitUntil - b.waitUntil)[0];
       if (next) box.append(h('p', { class: 'muted', id: 'focus-next', text: `Next up: ${next.row.name}, ${whenLabel(next.waitUntil)}.` }));
@@ -311,7 +320,7 @@ function renderFocus() {
   }
   for (const s of list) box.append(rowCard(s, null));
   // Compact look: when each kind of row resets is said once here, not on every card.
-  const words = { day: 'Daily rows', week: 'Weekly rows', month: 'Monthly rows', quarter: 'Quarterly rows' };
+  const words = { day: hw('Daily rows'), week: hw('Weekly rows'), month: hw('Monthly rows'), quarter: hw('Quarterly rows') };
   const resets = isCozy() ? Object.keys(words).map(p => {
     const s = list.find(x => x.rule.period === p && x.status === 'ready' && /^Resets /.test(x.note || ''));
     return s ? `${words[p]}: ${s.note.charAt(0).toLowerCase()}${s.note.slice(1)}` : null;
@@ -861,7 +870,7 @@ function packPlan() {
 const countWords = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 function planWords(sel) {
   const parts = [];
-  if (sel.rows.length) parts.push(countWords(sel.rows.length, 'row', 'rows'));
+  if (sel.rows.length) parts.push(countWords(sel.rows.length, hw('row'), hw('rows')));
   if (sel.todos.length) parts.push(countWords(sel.todos.length, 'to-do', 'to-dos'));
   if (sel.routines.length) parts.push(countWords(sel.routines.length, 'routine', 'routines'));
   return parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0] || '';
@@ -892,7 +901,7 @@ function renderPacks() {
     kids.push(h('label', { for: 'pack-level', text: 'Level (sets the starting numbers)' }), level);
   }
   const kinds = new Set(v.pack.items.map(it => it.kind));
-  const heading = { row: 'Rows', todo: 'To-dos (each comes back after it’s done)', routine: 'Routines' };
+  const heading = { row: hw('Rows'), todo: 'To-dos (each comes back after it’s done)', routine: 'Routines' };
   let lastKind = null;
   for (const it of v.pack.items) {
     if (kinds.size > 1 && it.kind !== lastKind) kids.push(h('h3', { text: heading[it.kind] }));
@@ -903,8 +912,8 @@ function renderPacks() {
     const blocked = it.kind === 'routine' && !exists && nSteps === 0;
     const box = h('input', { type: 'checkbox', 'data-tick': k, checked: v.ticked.has(k) && !exists && !blocked, disabled: exists || blocked });
     box.addEventListener('change', () => { if (box.checked) v.ticked.add(k); else v.ticked.delete(k); renderPacks(); });
-    const line = exists ? 'Already on your board' : blocked ? 'Tick at least one of its rows first'
-      : itemLine(it, v.level, nSteps) + (hasSeparate(it, have) ? ' · You already have these as separate rows.' : '');
+    const line = exists ? 'Already on your board' : blocked ? hw('Tick at least one of its rows first')
+      : itemLine(it, v.level, nSteps) + (hasSeparate(it, have) ? hw(' · You already have these as separate rows.') : '');
     const item = h('div', { class: 'pack-item', 'data-item': k, 'data-have': exists ? 'true' : null },
       h('label', { class: 'check' }, box, h('span', { class: 'pack-text' }, h('strong', { text: it.name }), h('small', { 'data-line': '', text: line }))));
     if (it.kind === 'todo' && it.askDate && v.ticked.has(k) && !exists) {
@@ -948,7 +957,7 @@ async function addPackNow() {
     + (res.skipped.length ? ` Left alone, already on your board: ${res.skipped.join(', ')}.` : '')
     // A routine whose rows aren't on the board, and routines added while the Routines
     // feature is switched off, each get their own plain line (review N1).
-    + ((res.noRows || []).length ? ` Not added, because none of its rows are on your board: ${res.noRows.join(', ')}.` : '')
+    + ((res.noRows || []).length ? hw` Not added, because none of its rows are on your board: ${res.noRows.join(', ')}.` : '')
     + (fun('routines') ? '' : routinesOffNote(res.routines.length))
     + (added ? ' Change or remove any of them whenever you like.' : '');
   announce(ui.notice);
@@ -1159,7 +1168,9 @@ function renderRoutinePanel() {
     h('h2', { id: 'routine-title', text: prog.finished ? `${routine.name}: all done!` : `${routine.name} · step ${idx} of ${prog.steps.length}` }),
     h('ol', {}, prog.steps.map(s => h('li', {
       class: s.done ? 'done' : prog.current && s.id === prog.current.id ? 'current' : '', 'data-step': s.id,
-      text: `${s.done ? '✓ ' : s.skipped ? '↷ ' : prog.current && s.id === prog.current.id ? '→ ' : ''}${s.name}`,
+      'data-state': s.done ? (s.state.reached ? 'reached' : 'logged') : s.skipped ? 'skipped' : 'open',
+      // Logged today but the goal (a weekly one, say) is still open: the step says so, so a tick is never mistaken for "goal reached".
+      text: `${s.done ? '✓ ' : s.skipped ? '↷ ' : prog.current && s.id === prog.current.id ? '→ ' : ''}${s.name}` + (CLASSIC ? '' : s.done && !s.state.reached ? ' · logged today' : s.done ? ' · goal reached' : s.skipped ? ' · skipped' : ''),
     }))),
     prog.current ? h('div', { id: 'routine-current' }, rowCard(prog.current.state, null)) : null,
     h('div', { class: 'row-actions' },
@@ -1174,7 +1185,7 @@ function renderRoutinePanel() {
 function openRoutines() {
   const list = state.kv.routines || [];
   const items = list.length ? list.map(r => h('div', { class: 'routine-row', 'data-routine': r.id },
-    h('span', { text: `${r.name} (${r.rowIds.length} ${r.rowIds.length === 1 ? 'row' : 'rows'})` }),
+    h('span', { text: `${r.name} (${r.rowIds.length} ${hw(r.rowIds.length === 1 ? 'row' : 'rows')})` }),
     h('button', { class: 'btn', type: 'button', 'data-action': 'start', text: 'Start', onclick: () => { ui.routineRun = { id: r.id, skipped: [], justStarted: true }; ui.view = 'focus'; ui.pane = 'habits'; $('routines').close(); render(); } }),
     h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'edit', text: 'Edit', onclick: () => editRoutine(r) })))
     : [h('p', { class: 'muted', text: 'No routines yet.' })];
@@ -1215,7 +1226,7 @@ async function saveRoutine(e) {
   const name = $('routine-name').value.trim();
   const rowIds = d.order.filter(id => d.picked.has(id));
   if (!name) { $('routine-error').textContent = 'Give the routine a name.'; return; }
-  if (!rowIds.length) { $('routine-error').textContent = 'Tick at least one row.'; return; }
+  if (!rowIds.length) { $('routine-error').textContent = hw('Tick at least one row.'); return; }
   const list = [...(state.kv.routines || [])];
   const item = { id: d.id, name, rowIds };
   const i = list.findIndex(r => r.id === d.id);
@@ -1228,7 +1239,7 @@ async function saveRoutine(e) {
 
 async function deleteRoutine() {
   const d = routineDraft;
-  if (!confirm('Delete this routine? Its rows and logs are not affected.')) return;
+  if (!confirm(hw('Delete this routine? Its rows and logs are not affected.'))) return;
   const list = (state.kv.routines || []).filter(r => r.id !== d.id);
   try { await store.saveRoutines(list); } catch { $('routine-error').textContent = 'Not saved. Try again.'; return; }
   if (ui.routineRun && ui.routineRun.id === d.id) ui.routineRun = null;
@@ -1455,10 +1466,10 @@ function renderRewards() {
   const box = $('rewards');
   box.replaceChildren();
   const today = localDate(now(), state.zone);
-  const weeks = (fun('weeks') || fun('badges') || fun('recap')) ? weeksOnTrack(state.rows, state.events, today, state.zone) : null;
+  const weeks = (fun('weeks') || fun('badges') || fun('recap')) ? weeksNow(today) : null;
   const full = computeRewards(state, today, state.zone, weeks);
   if (fun('recap')) {
-    box.append(h('div', { class: 'reward-block' },
+    box.append(h('div', { class: 'reward-block', id: 'recap-block' },
       h('button', { class: 'btn', type: 'button', id: 'recap-share', text: 'Share this week’s recap', onclick: () => shareRecap(weeks, full) })));
   }
   if (fun('jar')) {
@@ -1593,9 +1604,28 @@ function renderReview() {
   const list = $('review-list');
   list.replaceChildren();
   const items = weekReview(state.rows, state.events, week, today, state.zone);
-  if (!items.length) { list.append(h('p', { class: 'muted', text: 'No rows to review for this week.' })); return; }
-  list.append(h('p', { class: 'muted small', text: `${dateLabel(week, state.zone)} – ${dateLabel(end, state.zone)}` }));
+  if (!items.length) { list.append(h('p', { class: 'muted', text: hw('No rows to review for this week.') })); return; }
+  list.append(h('p', { class: 'muted small', id: 'week-range', text: `${dateLabel(week, state.zone)} – ${dateLabel(end, state.zone)}` }));
   const letters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+  if (!CLASSIC) {
+    // The week in short: what was done, never what was missed.
+    const s = weekSummary(items);
+    const weekEnd = addDays(week, 7);
+    const gems = gemsBetween(state, week, weekEnd) + (rewards.bonusDates || []).filter(d => d >= week && d < weekEnd).length;
+    const tile = (n, one, many, key) => h('div', { class: 'ws-tile', 'data-stat': key, 'data-value': String(n) }, h('strong', { text: String(n) }), h('span', { text: n === 1 ? one : many }));
+    list.append(h('section', { class: 'week-summary', id: 'week-summary', 'aria-label': week === thisWeek ? 'This week in short' : 'That week in short' },
+      h('div', { class: 'ws-tiles' },
+        tile(gems, `${W.bead} earned`, `${W.beads} earned`, 'gems'),
+        tile(s.goals, 'goal reached', 'goals reached', 'goals'),
+        tile(s.activeDays, 'day active', 'days active', 'days'),
+        s.tasks ? tile(s.tasks, 'task done', 'tasks done', 'tasks') : null),
+      h('div', { class: 'ws-days' }, s.days.map((d, i) => h('span', {
+        class: 'ws-day' + (d.active ? ' on' : '') + (d.date === today ? ' today' : '') + (d.future ? ' later' : ''), role: 'img', 'data-date': d.date, 'data-active': String(d.active),
+        'aria-label': `${dateLabel(d.date, state.zone)}: ${d.active ? 'active' : d.future ? 'still to come' : d.date === today ? 'nothing yet' : 'a rest day'}`,
+      }, h('b', { 'aria-hidden': 'true', text: letters[i] }), h('i', { 'aria-hidden': 'true' })))),
+      s.activeDays ? null : h('p', { class: 'muted small', id: 'ws-quiet', text: week === thisWeek ? 'Nothing logged yet this week. One small thing counts.' : 'A quiet week. Rest weeks are fine.' })));
+    list.append(h('h3', { class: 'ws-by', text: 'Habit by habit' }));
+  }
   for (const it of items) {
     list.append(h('article', { class: 'review-card', 'data-row': it.row.id, 'data-name': it.row.name, 'data-state': it.state },
       h('p', { class: 'row-name' }, h('span', { text: it.row.name }), it.archived ? h('span', { class: 'row-sched', text: 'Archived' }) : it.row.todo ? h('span', { class: 'row-sched', text: 'To-do' }) : it.paused ? h('span', { class: 'row-sched', text: 'Paused' }) : null),
@@ -1619,7 +1649,7 @@ function renderBoard() {
   const collapsed = state.kv.collapsed || {};
   const groups = groupRows(state.rows);
   if (!groups.length && state.kv.setupDone && !state.rows.some(r => r.todo && !r.archived)) {
-    board.append(h('p', { class: 'muted', text: CLASSIC ? 'No active rows. Tap “Add row” to add one.' : 'No habits yet. Tap “+ Add” to add one.' }));
+    board.append(h('p', { class: 'muted', text: CLASSIC ? hw('No active rows. Tap “Add row” to add one.') : 'No habits yet. Tap “+ Add” to add one.' }));
   }
   for (const g of groups) {
     const isOpen = !collapsed[g.category];
@@ -1767,7 +1797,7 @@ function rowCard(st, peers) {
 function renderArchived() {
   const archived = state.rows.filter(r => r.archived).sort((a, b) => a.order - b.order);
   $('archived').hidden = archived.length === 0;
-  $('archived-toggle').textContent = `Archived rows (${archived.length})`;
+  $('archived-toggle').textContent = hw`Archived rows (${archived.length})`;
   $('archived-toggle').setAttribute('aria-expanded', String(ui.archivedOpen));
   const list = $('archived-list');
   list.hidden = !ui.archivedOpen;
@@ -2114,7 +2144,7 @@ async function exportBackup() {
   document.body.append(a);
   a.click();
   setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 4000);
-  $('export-msg').textContent = `Backup ready: ${b.name} (${b.rows} rows, ${b.logs} logs). On iPhone, choose where to save it, such as Files.`;
+  $('export-msg').textContent = hw`Backup ready: ${b.name} (${b.rows} rows, ${b.logs} logs). On iPhone, choose where to save it, such as Files.`;
   await store.setKv('lastExport', new Date(now()).toISOString());
 }
 
@@ -2153,8 +2183,8 @@ async function chooseImport() {
   const s = res.summary;
   const zoneNote = s.zone !== state.zone ? ` Its days follow ${s.zone}.` : '';
   box.append(h('div', { class: 'import-box', 'data-import': 'valid' },
-    h('p', { text: `Backup from ${s.exportedAt ? instantLabel(Date.parse(s.exportedAt), state.zone) : 'an unknown date'}: ${s.rows} rows (${s.archived} archived) and ${s.logs} logs.${zoneNote}` }),
-    h('p', { class: 'small', text: `Restoring replaces this board (${state.rows.length} rows, ${curLogs} logs). This board is kept first as a safety copy, so you can put it back afterwards.` + ((ui.safety || []).length >= SAFETY_COPIES ? ` Your oldest saved board (${instantLabel(Date.parse(ui.safety[SAFETY_COPIES - 1].savedAt), state.zone)}) will be dropped to make room.` : '') }),
+    h('p', { text: hw`Backup from ${s.exportedAt ? instantLabel(Date.parse(s.exportedAt), state.zone) : 'an unknown date'}: ${s.rows} rows (${s.archived} archived) and ${s.logs} logs.${zoneNote}` }),
+    h('p', { class: 'small', text: hw`Restoring replaces this board (${state.rows.length} rows, ${curLogs} logs). This board is kept first as a safety copy, so you can put it back afterwards.` + ((ui.safety || []).length >= SAFETY_COPIES ? ` Your oldest saved board (${instantLabel(Date.parse(ui.safety[SAFETY_COPIES - 1].savedAt), state.zone)}) will be dropped to make room.` : '') }),
     h('div', { class: 'row-actions' },
       h('button', { class: 'btn', type: 'button', id: 'import-confirm', text: 'Replace with this backup', onclick: confirmImport }),
       h('button', { class: 'btn btn-light', type: 'button', id: 'import-cancel', text: 'Cancel', onclick: () => { ui.pendingImport = null; box.replaceChildren(); $('import-file').value = ''; } }))));
@@ -2178,9 +2208,9 @@ async function confirmImport() {
   $('import-file').value = '';
   ui.moreFor = null; ui.exactFor = null; ui.rowMsg = {};
   await reload();
-  $('import-result').replaceChildren(h('p', { class: 'note', 'data-import': 'done', text: `Restored ${counts.rows} rows and ${res.summary.logs} logs.` }));
+  $('import-result').replaceChildren(h('p', { class: 'note', 'data-import': 'done', text: hw`Restored ${counts.rows} rows and ${res.summary.logs} logs.` }));
   await renderPutBack();
-  ui.notice = `Board restored from backup: ${counts.rows} rows and ${res.summary.logs} logs.`;
+  ui.notice = hw`Board restored from backup: ${counts.rows} rows and ${res.summary.logs} logs.`;
   render();
 }
 
@@ -2199,7 +2229,7 @@ async function putBack(copy) {
   catch { $('import-result').replaceChildren(h('p', { class: 'error', text: 'Nothing was changed. Try again.' })); await reload().catch(() => {}); return; }
   ui.moreFor = null; ui.exactFor = null; ui.rowMsg = {};
   await reload();
-  $('import-result').replaceChildren(h('p', { class: 'note', 'data-import': 'put-back', text: `Put back the board from ${instantLabel(Date.parse(copy.savedAt), state.zone)} (${counts.rows} rows). Your previous board is saved above.` }));
+  $('import-result').replaceChildren(h('p', { class: 'note', 'data-import': 'put-back', text: hw`Put back the board from ${instantLabel(Date.parse(copy.savedAt), state.zone)} (${counts.rows} rows). Your previous board is saved above.` }));
   await renderPutBack();
   ui.notice = 'The saved board is back. Your previous board was kept as a safety copy.';
   render();
@@ -2237,7 +2267,7 @@ async function archive(row, archived) {
   if (!(await guarded(row.id, () => store.setArchived(row.id, archived)))) return;
   ui.moreFor = null;
   const text = archived ? `${row.name} archived. Its history is kept.` : `${row.name} restored.`;
-  if (row.todo) ui.notice = archived ? `${row.name} removed. You can restore it from “Archived rows” on the Board.` : `${row.name} is back on your to-dos.`;
+  if (row.todo) ui.notice = archived ? hw`${row.name} removed. You can restore it from “Archived rows” on the Board.` : `${row.name} is back on your to-dos.`;
   announce(row.todo ? ui.notice : text);
   await reload();
 }
@@ -2373,8 +2403,8 @@ function openEditor(row, starter) {
   } else {
     values = starter || { name: '', category: 'Workouts', subgroup: 'Upper body', rule: { beads: 10, perBead: 5, unit: 'reps', period: 'day', counting: 'any' } };
   }
-  $('editor-title').textContent = row ? `Edit ${row.name}` : 'New row';
-  $('editor-save').textContent = row ? 'Save' : 'Add row';
+  $('editor-title').textContent = row ? `Edit ${row.name}` : hw('New row');
+  $('editor-save').textContent = row ? 'Save' : hw('Add row');
   $('editor-error').textContent = '';
   $('editor-fields').replaceChildren(rowForm(values, 'ed'));
   $('editor').showModal();
@@ -2397,7 +2427,7 @@ async function saveEditor(e) {
         result = await store.editRow(editorTarget.rowId, data);
       } catch (err) {
         if (err.code !== 'needs-fresh-start') throw err;
-        const ok = confirm('This one-time row already has logs. Changing its goal closes that attempt and starts again at 0. The earlier logs stay in its history with their original goal. Continue?');
+        const ok = confirm(hw('This one-time row already has logs. Changing its goal closes that attempt and starts again at 0. The earlier logs stay in its history with their original goal. Continue?'));
         if (!ok) return;
         result = await store.editRow(editorTarget.rowId, data, { startFresh: true });
       }
@@ -2506,17 +2536,17 @@ function openTaskPicker() {
 }
 
 function openPicker() {
-  $('picker-title').textContent = CLASSIC ? 'Add a row' : 'Add a habit';
+  $('picker-title').textContent = CLASSIC ? hw('Add a row') : 'Add a habit';
   const used = new Set(state.rows.filter(r => !r.archived).map(r => r.name.toLowerCase()));
   // The newest goal of each row on the board (a change that waits for the next reset counts).
   const mine = new Map(state.rows.filter(r => !r.archived && r.revisions && r.revisions.length).map(r => [r.name.toLowerCase(), r.revisions[r.revisions.length - 1].rule]));
   const list = $('picker-list');
   const items = [h('button', { class: 'pick', type: 'button', 'data-starter': 'custom', onclick: () => { $('picker').close(); openEditor(null); } },
-    h('span', { text: CLASSIC ? 'Custom row' : 'A habit of my own' }), h('small', { text: 'Start from blank' })),
+    h('span', { text: CLASSIC ? hw('Custom row') : 'A habit of my own' }), h('small', { text: 'Start from blank' })),
     h('button', { class: 'pick', type: 'button', 'data-starter': 'checklist', onclick: () => {
       $('picker').close();
       openEditor(null, { name: '', category: 'Habits', subgroup: null, rule: { beads: 0, perBead: 1, unit: 'times', period: 'day', counting: 'any', items: [] } });
-    } }, h('span', { text: CLASSIC ? 'Checklist row' : 'A checklist' }), h('small', { text: gw('One row where each bead has a name, like ten stretches') })),
+    } }, h('span', { text: CLASSIC ? hw('Checklist row') : 'A checklist' }), h('small', { text: hw(gw('One row where each bead has a name, like ten stretches')) })),
     h('button', { class: 'pick', type: 'button', 'data-starter': 'packs', onclick: () => { $('picker').close(); openPacks(); } },
       h('span', { text: 'Starter packs' }), h('small', { text: 'Ready-made sets: strength, skincare, home, appointments and more' }))];
   for (const cat of CATEGORIES) {

@@ -5,6 +5,7 @@ import {
   goalOf, normalizeRule, validateRule, validateRowMeta, sameRule, checkLogAmount, undoneIds, liveLogs, liveEntries, takesExtra, checkExtraAmount,
   rowState, revisionAt, ruleStart, unitWord, TODO_RULE, TODO_CATEGORY, MAX_TODO_TITLE, validateDue,
 } from './model.js';
+import { hw } from './words.js';
 import { stampFunOff } from './rewards.js';
 import { DB_NAME } from './channel.js';
 import { onBoard } from './packs.js';
@@ -311,13 +312,13 @@ class Store {
     const existing = await req(evStore.get(actionId));
     if (existing) return stop({ status: existing.type === 'undo' && existing.rowId === rowId ? 'replay' : 'rejected', reason: 'That action was already used.' });
     const row = await req(t.objectStore('rows').get(rowId));
-    if (!row || row.archived) return stop({ status: 'rejected', reason: 'That row is no longer on the board.' });
+    if (!row || row.archived) return stop({ status: 'rejected', reason: hw('That row is no longer on the board.') });
     if (kind !== 'last' && kind !== 'reset') return stop({ status: 'rejected', reason: 'Unknown correction.' });
     const events = await req(evStore.index('rowId').getAll(rowId));
     const zone = await this.#zone(kv);
     const now = this.now();
     const st = rowState(row, events, now, zone);
-    if (!st.started) return stop({ status: 'rejected', reason: 'This row hasn’t started yet.' });
+    if (!st.started) return stop({ status: 'rejected', reason: hw('This row hasn’t started yet.') });
     // Logs and extras together: the last one logged is the one "Remove last log" takes back.
     const logs = liveEntries(events, rowId, st.rev.revision, st.period.key);
     if (!logs.length) return stop({ status: 'rejected', reason: 'There is nothing logged in this period.' });
@@ -513,7 +514,7 @@ class Store {
     const rowsStore = t.objectStore('rows');
     const row = await req(rowsStore.get(rowId));
     const abort = err => { t.abort(); return finished(t).catch(() => {}).then(() => { throw err; }); };
-    if (!row) return abort(new Error('That row no longer exists.'));
+    if (!row) return abort(new Error(hw('That row no longer exists.')));
     const meta = { name: (name || '').trim(), category, subgroup: category === 'Workouts' ? (subgroup || null) : null };
     const problems = [...validateRowMeta(meta), ...validateRule(rule)];
     if (problems.length) return abort(new Error(problems.join(' ')));
@@ -607,7 +608,7 @@ class Store {
     const t = this.db.transaction('rows', 'readwrite');
     const s = t.objectStore('rows');
     const row = await req(s.get(rowId));
-    if (!row) { t.abort(); throw new Error('That row no longer exists.'); }
+    if (!row) { t.abort(); throw new Error(hw('That row no longer exists.')); }
     row.archived = archived;
     row.updatedAt = new Date(this.now()).toISOString();
     if (archived) row.archivedAt = row.updatedAt;
@@ -663,7 +664,7 @@ class Store {
     (Array.isArray(list) ? list : []).forEach(r => {
       if (!r || !Array.isArray(r.rowIds) || new Set(r.rowIds).size === r.rowIds.length) return;
       const was = saved.find(x => x && x.id === r.id);
-      if (!was || JSON.stringify(was.rowIds) !== JSON.stringify(r.rowIds)) problems.push(`The routine “${r.name}” lists the same row twice.`);
+      if (!was || JSON.stringify(was.rowIds) !== JSON.stringify(r.rowIds)) problems.push(hw`The routine “${r.name}” lists the same row twice.`);
     });
     if (problems.length) { t.abort(); await finished(t).catch(() => {}); throw new Error(problems.join(' ')); }
     t.objectStore('kv').put(list, 'routines');
@@ -680,7 +681,7 @@ class Store {
     const zone = await this.#zone(t.objectStore('kv'));
     const row = await req(s.get(rowId));
     const stop = err => { t.abort(); return finished(t).catch(() => {}).then(() => { throw err; }); };
-    if (!row) return stop(new Error('That row no longer exists.'));
+    if (!row) return stop(new Error(hw('That row no longer exists.')));
     const now = this.now();
     if (plan === null) delete row.plan;
     else {
@@ -785,7 +786,7 @@ class Store {
     const s = t.objectStore('rows');
     const zone = await this.#zone(t.objectStore('kv'));
     const row = await req(s.get(rowId));
-    if (!row) { t.abort(); throw new Error('That row no longer exists.'); }
+    if (!row) { t.abort(); throw new Error(hw('That row no longer exists.')); }
     const now = this.now();
     if (!!row.paused !== paused) {
       row.paused = paused;
@@ -808,10 +809,10 @@ class Store {
     const s = t.objectStore('rows');
     const rows = await req(s.getAll());
     const row = rows.find(r => r.id === rowId);
-    if (!row) { t.abort(); throw new Error('That row no longer exists.'); }
+    if (!row) { t.abort(); throw new Error(hw('That row no longer exists.')); }
     if (pinned && !row.pinned && rows.filter(r => r.pinned && !r.archived).length >= max) {
       t.abort(); await finished(t).catch(() => {});
-      throw fail('pin-limit', `You can pin up to ${max} rows. Unpin one first.`);
+      throw fail('pin-limit', hw`You can pin up to ${max} rows. Unpin one first.`);
     }
     row.pinned = pinned;
     s.put(row);
@@ -900,11 +901,11 @@ class Store {
       }
       return reject('That action was already used for something else.');
     }
-    if (!row) return reject('That row no longer exists.');
-    if (row.archived) return reject('This row is archived. Restore it to log.');
-    if (row.paused) return reject('This row is paused. Resume it to log.');
-    if (!st.started) return reject(`This row ${st.note.charAt(0).toLowerCase() + st.note.slice(1)}.`);
-    if (st.rev.revision !== revision) return reject('This row’s goal changed. The board has been refreshed.');
+    if (!row) return reject(hw('That row no longer exists.'));
+    if (row.archived) return reject(hw('This row is archived. Restore it to log.'));
+    if (row.paused) return reject(hw('This row is paused. Resume it to log.'));
+    if (!st.started) return reject(hw`This row ${st.note.charAt(0).toLowerCase() + st.note.slice(1)}.`);
+    if (st.rev.revision !== revision) return reject(hw('This row’s goal changed. The board has been refreshed.'));
     if (periodKey !== undefined && st.period.key !== periodKey) return reject('A new period has started. The board has been refreshed.');
     if (st.dayUsed && !st.reached) return reject(`Already counted today. ${st.note.split(' · ').slice(-1)[0].replace(/^next/, 'Next')}.`);
     // More than what is left, on a habit that takes extras: the goal is filled and the rest is
@@ -924,10 +925,10 @@ class Store {
     if (st.items) {
       const it = typeof item === 'string' ? st.items.find(i => i.id === item) : null;
       if (item === undefined) return reject('Choose which item to tick.');
-      if (!it) return reject('That item is no longer on this row. The board has been refreshed.');
+      if (!it) return reject(hw('That item is no longer on this row. The board has been refreshed.'));
       if (amount !== 1) return reject('A checklist item counts once.');
       if (it.done) return reject(`${it.name} is already done for this ${st.rule.period === 'once' ? 'row' : st.rule.period}.`);
-    } else if (item !== undefined) return reject('This row has no items to tick. The board has been refreshed.');
+    } else if (item !== undefined) return reject(hw('This row has no items to tick. The board has been refreshed.'));
     const seq = await this.#nextSeq(kv);
     // The log keeps the numbers of its goal. A checklist's item names stay on the row's goal
     // record (kept for good once it has logs), so each log carries only the item's ID.
@@ -983,13 +984,13 @@ class Store {
       }
       return reject('That action was already used for something else.');
     }
-    if (!row) return reject('That row no longer exists.');
-    if (row.archived) return reject('This row is archived. Restore it to log.');
-    if (row.paused) return reject('This row is paused. Resume it to log.');
-    if (!st.started) return reject('This row hasn’t started yet.');
-    if (st.rev.revision !== revision) return reject('This row’s goal changed. The board has been refreshed.');
+    if (!row) return reject(hw('That row no longer exists.'));
+    if (row.archived) return reject(hw('This row is archived. Restore it to log.'));
+    if (row.paused) return reject(hw('This row is paused. Resume it to log.'));
+    if (!st.started) return reject(hw('This row hasn’t started yet.'));
+    if (st.rev.revision !== revision) return reject(hw('This row’s goal changed. The board has been refreshed.'));
     if (periodKey !== undefined && st.period.key !== periodKey) return reject('A new period has started. The board has been refreshed.');
-    if (!takesExtra(row, st.rule)) return reject('This row can’t take extras.');
+    if (!takesExtra(row, st.rule)) return reject(hw('This row can’t take extras.'));
     if (!st.reached) return reject('The goal isn’t reached yet, so this isn’t an extra. The board has been refreshed.');
     const problem = checkExtraAmount(amount);
     if (problem) return reject(problem);

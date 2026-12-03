@@ -3,7 +3,7 @@
 // changes a logged count or history. The only stored reward input is the daily "today's
 // three" picks (kv 'picks'), which is included in backups.
 import { normalizeRule, goalOf, gemWorth, undoneIds, rowWeekReview, weekStartOf, revisionAt, boardOrder } from './model.js';
-import { gw } from './words.js';
+import { gw, hw } from './words.js';
 import { addDays, localDate, daysBetween } from './calendar.js';
 
 export const JAR_SIZE = 50;
@@ -28,7 +28,7 @@ export const FUN_FEATURES = {
   three: 'Today’s three',
   welcome: 'Welcome-back bonus',
   recap: 'Weekly recap card',
-  quick: 'Quick-log strip (most-used rows)',
+  quick: hw('Quick-log strip (most-used rows)'),
   bests: 'Personal bests',
   charts: 'Progress charts in History',
   routines: 'Routines',
@@ -173,6 +173,12 @@ export function weeksOnTrack(rows, events, today, zone) {
  * All rewards at once. Light enough for every render except `weeks`, which callers pass in
  * (from weeksOnTrack) when they need badges that depend on it.
  */
+/** Gems earned by logs dated from `from` up to, not including, `to` (whole gems; bonuses are counted apart). */
+export function gemsBetween({ rows, events }, from, to) {
+  const sum = liveWithBeads(rows, events, undoneIds(events)).filter(x => x.date >= from && x.date < to).reduce((s, x) => s + x.beads, 0);
+  return Math.floor(sum + 1e-9);
+}
+
 export function computeRewards({ rows, events, kv }, today, zone, weeks = null) {
   const undone = undoneIds(events);
   const live = liveWithBeads(rows, events, undone);
@@ -202,6 +208,7 @@ export function computeRewards({ rows, events, kv }, today, zone, weeks = null) 
   };
   return {
     beads, logBeads: Math.floor(logBeads + 1e-9), bonus, welcomeDates: welcome, threeDates,
+    bonusDates: [...kept('welcome', welcome), ...kept('three', threeDates)],
     jars: Math.floor(beads / JAR_SIZE), inJar: beads % JAR_SIZE,
     styles: [
       ...BEAD_STYLES.map(st => ({ ...st, unlocked: beads >= st.need })),

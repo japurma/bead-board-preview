@@ -1,6 +1,6 @@
 // Bead Board M2: pure logic (no DOM, no storage). Shared by the app, the store and the unit tests.
 import { periodAt, localDate, addDays, daysLeftIn, startOfDate, dateLabel, windowDates, isDateKey, isClockTime, zonedTime } from './calendar.js';
-import { gw } from './words.js';
+import { gw, hw } from './words.js';
 
 export const UNITS = {
   'reps': { label: 'reps', one: 'rep', many: 'reps' },
@@ -116,11 +116,11 @@ export function validateRule(rule) {
   if (!COUNTING[rule.counting]) problems.push('Choose how it counts.');
   if (rule.items !== undefined) problems.push(...validateItems(rule));
   if (rule.counting === 'distinct-day') {
-    if (rule.unit !== 'days' || rule.perBead !== 1) problems.push(gw('A separate-days row counts one day per bead.'));
+    if (rule.unit !== 'days' || rule.perBead !== 1) problems.push(hw(gw('A separate-days row counts one day per bead.')));
     const max = MAX_DAYS[rule.period];
     if (max && isPosInt(rule.beads) && rule.beads > max) {
       problems.push(rule.period === 'day'
-        ? gw('A daily row can count only 1 separate day. Use 1 bead, or choose “Any time”.')
+        ? hw(gw('A daily row can count only 1 separate day. Use 1 bead, or choose “Any time”.'))
         : gw`A ${PERIODS[rule.period].word} has at most ${max} separate days. Use ${max} beads or fewer.`);
     }
   } else {
@@ -139,7 +139,7 @@ export function validateRule(rule) {
 export function validateRowMeta(meta) {
   const problems = [];
   const name = (meta.name || '').trim();
-  if (!name) problems.push('Give the row a name.');
+  if (!name) problems.push(hw('Give the row a name.'));
   if (name.length > 60) problems.push('Keep the name to 60 characters or fewer.');
   if (!CATEGORIES.includes(meta.category)) problems.push('Choose a category.');
   if (meta.category === 'Workouts' && meta.subgroup && !WORKOUT_GROUPS.includes(meta.subgroup)) problems.push('Choose a workout group.');
@@ -252,8 +252,8 @@ export function progressText(total, rule, extra = 0) {
 export function checkLogAmount(total, rule, amount) {
   if (!isPosInt(amount)) return 'Enter a whole number above zero.';
   const left = goalOf(rule) - total;
-  if (left <= 0) return 'This row has reached its goal.';
-  if (rule.counting === 'distinct-day' && amount !== 1) return 'A separate-days row counts one day at a time.';
+  if (left <= 0) return hw('This row has reached its goal.');
+  if (rule.counting === 'distinct-day' && amount !== 1) return hw('A separate-days row counts one day at a time.');
   if (amount > left) return `Only ${left} ${unitWord(rule.unit, left)} left. Log ${left} or less.`;
   return null;
 }
@@ -561,6 +561,23 @@ export function rowWeekReview(row, events, weekStart, today, zone, undone = undo
     state = total >= goal ? 'complete' : total > 0 || weekSum > 0 ? 'partial' : 'none';
   }
   return { ...base, rule, headline, state };
+}
+
+/**
+ * One week in a few numbers, from that week's review items (pure). It counts what was done and
+ * never counts a miss: days with anything logged, goals reached, and tasks finished.
+ */
+export function weekSummary(items) {
+  const days = items.length ? items[0].strip.map(c => ({ date: c.date, future: c.future, active: false })) : [];
+  let goals = 0, tasks = 0;
+  for (const it of items) {
+    it.strip.forEach((c, i) => { if (c.amount > 0) days[i].active = true; });
+    const weekSum = it.strip.reduce((s, c) => s + c.amount, 0);
+    if (it.row.todo) { tasks += weekSum; continue; }
+    if (it.rule.period === 'day') goals += it.strip.filter(c => c.reached).length;
+    else if (it.state === 'complete' && weekSum > 0) goals++;   // reached, with part of it done this week
+  }
+  return { days, activeDays: days.filter(d => d.active).length, goals, tasks };
 }
 
 /**

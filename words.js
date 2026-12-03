@@ -31,3 +31,20 @@ export function gw(strings, ...values) {
   strings.forEach((s, i) => { out += swap(s) + (i < values.length ? String(values[i]) : ''); });
   return out;
 }
+
+const habit = s => (GEM_WORDING
+  ? s.replace(/\brow(s?)\b/g, 'habit$1').replace(/\bRow(s?)\b/g, 'Habit$1')
+  : s);
+/**
+ * Says "habit" where the earlier wording said "row". Used like gw. As a template tag, a count
+ * of rows ("${n} rows") reads "habits and tasks", because a board's rows are both.
+ */
+export function hw(strings, ...values) {
+  if (typeof strings === 'string') return habit(strings);
+  let out = '';
+  strings.forEach((s, i) => {
+    const t = GEM_WORDING && i > 0 ? s.replace(/^ rows\b/, ' habits and tasks') : s;
+    out += habit(t) + (i < values.length ? String(values[i]) : '');
+  });
+  return out;
+}

@@ -6,7 +6,7 @@ import { validateRoutines, MAX_NOTE } from './extras.js';
 import { validateTodoFields } from './todos.js';
 import { CHANNEL } from './channel.js';
 import { validatePlan } from './plan.js';
-import { APP_TITLE, gw } from './words.js';
+import { APP_TITLE, gw, hw } from './words.js';
 
 export const BACKUP_APP = 'bead-board';
 export const BACKUP_FORMAT = 1;
@@ -47,7 +47,7 @@ function ruleChecks(rows, events, kv) {
     if (e.seq !== undefined && typeof e.seq !== 'number') problems.push(`${where} has a damaged order number.`);
     if (e.type === 'undo') {
       const tg = evById.get(e.target);
-      if (tg && tg.rowId !== e.rowId) problems.push(`${where} undoes a log from a different row.`);
+      if (tg && tg.rowId !== e.rowId) problems.push(hw`${where} undoes a log from a different row.`);
       return;
     }
     const rev = rowById.get(e.rowId).revisions.find(r => r.revision === e.revision);
@@ -109,7 +109,7 @@ export function readBackup(text, channel = CHANNEL) {
   const fromPreview = raw.channel === 'preview' || !!(raw.kv && typeof raw.kv === 'object' && raw.kv.settings && raw.kv.settings.sample === true);
   if (channel !== 'preview' && fromPreview) return fail('This file is from the preview copy with sample data. It can’t replace your real board.');
   if (channel === 'preview' && raw.channel !== 'preview' && !fromPreview) return fail('This file is from the real app. The preview copy keeps to its own sample data, so it can’t be loaded here.');
-  if (!Array.isArray(raw.rows) || !Array.isArray(raw.events)) return fail('The backup is missing its rows or logs.');
+  if (!Array.isArray(raw.rows) || !Array.isArray(raw.events)) return fail(hw('The backup is missing its rows or logs.'));
   const kv = raw.kv && typeof raw.kv === 'object' ? raw.kv : {};
   if (!isValidZone(kv.zone)) problems.push('The backup has no valid board time zone.');
 
@@ -117,10 +117,10 @@ export function readBackup(text, channel = CHANNEL) {
   const revs = new Map();
   const itemsOf = new Map();
   raw.rows.forEach((r, i) => {
-    const where = `Row ${i + 1}${r && isStr(r.name) ? ` (${r.name})` : ''}`;
+    const where = `${hw('Row')} ${i + 1}${r && isStr(r.name) ? ` (${r.name})` : ''}`;
     if (!r || typeof r !== 'object') { problems.push(`${where} is not readable.`); return; }
     if (!isStr(r.id)) problems.push(`${where} has no ID.`);
-    else if (rowIds.has(r.id)) problems.push(`${where} repeats another row's ID.`);
+    else if (rowIds.has(r.id)) problems.push(hw`${where} repeats another row's ID.`);
     else rowIds.add(r.id);
     for (const p of validateRowMeta(r)) problems.push(`${where}: ${p}`);
     if (!isNum(r.order)) problems.push(`${where} has no board position.`);
@@ -149,7 +149,7 @@ export function readBackup(text, channel = CHANNEL) {
     if (!e || typeof e !== 'object' || !isStr(e.id)) { problems.push(`${where} is not readable.`); return; }
     if (eventIds.has(e.id)) { problems.push(`${where} repeats another log's ID.`); return; }
     eventIds.add(e.id);
-    if (!rowIds.has(e.rowId)) { problems.push(`${where} belongs to a row that is not in the backup.`); return; }
+    if (!rowIds.has(e.rowId)) { problems.push(hw`${where} belongs to a row that is not in the backup.`); return; }
     if (!(revs.get(e.rowId) || new Set()).has(e.revision)) problems.push(`${where} refers to a goal that is not in the backup.`);
     if (!isStr(e.at) || !isFinite(Date.parse(e.at))) problems.push(`${where} has no valid time.`);
     if (e.type === 'log') {
@@ -167,14 +167,14 @@ export function readBackup(text, channel = CHANNEL) {
         if (!('item' in e)) { /* a tick without a name: tolerated */ }
         else if (!isStr(e.item) || !items.has(e.item)) problems.push(`${where} ticks an item that is not on its checklist.`);
         else if (e.amount !== 1) problems.push(`${where} ticks a checklist item more than once.`);
-      } else if (e.item !== undefined) problems.push(`${where} ticks an item, but its row is not a checklist.`);
+      } else if (e.item !== undefined) problems.push(hw`${where} ticks an item, but its row is not a checklist.`);
       logIds.add(e.id);
     } else if (e.type === 'extra') {
       // An extra: an amount logged past a reached goal, on a row that counts amounts.
       if (!isPosInt(e.amount) || e.amount > MAX_EXTRA) problems.push(`${where} has an invalid amount.`);
       const xr = raw.rows.find(r => r && r.id === e.rowId);
       const xv = xr && Array.isArray(xr.revisions) ? xr.revisions.find(r => r && r.revision === e.revision) : null;
-      if (xr && xv && xv.rule && typeof xv.rule === 'object' && !takesExtra(xr, xv.rule)) problems.push(`${where} is an extra on a row that cannot take extras.`);
+      if (xr && xv && xv.rule && typeof xv.rule === 'object' && !takesExtra(xr, xv.rule)) problems.push(hw`${where} is an extra on a row that cannot take extras.`);
       if (e.item !== undefined) problems.push(`${where} is an extra that names a checklist item.`);
       if (e.note !== undefined && (typeof e.note !== 'string' || e.note.length > MAX_NOTE)) problems.push(`${where} has a damaged note.`);
       logIds.add(e.id);

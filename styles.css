@@ -94,6 +94,18 @@ h3 { font-size: 1rem; margin: 14px 0 6px; color: var(--muted); font-weight: 600;
 .import-box ul { margin: 6px 0; padding-left: 20px; }
 .week-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
 .week-nav h2 { margin: 0; text-align: center; font-size: 1.05rem; }
+.week-summary { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 10px 0; }
+.ws-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 8px; text-align: center; }
+.ws-tile strong { display: block; font-size: 1.7rem; line-height: 1.15; color: var(--ink); }
+.ws-tile span { display: block; font-size: 0.8rem; opacity: 0.8; }
+.ws-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 12px; text-align: center; }
+.ws-day b { display: block; font-size: 0.75rem; font-weight: 600; opacity: 0.75; }
+.ws-day i { display: block; width: 18px; height: 18px; margin: 4px auto 0; border-radius: 50%; border: 2px solid var(--line); box-sizing: border-box; }
+.ws-day.on i { background: var(--ok); border-color: var(--ok); }
+.ws-day.today i { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ws-day.later i { border-style: dashed; opacity: 0.6; }
+.ws-by { margin: 14px 0 0; font-size: 0.95rem; }
+#ws-quiet { margin: 10px 0 0; text-align: center; }
 .review-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 10px 0; }
 .review-card .row-name { display: flex; justify-content: space-between; gap: 8px; }
 .review-head { margin: 4px 0 8px; }

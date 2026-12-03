@@ -378,13 +378,16 @@
 /* Review opens on the room: jar, then lanterns, badges and the picture, then the week cards. */
 :root[data-look="cozy"] #review:not([hidden]) { display: flex; flex-direction: column; }
 :root[data-look="cozy"] #review > * { order: 3; }
-:root[data-look="cozy"] #review > #rewards { order: 1; display: flex; flex-direction: column; }
-:root[data-look="cozy"] #rewards > * { order: 6; }
+/* The jar room first, then the week in short with its week buttons, then each habit, then the other rewards. */
+:root[data-look="cozy"] #review > #rewards { display: contents; }
+:root[data-look="cozy"] #rewards > * { order: 9; }
 :root[data-look="cozy"] #rewards > #jar { order: 1; }
-:root[data-look="cozy"] #rewards > #weeks { order: 2; }
-:root[data-look="cozy"] #rewards > #badges { order: 3; }
-:root[data-look="cozy"] #rewards > #picture { order: 4; }
-:root[data-look="cozy"] #rewards > #styles { order: 5; }
+:root[data-look="cozy"] #review > .week-nav { order: 2; }
+:root[data-look="cozy"] #rewards > #recap-block { order: 4; }
+:root[data-look="cozy"] #rewards > #weeks { order: 5; }
+:root[data-look="cozy"] #rewards > #badges { order: 6; }
+:root[data-look="cozy"] #rewards > #picture { order: 7; }
+:root[data-look="cozy"] #rewards > #styles { order: 8; }
 :root[data-look="cozy"] .badges { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
 :root[data-look="cozy"] .badge { padding: 6px 4px; font-size: .82rem; }
 :root[data-look="cozy"] .badge-art { width: 56px; height: 56px; }
@@ -517,3 +520,18 @@
 .choice-small .choice { min-height: 96px; padding: 6px 4px 8px; border-radius: 16px; }
 .choice-small .choice img { width: 44px; height: 44px; }
 .choice-small .choice strong { font-size: .85rem; }
+
+/* Settings: switches on the right and full-width choices, like a phone's own settings. */
+:root[data-look="cozy"] #settings .check { justify-content: space-between; gap: 14px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+:root[data-look="cozy"] #settings .check input[type="checkbox"] { order: 2; appearance: none; -webkit-appearance: none; width: 52px; min-width: 52px; height: 32px; min-height: 32px; max-height: 32px; flex: none; padding: 0; border-radius: 16px;
+  border: 1px solid var(--line); background: rgba(127, 127, 127, .28); position: relative; cursor: pointer; transition: background .15s; }
+:root[data-look="cozy"] #settings .check input[type="checkbox"]::before { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .35); transition: transform .15s; }
+:root[data-look="cozy"] #settings .check input[type="checkbox"]:checked { background: var(--ok); border-color: var(--ok); }
+:root[data-look="cozy"] #settings .check input[type="checkbox"]:checked::before { transform: translateX(20px); }
+:root[data-look="cozy"] #settings .check input[type="checkbox"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+:root[data-look="cozy"] #settings .field-row { display: block; }
+:root[data-look="cozy"] #settings .field-row > div { margin-bottom: 8px; }
+:root[data-look="cozy"] #settings select { width: 100%; box-sizing: border-box; }
+:root[data-look="cozy"] #settings h3 { margin-top: 20px; }
+@media (prefers-reduced-motion: reduce) { :root[data-look="cozy"] #settings .check input[type="checkbox"], :root[data-look="cozy"] #settings .check input[type="checkbox"]::before { transition: none; } }

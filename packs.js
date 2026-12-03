@@ -3,6 +3,7 @@
 // what the user ticks is saved as the same rows, routines and to-dos they could make by hand,
 // and everything stays editable afterwards. Targets are modest starting points, not advice.
 import { normalizeRule, goalOf, unitWord, PERIODS, validateRule, validateRowMeta, MAX_TODO_TITLE, undoneIds, checklistRule, isChecklist } from './model.js';
+import { hw } from './words.js';
 import { validateRepeat, repeatText } from './todos.js';
 
 const rule = (beads, perBead, unit, period = 'day', counting = 'any') => ({ beads, perBead, unit, period, counting });
@@ -157,7 +158,7 @@ export function checkPacks(packs = PACKS) {
         if (!it.repeat || validateRepeat(it.repeat).length) problems.push(`${where}: repeat`);
       } else if (it.kind === 'routine') {
         if (!it.name.trim() || it.name.length > 40) problems.push(`${where}: routine name`);
-        if (!it.rowNames.length || it.rowNames.some(n => !rowNames.has(n))) problems.push(`${where}: routine rows`);
+        if (!it.rowNames.length || it.rowNames.some(n => !rowNames.has(n))) problems.push(hw`${where}: routine rows`);
       } else problems.push(`${where}: kind`);
     }
   }
