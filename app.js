@@ -2,7 +2,7 @@
 // reloads and re-renders. Times and dates use the board time zone saved on this device.
 import {
   UNITS, AMOUNT_UNITS, PERIODS, COUNTING, CATEGORIES, WORKOUT_GROUPS, MAX_BEADS, goalOf, presetLabel, effortFirst,
-  explainRule, progressText, checkLogAmount, groupRows, moveRow, unitWord, undoneIds, liveLogs, liveEntries, validateRule, validateRowMeta,
+  explainRule, progressText, checkLogAmount, checkExtraAmount, takesExtra, groupRows, moveRow, unitWord, undoneIds, liveLogs, liveEntries, validateRule, validateRowMeta,
   rowState, focusList, normalizeRule, revisionAt, pendingRevision, MAX_PINS, weekReview, weekStartOf, boardOrder,
   daysSinceLastLog, WELCOME_BACK_DAYS, isWelcomeBack, isChecklist, checklistRule, MAX_ITEM_NAME, FOCUS_FILTERS, FOCUS_SORTS,
   TODOS_LABEL, MAX_TODO_TITLE, validateDue, dueInstant, dueLabel, doneTodos,
@@ -27,7 +27,7 @@ import {
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 
-export const APP_VERSION = 'm4.3-2026-12-02.1';
+export const APP_VERSION = 'm4.3-2026-12-02.2';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -91,8 +91,9 @@ async function reload() {
   if (state.rows.some(r => r.plan && planDecision(r, state.events, now(), state.zone).action !== 'none')) {
     try {
       const steps = await store.advancePlans();
+      // The board in memory then knows the day is decided (a hold too), so it is not asked again.
+      state = await store.loadAll();
       if (steps.length) {
-        state = await store.loadAll();
         ui.notice = steps.map(s => (s.reached ? `${s.name}: you reached your target of ${s.to}.` : `${s.name}: today’s goal is ${s.to}, up from ${s.from}. Go at your own pace.`)).join(' ');
         announce(ui.notice);
         ui.planCheer = steps.find(s => s.reached) || null;
@@ -277,6 +278,13 @@ function renderFocus() {
   renderRoutinePanel();
   renderThree();
   const list = focusList(states, o);
+  // While a routine runs, its current step is shown once, in the routine card, not again in the list.
+  if (!CLASSIC && ui.routineRun) {
+    const r = (state.kv.routines || []).find(x => x.id === ui.routineRun.id);
+    const cur = r ? routineProgress(r, states, ui.routineRun.skipped).current : null;
+    const i = cur ? list.findIndex(s => s.row.id === cur.id) : -1;
+    if (i >= 0) list.splice(i, 1);
+  }
   // A row that has just reached its goal does not vanish from Ready now: it stays where it
   // was for a few seconds, saying so, and then moves to "Done today" at the bottom.
   const lingering = o.filter === 'ready' && ui.justDone && performance.now() < ui.justDone.until ? stateOf(ui.justDone.rowId) : null;
@@ -295,7 +303,7 @@ function renderFocus() {
     // In the compact look, "nothing left to do" gets its own small picture.
     if (isCozy() && hasRows && o.filter === 'ready' && states.some(s => !s.row.archived && !s.row.todo && s.reached)) {
       box.append(h('div', { class: 'alldone', id: 'alldone' }, h('img', { src: 'art/empty-alldone.webp', alt: '', width: '360', height: '270' }), h('p', { class: 'empty', text: 'Everything ready is done for now.' })));
-    } else if (hasRows || !state.rows.some(r => r.todo && !r.archived)) box.append(h('p', { class: 'muted empty', text: hasRows ? msg : 'No active rows. Tap “Add row” to add one.' }));
+    } else if (hasRows || !state.rows.some(r => r.todo && !r.archived) || !CLASSIC) box.append(h('p', { class: 'muted empty', text: hasRows ? msg : CLASSIC ? 'No active rows. Tap “Add row” to add one.' : 'No habits yet. Tap “+ Add” to add one.' }));
     if (o.filter === 'ready') {
       const next = states.filter(s => !s.row.archived && !s.row.todo && !s.reached && s.waitUntil).sort((a, b) => a.waitUntil - b.waitUntil)[0];
       if (next) box.append(h('p', { class: 'muted', id: 'focus-next', text: `Next up: ${next.row.name}, ${whenLabel(next.waitUntil)}.` }));
@@ -335,13 +343,17 @@ function renderFilterBar() {
 function renderDoneToday(lingering) {
   const box = $('done-today');
   const done = ui.focus.filter === 'ready'
-    ? focusList(states, { ...ui.focus, filter: 'reached' }).filter(s => s.countedToday && s !== lingering)
+    // Everything whose goal is reached for its current period stays here until the period ends,
+    // so its "extra" button is always within reach (not only what was finished today).
+    ? focusList(states, { ...ui.focus, filter: 'reached' }).filter(s => (CLASSIC ? s.countedToday : s.rule.period !== 'once') && s !== lingering)
     : [];
   if (!done.length) { box.replaceChildren(); return; }
+  // Open unless it was closed by hand: a finished habit and its extra button stay in sight.
+  const doneOpen = ui.doneTodayOpen === undefined ? !CLASSIC : !!ui.doneTodayOpen;
   box.replaceChildren(
-    h('button', { class: 'group-toggle', type: 'button', id: 'done-today-toggle', 'aria-expanded': String(!!ui.doneTodayOpen), 'aria-controls': 'done-today-list',
-      onclick: () => { ui.doneTodayOpen = !ui.doneTodayOpen; render(); } }, h('span', { text: `Done today (${done.length})` })),
-    h('div', { id: 'done-today-list', hidden: !ui.doneTodayOpen }, ui.doneTodayOpen ? done.map(s => rowCard(s, null)) : []));
+    h('button', { class: 'group-toggle', type: 'button', id: 'done-today-toggle', 'aria-expanded': String(doneOpen), 'aria-controls': 'done-today-list',
+      onclick: () => { ui.doneTodayOpen = !doneOpen; render(); } }, h('span', { text: `${done.every(s => s.countedToday) ? 'Done today' : 'Done'} (${done.length})` })),
+    h('div', { id: 'done-today-list', hidden: !doneOpen }, doneOpen ? done.map(s => rowCard(s, null)) : []));
 }
 
 // ---------- quick tasks (to-dos) ----------
@@ -393,8 +405,9 @@ function todoCard(st, coming) {
         when ? h('p', { class: 'todo-due', 'data-due': due ? `${due.date}T${due.time || ''}` : '', text: when }) : null,
         again ? h('p', { class: 'todo-due', 'data-repeat': '', text: again }) : null)),
     h('div', { class: 'todo-links' },
-      coming ? null : h('button', { class: 'link-btn', type: 'button', 'data-action': 'tomorrow', 'aria-label': `Move ${row.name} to tomorrow`, text: 'Tomorrow', onclick: () => tomorrow(row) }),
-      h('button', { class: 'link-btn', type: 'button', 'data-action': 'remind', 'aria-expanded': String(ui.remindFor === row.id),
+      // In the current layout a task is one compact line: Done, its text, and More (which holds the rest).
+      coming || !CLASSIC ? null : h('button', { class: 'link-btn', type: 'button', 'data-action': 'tomorrow', 'aria-label': `Move ${row.name} to tomorrow`, text: 'Tomorrow', onclick: () => tomorrow(row) }),
+      !CLASSIC ? null : h('button', { class: 'link-btn', type: 'button', 'data-action': 'remind', 'aria-expanded': String(ui.remindFor === row.id),
         'aria-label': `Date and reminder for ${row.name}`, text: 'Date & reminder…', onclick: toggle('remindFor', row.id) }),
       h('button', { class: 'link-btn', type: 'button', 'data-action': 'todo-more', 'aria-expanded': String(ui.todoMore === row.id),
         'aria-label': `More for ${row.name}`, text: 'More', onclick: toggle('todoMore', row.id) })));
@@ -403,6 +416,8 @@ function todoCard(st, coming) {
   if (ui.remindFor === row.id) card.append(whenPanel(row, due));
   if (ui.todoMore === row.id) {
     card.append(h('div', { class: 'todo-panel row-more', 'data-panel': 'more' },
+      CLASSIC || coming ? null : h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'tomorrow', 'aria-label': `Move ${row.name} to tomorrow`, text: 'Tomorrow', onclick: () => { ui.todoMore = null; tomorrow(row); } }),
+      CLASSIC ? null : h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remind', 'aria-label': `Date and reminder for ${row.name}`, text: 'Date & reminder…', onclick: toggle('remindFor', row.id) }),
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'send', text: 'Send to someone', onclick: () => sendTask(row) }),
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'rename', text: 'Rename', onclick: () => renameTodo(row) }),
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'history', text: 'History', onclick: () => openHistory(row) }),
@@ -826,7 +841,8 @@ function openPacks() {
 
 function choosePack(pack) {
   const have = onBoard(state.rows, state.events, state.kv.routines);
-  packView = { pack, level: DEFAULT_LEVEL, dates: {}, ticked: new Set(pack.items.filter(it => it.on && !isOnBoard(it, have) && !hasSeparate(it, have)).map(itemKey)) };
+  packView = { pack, level: DEFAULT_LEVEL, dates: {}, // A visit needs its date, so none is ticked ahead of time: you tick the one you mean and give its date.
+    ticked: new Set(pack.items.filter(it => it.on && (CLASSIC || !it.needDate) && !isOnBoard(it, have) && !hasSeparate(it, have)).map(itemKey)) };
   renderPacks();
 }
 
@@ -906,7 +922,9 @@ function renderPacks() {
   const words = planWords(sel);
   $('packs-add').hidden = false;
   $('packs-add').disabled = !words;
-  $('packs-add').textContent = words ? `Add ${words}` : 'Nothing to add';
+  // One thing to add is named on the button ("Add Oil change").
+  const only = !CLASSIC && sel.rows.length + sel.todos.length + sel.routines.length === 1 ? (sel.rows[0] || sel.todos[0] || sel.routines[0]).name : null;
+  $('packs-add').textContent = only ? `Add ${only}` : words ? `Add ${words}` : !CLASSIC && v.pack.items.some(it => it.needDate) ? 'Pick a date to add one' : 'Nothing to add';
 }
 
 let packSaving = false;
@@ -1030,7 +1048,13 @@ function renderNav(showSetup) {
   $('tab-tasks').setAttribute('aria-pressed', String(tasks));
   $('tab-focus').setAttribute('aria-pressed', String(habits));
   $('focus').dataset.pane = ui.pane;
-  $('habits-switch').hidden = showSetup || !habits;
+  // The small Undo band sits exactly on top of the tab bar, whatever its height (large text, safe area).
+  if ($('tabs').offsetHeight) document.documentElement.style.setProperty('--tabs-h', $('tabs').offsetHeight + 'px');
+  $('habits-row').hidden = showSetup || !habits;
+  $('habits-row').dataset.view = ui.view === 'board' ? 'all' : 'today';
+  // Filter sits on the same line as Today / All.
+  if ($('f-bar').parentElement !== $('habits-row')) $('habits-row').append($('f-bar'));
+  $('totals-pointer').hidden = showSetup || ui.view !== 'review';
   $('habits-today').setAttribute('aria-pressed', String(today));
   $('habits-all').setAttribute('aria-pressed', String(ui.view === 'board'));
   const day = todayKey();
@@ -1040,13 +1064,16 @@ function renderNav(showSetup) {
   // A small, calm count on the Tasks tab when something is due today or overdue.
   $('tasks-badge').hidden = !due;
   $('tasks-badge').textContent = due ? String(due) : '';
-  $('tab-tasks').setAttribute('aria-label', due ? `Tasks, ${due} due today` : 'Tasks');
+  $('tab-tasks').setAttribute('aria-label', due ? `Tasks, ${due} due` : 'Tasks');
+  $('add-row').setAttribute('aria-label', tasks ? 'Add a task' : 'Add a habit');
   const hp = $('habits-pointer'), tp = $('tasks-pointer');
   hp.hidden = showSetup || !tasks || !left;
-  hp.textContent = `${left} ${left === 1 ? 'habit' : 'habits'} left today ›`;
+  // "Ready", not "left today": a weekly or quarterly habit is ready to log, not due today.
+  hp.textContent = `${left} ${left === 1 ? 'habit' : 'habits'} ready ›`;
   const n = due || open.length;
   tp.hidden = showSetup || !today || !n;
-  tp.textContent = due ? `${due} ${due === 1 ? 'task' : 'tasks'} due today ›` : `${n} open ${n === 1 ? 'task' : 'tasks'} ›`;
+  // "Due" covers today and anything overdue.
+  tp.textContent = due ? `${due} ${due === 1 ? 'task' : 'tasks'} due ›` : `${n} open ${n === 1 ? 'task' : 'tasks'} ›`;
 }
 
 /** A short card keeps its gems and buttons side by side only while both fit; otherwise the buttons go underneath (large text, narrow phones). */
@@ -1071,7 +1098,7 @@ function renderHead(showSetup) {
       const part = p.H < 12 ? 'morning' : p.H < 17 ? 'afternoon' : 'evening';
       const day = new Intl.DateTimeFormat('en-US', { timeZone: state.zone, weekday: 'long' }).format(t);
       const md = new Intl.DateTimeFormat('en-US', { timeZone: state.zone, month: 'short', day: 'numeric' }).format(t);
-      title = !CLASSIC && ui.pane === 'tasks' ? 'Tasks' : FOCUS_FILTERS[ui.focus.filter] || 'Ready now';
+      title = CLASSIC ? FOCUS_FILTERS[ui.focus.filter] || 'Ready now' : ui.pane === 'tasks' ? 'Tasks' : 'Habits';
       sub = `${day} ${part}, ${md}`;
     } else if (ui.view === 'board') {
       const groups = groupRows(state.rows);
@@ -1092,8 +1119,11 @@ function renderHead(showSetup) {
   const moon = cozy && ui.view === 'focus' && (CLASSIC || ui.pane === 'habits') && fun('three') && th && th.ids.length;
   $('moon').hidden = !moon;
   if (moon) {
-    $('moon').replaceChildren(`${th.done.length} of ${th.ids.length}`, h('br'), 'today');
-    $('moon').setAttribute('aria-label', `Today’s three: ${th.done.length} of ${th.ids.length} done`);
+    // It counts the day's bonus picks that have been logged (not chores finished); a tap goes to them.
+    $('moon').replaceChildren(`${th.done.length} of ${th.ids.length}`, h('br'), CLASSIC ? 'today' : 'bonus');
+    $('moon').setAttribute('aria-label', CLASSIC ? `Today’s three: ${th.done.length} of ${th.ids.length} done` : `Today’s three bonus picks: ${th.done.length} of ${th.ids.length} logged. Show them.`);
+    $('moon').setAttribute('role', 'button');
+    $('moon').tabIndex = 0;
   }
 }
 
@@ -1441,7 +1471,7 @@ function renderRewards() {
       h('div', { class: 'jar-row' }, isCozy() ? null : h('div', { class: 'jar' }, jarSvg(full.inJar)),
         h('div', {},
           h('p', { id: 'jar-text', text: gw`${full.inJar} of ${JAR_SIZE} beads in this jar` }),
-          h('p', { class: 'muted small', id: 'jar-total', text: gw`${full.beads} beads in all · ${full.jars} full ${full.jars === 1 ? 'jar' : 'jars'} on the shelf` + (full.bonus ? ` · ${full.bonus} bonus` : '') }))),
+          h('p', { class: 'muted small', id: 'jar-total', text: `${full.beads === 1 ? gw('1 bead') : gw`${full.beads} beads`} in all · ${full.jars} full ${full.jars === 1 ? 'jar' : 'jars'} on the shelf` + (full.bonus ? ` · ${full.bonus} bonus` : '') }))),
       full.jars && !isCozy() ? shelf : null));
     box.append(pictureBlock(full));
   }
@@ -1589,7 +1619,7 @@ function renderBoard() {
   const collapsed = state.kv.collapsed || {};
   const groups = groupRows(state.rows);
   if (!groups.length && state.kv.setupDone && !state.rows.some(r => r.todo && !r.archived)) {
-    board.append(h('p', { class: 'muted', text: 'No active rows. Tap “Add row” to add one.' }));
+    board.append(h('p', { class: 'muted', text: CLASSIC ? 'No active rows. Tap “Add row” to add one.' : 'No habits yet. Tap “+ Add” to add one.' }));
   }
   for (const g of groups) {
     const isOpen = !collapsed[g.category];
@@ -1605,7 +1635,8 @@ function renderBoard() {
     }
     board.append(h('section', { class: 'category', 'data-category': g.category }, toggle, body));
   }
-  const todos = boardTodos();
+  // Tasks live on the Tasks tab only; the earlier Board listed them too.
+  const todos = CLASSIC ? boardTodos() : null;
   if (todos) board.append(todos);
 }
 
@@ -1654,7 +1685,7 @@ function rowCard(st, peers) {
   // sits in More. Rows counted in reps or minutes keep it beside the button.
   const simple = !distinct && !st.items && rule.perBead === 1;
   const exactToggle = distinct || st.items || simple ? null : h('button', {
-    class: 'btn btn-light', type: 'button', 'data-action': 'exact-toggle', disabled: !st.ready,
+    class: 'btn btn-light', type: 'button', 'data-action': 'exact-toggle', disabled: !(st.ready || st.canExtra),
     'aria-expanded': String(ui.exactFor === row.id), text: 'Other amount',
     onclick: () => { ui.exactFor = ui.exactFor === row.id ? null : row.id; ui.rowMsg[row.id] = null; render(); if (ui.exactFor) setTimeout(() => document.querySelector(`[data-row="${row.id}"] input[name=amount]`)?.focus(), 0); },
   });
@@ -1689,13 +1720,23 @@ function rowCard(st, peers) {
     })() : null,
     beads,
     h('div', { class: 'row-actions' }, presetBtn, extraBtn, exactToggle, moreToggle));
-  if (ui.exactFor === row.id && st.ready && !distinct) {
-    const input = h('input', { name: 'amount', type: 'number', inputmode: 'numeric', min: '1', max: String(goal - total), step: '1',
+  if (ui.exactFor === row.id && (st.ready || st.canExtra) && !distinct) {
+    // A habit that takes extras has no upper limit here: past what is left, the rest is an extra.
+    const open = takesExtra(row, rule);
+    const input = h('input', { name: 'amount', type: 'number', inputmode: 'numeric', min: '1', max: open ? null : String(goal - total), step: '1',
       'aria-label': `Exact amount for ${row.name} in ${UNITS[rule.unit].label}` });
     const form = h('form', { class: 'exact', novalidate: true, onsubmit: e => {
       e.preventDefault();
       const n = Number(input.value);
-      const problem = checkLogAmount(total, rule, n);
+      const left = goal - total;
+      if (st.canExtra) {
+        const bad = checkExtraAmount(n);
+        if (bad) { ui.rowMsg[row.id] = { text: bad, error: true }; render(); return; }
+        ui.exactFor = null;
+        logExtra(st, n);
+        return;
+      }
+      const problem = open && Number.isInteger(n) && n > left ? checkExtraAmount(n - left) : checkLogAmount(total, rule, n);
       if (problem) { ui.rowMsg[row.id] = { text: problem, error: true }; render(); return; }
       logAmount(st, n);
     } }, input, h('span', { text: UNITS[rule.unit].label }), h('button', { class: 'btn', type: 'submit', 'data-action': 'exact-log', text: 'Log' }));
@@ -1770,9 +1811,13 @@ function renderUndo() {
   const mini = left <= 0;
   bar.hidden = false;
   bar.classList.toggle('mini', mini);
-  if (mini) { btn.textContent = 'Undo last'; btn.setAttribute('aria-label', 'Undo the last log'); }
+  // The small Undo says what it would take back.
+  const what = row.todo ? 'done' : target.item !== undefined ? `✓ ${itemNameOf(target, row)}` : `+${target.amount}${target.type === 'extra' ? ' extra' : ''}`;
+  if (mini) { btn.textContent = CLASSIC ? 'Undo last' : `Undo: ${row.name} ${what}`; btn.setAttribute('aria-label', CLASSIC ? 'Undo the last log' : `Undo the last log: ${row.name}, ${what}`); }
   else { btn.textContent = 'Undo'; btn.removeAttribute('aria-label'); renderUndo.timer = setTimeout(renderUndo, left + 40); }
   noticeToast();
+  // A note belongs to a log; an extra has none.
+  $('undo-note').hidden = target.type === 'extra';
   $('undo-text').textContent = row.todo ? `Done: ${row.name}.`
     : target.item !== undefined ? `Ticked ${itemNameOf(target, row)} on ${row.name}.`
       : target.type === 'extra' ? `Logged ${target.amount} extra ${unitWord(target.unit, target.amount)} to ${row.name}.`
@@ -1872,9 +1917,10 @@ async function logAmount(st, amount, itemId) {
       const newStyles = rewards.styles.filter(s => s.unlocked && !before.rewards.styles.find(x => x.key === s.key && x.unlocked));
       if (fun('three') && rewards.three.complete && !before.rewards.three.complete) notes.push(bonusNote(rewards.three.ids.length));
       if (fun('jar') && rewards.jars > before.rewards.jars) notes.push(gw('Your bead jar is full! It moved to the shelf and a new jar started.'));
-      if (fun('styles')) for (const s of newStyles) notes.push(gw`New bead style unlocked: ${s.name}. Pick it in Review.`);
+      if (fun('styles')) for (const s of newStyles) notes.push(gw`New bead style unlocked: ${s.name}. ${CLASSIC ? 'Pick it in Review' : 'See it in Progress, under Gem styles'}.`);
       if (fun('badges')) for (const b of newBadges) notes.push(`New badge: ${b.name}${/[!?.]$/.test(b.name) ? '' : '!'}`);
     }
+    if (result.extra) notes.push(`+${result.extra} ${unitWord(st.rule.unit, result.extra)} extra, past the goal.`);
     ui.notice = notes.join(' ');
     if (fun('celebrate')) {
       // The newest bead bounces once; the bounce starts with this single redraw.
@@ -2119,6 +2165,10 @@ async function confirmImport() {
   if (!res) return;
   ui.pendingImport = null;
   let counts;
+  // This device has already made its one-time move to the new look: a restored backup keeps the
+  // look saved in it, and is not switched (or announced) a second time.
+  const mine = settingsOf();
+  if (mine[LOOK_SWITCH]) res.data.kv.settings = { ...(res.data.kv.settings || {}), [LOOK_SWITCH]: mine[LOOK_SWITCH] };
   try { counts = await store.restoreData(res.data); }
   catch {
     $('import-result').replaceChildren(h('p', { class: 'error', 'data-import': 'failed', text: 'Restore didn’t finish, so nothing was changed. Try again.' }));
@@ -2437,13 +2487,21 @@ async function planNudge(row, dir) {
 }
 
 /** "+ Add" on the Tasks tab: a task, or a ready-made list of appointments or checkups. */
+/** The six picture choices of the first screen, offered again wherever something is added. */
+function choiceGrid() {
+  return h('div', { class: 'choice-grid choice-small', id: 'picker-choices' }, FIRST_CHOICES.map(c => h('button', { class: 'choice', type: 'button', 'data-choice': c.key,
+    onclick: () => { $('picker').close(); if (c.key === 'todos') { go('focus', 'tasks'); $('todo-title').focus(); } else chooseFirst(c); } },
+    h('img', { src: `art/spot-${c.art}.webp`, alt: '', width: '112', height: '112' }), h('strong', { text: c.key === 'todos' ? 'A to-do' : c.title }))));
+}
+
 function openTaskPicker() {
   $('picker-title').textContent = 'Add to Tasks';
   const pick = (key, title, sub, fn) => h('button', { class: 'pick', type: 'button', 'data-starter': key, onclick: () => { $('picker').close(); fn(); } }, h('span', { text: title }), h('small', { text: sub }));
   $('picker-list').replaceChildren(
     pick('task', 'A task', 'Something to do once, with or without a date', () => { window.scrollTo(0, 0); $('todo-title').focus(); }),
     pick('appointments', 'Appointments', 'Haircut, oil change and other visits that come back', () => { openPacks(); choosePack(PACKS.find(p => p.key === 'appointments')); }),
-    pick('checkups', 'Health checkups', 'Dentist, annual checkup and others', () => { openPacks(); choosePack(PACKS.find(p => p.key === 'checkups')); }));
+    pick('checkups', 'Health checkups', 'Dentist, annual checkup and others', () => { openPacks(); choosePack(PACKS.find(p => p.key === 'checkups')); }),
+    h('h3', { text: 'Or start something else' }), choiceGrid());
   $('picker').showModal();
 }
 
@@ -2469,6 +2527,7 @@ function openPicker() {
         h('span', { text: s.name + (used.has(s.name.toLowerCase()) ? ' (on your board)' : '') }), h('small', { text: ruleSummary(mine.get(s.name.toLowerCase()) || s.rule) })));
     }
   }
+  if (!CLASSIC) items.unshift(choiceGrid(), h('h3', { text: 'Or add one habit' }));
   list.replaceChildren(...items);
   $('picker').showModal();
 }
@@ -2593,6 +2652,7 @@ function setupFocusControls() {
     $('habits-all').addEventListener('click', () => go('board', 'habits'));
     $('habits-pointer').addEventListener('click', () => go('focus', 'habits'));
     $('tasks-pointer').addEventListener('click', () => go('focus', 'tasks'));
+    $('totals-pointer').addEventListener('click', () => document.querySelector('#review .week-nav').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
   }
   const shiftWeek = n => {
     const thisWeek = weekStartOf(localDate(now(), state.zone));
@@ -2645,6 +2705,8 @@ async function main() {
   $('add-row').addEventListener('click', () => (!CLASSIC && ui.view === 'focus' && ui.pane === 'tasks' ? openTaskPicker() : openPicker()));
   $('todo-add').addEventListener('submit', addTodo);
   $('tab-settings').addEventListener('click', openSettings);
+  document.documentElement.dataset.nav = CLASSIC ? 'classic' : 'tabs';
+  $('moon').addEventListener('click', () => { if (!CLASSIC && !$('three').hidden) $('three').scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
   $('f-toggle').addEventListener('click', () => { ui.filtersOpen = !ui.filtersOpen; render(); });
   $('load-sample').addEventListener('click', loadSample);
   $('load-sample-2').addEventListener('click', async () => { $('settings').close(); await loadSample(); });
@@ -2717,6 +2779,8 @@ async function main() {
   wordPage();
   await reload();
   await switchLookOnce();
+  // The Quick log shortcut always opens where Quick log lives.
+  if (params.get('quick') === '1' && !CLASSIC && !(ui.view === 'focus' && ui.pane === 'habits')) { ui.view = 'focus'; ui.pane = 'habits'; render(); }
   if (params.get('quick') === '1') {
     const q = $('quick');
     if (!q.hidden) { q.classList.add('flash'); q.scrollIntoView({ block: 'start' }); setTimeout(() => q.classList.remove('flash'), 3000); }

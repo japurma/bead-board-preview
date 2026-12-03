@@ -64,7 +64,9 @@ export function chartSeries(row, events, today, mode = 'week', count = 12) {
   const inRange = logs.filter(e => e.boardDate >= starts[0] && e.boardDate < endOf(starts[starts.length - 1]));
   const units = new Set(inRange.map(e => e.unit));
   const useBeads = units.size > 1;
-  const value = e => (useBeads ? e.amount / normalizeRule(e.rule || { beads: 1, perBead: 1, unit: 'times' }).perBead : e.amount);
+  // An entry without its own goal (an older extra) uses the goal it was logged under.
+  const ruleOf = e => e.rule || (row.revisions.find(r => r.revision === e.revision) || {}).rule || { beads: 1, perBead: 1, unit: 'times' };
+  const value = e => (useBeads ? e.amount / normalizeRule(ruleOf(e)).perBead : e.amount);
   const points = starts.map(s => ({ start: s, value: Math.round(inRange.filter(e => e.boardDate >= s && e.boardDate < endOf(s)).reduce((t, e) => t + value(e), 0) * 10) / 10 }));
   return { mode, unit: useBeads ? 'beads' : ([...units][0] || normalizeRule(row.revisions[row.revisions.length - 1].rule).unit), points };
 }

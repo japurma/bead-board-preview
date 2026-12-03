@@ -481,3 +481,39 @@
 .row-plan[data-plan="reached"] { color: var(--ok); font-weight: 700; }
 .plan-actions { margin-top: 12px; flex-wrap: wrap; }
 #plan-now { font-weight: 700; margin: 0 0 4px; }
+
+/* ---------- polish batch: demo 2 and Reviewer m4.2 ---------- */
+/* B1: a finished card gives its gems their own line, so "Goal reached" never sits on them. */
+:root[data-look="cozy"] .row-card[data-few][data-status="reached"] > .beads, :root[data-look="cozy"] .row-card[data-few][data-status="reached"] > .row-actions { grid-column: 1 / -1; }
+:root[data-look="cozy"] .row-card[data-few][data-status="reached"] > .row-actions { justify-content: flex-start; }
+/* B5 and improvement 6: the small Undo is a slim band joined to the top of the tab bar. It names what it undoes,
+   and nothing on the page can sit under it. */
+:root[data-look="cozy"][data-nav="tabs"] .undo-bar.mini { left: 0; right: 0; bottom: var(--tabs-h, calc(71px + env(safe-area-inset-bottom))); padding: 4px 10px; justify-content: flex-end;
+  background: var(--bar); border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
+:root[data-look="cozy"][data-nav="tabs"] .undo-bar.mini #undo { max-width: 100%; overflow: hidden; text-overflow: ellipsis; box-shadow: none; }
+:root[data-look="cozy"][data-nav="tabs"] #notice[data-above="pill"] { right: 12px; bottom: calc(138px + env(safe-area-inset-bottom)); }
+:root[data-look="cozy"][data-nav="tabs"] body { padding-bottom: calc(210px + env(safe-area-inset-bottom)); }
+.moon { cursor: pointer; }
+
+/* ---------- polish batch, layout ---------- */
+/* Today / All and Filter share one line. */
+.habits-row { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.habits-row[hidden] { display: none; }
+.habits-row .seg { flex: 1 1 auto; margin: 0; }
+.habits-row .f-bar { margin: 0; flex: none; }
+.habits-row .f-bar .f-active { display: none; }
+.habits-row[data-view="all"] .f-bar { display: none !important; }
+/* The pointer to the other tab is a slim line with a chevron, not a box. */
+.pointer { min-height: 44px; margin: 0 0 4px; padding: 4px 6px; background: none; border: 0; border-radius: 10px; color: var(--accent); font-size: .95rem; }
+:root[data-look="cozy"][data-mode="light"] .pointer { color: #5a2fc2; }
+/* A task is one compact row: Done, its text, More. */
+:root[data-look="cozy"][data-nav="tabs"] .todo-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 6px; }
+:root[data-look="cozy"][data-nav="tabs"] .todo-card > * { grid-column: 1 / -1; }
+:root[data-look="cozy"][data-nav="tabs"] .todo-card > .todo-main { grid-column: 1; }
+:root[data-look="cozy"][data-nav="tabs"] .todo-card > .todo-links { grid-column: 2; margin: 0; }
+:root[data-look="cozy"][data-nav="tabs"] .todo-card .row-name { font-size: 1rem; }
+/* The picture choices inside an Add sheet are smaller than on the first screen. */
+.choice-small { grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 4px; }
+.choice-small .choice { min-height: 96px; padding: 6px 4px 8px; border-radius: 16px; }
+.choice-small .choice img { width: 44px; height: 44px; }
+.choice-small .choice strong { font-size: .85rem; }

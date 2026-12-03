@@ -523,6 +523,11 @@ class Store {
     const cur = revisionAt(row, now);
     const pending = row.revisions.find(r => r.effectiveFrom > now);
     const latest = pending || cur;
+    // The edit form has no field for an exact goal (32 at 5 per tap). When the gems and the amount
+    // per tap are unchanged, the exact goal stays, so a rename or a category change never moves it.
+    const lr = latest ? normalizeRule(latest.rule) : null;
+    if (lr && lr.goal !== undefined && rule.goal === undefined && !rule.items && rule.beads === lr.beads && rule.perBead === lr.perBead
+      && rule.unit === lr.unit && rule.period === lr.period && rule.counting === lr.counting) rule.goal = lr.goal;
     let outcome = 'updated';
     let effectiveFrom = null;
     if (pending && cur && sameRule(cur.rule, rule)) {
@@ -665,8 +670,9 @@ class Store {
    * last stepped, which period it last decided for) is kept when a plan is only changed.
    */
   async setPlan(rowId, plan) {
-    const t = this.db.transaction('rows', 'readwrite');
+    const t = this.db.transaction(['rows', 'kv'], 'readwrite');
     const s = t.objectStore('rows');
+    const zone = await this.#zone(t.objectStore('kv'));
     const row = await req(s.get(rowId));
     const stop = err => { t.abort(); return finished(t).catch(() => {}).then(() => { throw err; }); };
     if (!row) return stop(new Error('That row no longer exists.'));
@@ -682,6 +688,10 @@ class Store {
         paused: !!plan.paused, reached: false, lastStep: old.lastStep ?? null, decided: old.decided ?? null,
       };
       if (old.reachedCount) clean.reachedCount = old.reachedCount;
+      // A plan that is new, or resumed after a pause, starts where the goal is: the period it is
+      // saved in counts as decided, so it cannot step on days from before it existed or was resumed.
+      const cur = revisionAt(row, now);
+      if (cur && (!row.plan || (old.paused && !clean.paused))) clean.decided = periodAt(normalizeRule(cur.rule).period, now, zone, cur.revision).key;
       const problems = validatePlan(clean, goal);
       if (problems.length) return stop(fail('invalid', problems.join(' ')));
       row.plan = clean;
@@ -762,8 +772,9 @@ class Store {
 
   /** Pause or resume a row. Goal and logs are kept; pauses are recorded with their times. */
   async setPaused(rowId, paused) {
-    const t = this.db.transaction('rows', 'readwrite');
+    const t = this.db.transaction(['rows', 'kv'], 'readwrite');
     const s = t.objectStore('rows');
+    const zone = await this.#zone(t.objectStore('kv'));
     const row = await req(s.get(rowId));
     if (!row) { t.abort(); throw new Error('That row no longer exists.'); }
     const now = this.now();
@@ -772,6 +783,9 @@ class Store {
       row.pauses = row.pauses || [];
       if (paused) row.pauses.push({ from: now, to: null });
       else { const open = row.pauses[row.pauses.length - 1]; if (open && open.to === null) open.to = now; }
+      // A habit resumed with a build-up plan holds on the day it is resumed.
+      const cur = revisionAt(row, now);
+      if (!paused && row.plan && cur) row.plan = { ...row.plan, decided: periodAt(normalizeRule(cur.rule).period, now, zone, cur.revision).key };
       row.updatedAt = new Date(now).toISOString();
       s.put(row);
     }
@@ -870,7 +884,7 @@ class Store {
     const totalNow = st ? st.total : 0;
     const reject = reason => { t.abort(); return finished(t).catch(() => {}).then(() => ({ status: 'rejected', reason, total: totalNow })); };
     if (existing) {
-      if (existing.type === 'log' && existing.rowId === rowId && existing.revision === revision && existing.amount === amount
+      if (existing.type === 'log' && existing.rowId === rowId && existing.revision === revision && (existing.asked ?? existing.amount) === amount
         && existing.item === item && (periodKey === undefined || existing.periodKey === periodKey)) {
         t.abort(); await finished(t).catch(() => {});
         return { status: 'replay', event: existing, total: totalNow };
@@ -884,6 +898,16 @@ class Store {
     if (st.rev.revision !== revision) return reject('This row’s goal changed. The board has been refreshed.');
     if (periodKey !== undefined && st.period.key !== periodKey) return reject('A new period has started. The board has been refreshed.');
     if (st.dayUsed && !st.reached) return reject(`Already counted today. ${st.note.split(' · ').slice(-1)[0].replace(/^next/, 'Next')}.`);
+    // More than what is left, on a habit that takes extras: the goal is filled and the rest is
+    // recorded as an extra, in this one write, with one Undo for both.
+    let over = 0;
+    const asked = amount;
+    if (takesExtra(row, st.rule) && Number.isInteger(amount) && st.left > 0 && amount > st.left) {
+      const tooMuch = checkExtraAmount(amount - st.left);
+      if (tooMuch) return reject(tooMuch);
+      over = amount - st.left;
+      amount = st.left;
+    }
     const problem = checkLogAmount(st.total, st.rule, amount);
     if (problem) return reject(problem);
     // A checklist row logs one named item, once per period. This check and the save are one
@@ -904,7 +928,13 @@ class Store {
       at: new Date(now).toISOString(), atMs: now, boardDate: localDate(now, zone), periodKey: st.period.key,
     };
     if (st.items) event.item = item;
+    if (over) event.asked = asked;
     evStore.add(event);
+    if (over) {
+      const xseq = await this.#nextSeq(kv);
+      evStore.add({ id: `${actionId}:x`, type: 'extra', seq: xseq, rowId, revision, amount: over, unit: st.rule.unit, rule: ruleAtLog, with: actionId,
+        at: event.at, atMs: now, boardDate: event.boardDate, periodKey: st.period.key });
+    }
     kv.put({ eventId: event.id, rowId, revision, periodKey: st.period.key }, 'undo');
     // A to-do finished again shows in the Done list again, even if an earlier finish of it
     // was removed from that list (review L3).
@@ -918,7 +948,7 @@ class Store {
       if (next) t.objectStore('rows').put(next);
     }
     await finished(t);
-    return { status: 'committed', event, total: st.total + amount, next };
+    return { status: 'committed', event, total: st.total + amount, extra: over, next };
   }
 
   /**
@@ -955,8 +985,9 @@ class Store {
     const problem = checkExtraAmount(amount);
     if (problem) return reject(problem);
     const seq = await this.#nextSeq(kv);
+    const { items: _names, ...ruleAtLog } = st.rule;
     const event = {
-      id: actionId, type: 'extra', seq, rowId, revision, amount, unit: st.rule.unit,
+      id: actionId, type: 'extra', seq, rowId, revision, amount, unit: st.rule.unit, rule: ruleAtLog,
       at: new Date(now).toISOString(), atMs: now, boardDate: localDate(now, zone), periodKey: st.period.key,
     };
     evStore.add(event);
@@ -995,6 +1026,16 @@ class Store {
       amount: target.amount, at: new Date(this.now()).toISOString(), atMs: this.now(), periodKey: target.periodKey,
     };
     evStore.add(event);
+    // A log that also recorded an extra (more than was left) is undone together with it.
+    if (target.type === 'log') {
+      const paired = await req(evStore.get(`${target.id}:x`));
+      const all = paired ? await req(evStore.index('rowId').getAll(target.rowId)) : [];
+      if (paired && paired.type === 'extra' && !all.some(e => e.type === 'undo' && e.target === paired.id)) {
+        const xseq = await this.#nextSeq(kv);
+        evStore.add({ id: `${undoId}:x`, type: 'undo', seq: xseq, rowId: paired.rowId, revision: paired.revision, target: paired.id,
+          amount: paired.amount, at: event.at, atMs: event.atMs, periodKey: paired.periodKey });
+      }
+    }
     kv.delete('undo');
     // An un-finished to-do is open again, so its "removed from the Done list" mark goes (review L3).
     if (row.todo && row.doneHidden) { delete row.doneHidden; t.objectStore('rows').put(row); }

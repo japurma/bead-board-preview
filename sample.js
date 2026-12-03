@@ -93,7 +93,7 @@ export function buildSample(now, zone) {
   events.sort((a, b) => a.atMs - b.atMs).forEach((e, i) => { e.seq = i + 1; });
   return {
     rows, events,
-    kv: { zone, weekStart: 'monday', seq: events.length, setupDone: true, settings: { sample: true },
+    kv: { zone, weekStart: 'monday', seq: events.length, setupDone: true, settings: { sample: true, look: 'cozy', gemletLook: 1 },
       routines: [{ id: 'sample-routine', name: 'Morning', rowIds: [stretch.id, push.id, squats.id] }] },
   };
 }

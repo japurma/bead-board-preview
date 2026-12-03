@@ -154,7 +154,12 @@ export function planStatus(row, events, now, zone) {
   const stepsLeft = Math.ceil((plan.target - goal) / plan.step);
   const gap = rule.period === 'week' ? Math.max(7, PACES[plan.pace].days) : PACES[plan.pace].days;
   const eta = addDays(localDate(now, zone), stepsLeft * gap);
-  const next = more === 0 ? `next step on the next ${unit}, at this pace` : `next step after ${more} more good ${unit}${more === 1 ? '' : 's'}`;
+  // True for every pace: after a step, the next one can come no sooner than the pace allows.
+  const today = localDate(now, zone);
+  const soonest = plan.lastStep ? addDays(plan.lastStep, gap) : null;
+  const waits = soonest && soonest > addDays(today, 1);
+  const next = more > 0 ? `next step after ${more} more good ${unit}${more === 1 ? '' : 's'}`
+    : waits ? `next step from ${dateLabel(soonest, zone)}, at this pace` : `next step on the next ${unit}, at this pace`;
   return { goal, target: plan.target, state: 'building', good, more, stepsLeft, eta,
     line: `Target ${plan.target} · ${next}`, estimate: `At this pace, about ${dateLabel(eta, zone)} (an estimate)` };
 }

@@ -71,12 +71,22 @@ function ruleChecks(rows, events, kv) {
     const rule = normalizeRule(row.revisions.find(r => r.revision === list[0].revision).rule);
     const sum = list.reduce((s, e) => s + e.amount, 0);
     if (sum > goalOf(rule)) problems.push(`${row.name}: the logs in one period add up to more than its goal.`);
-    // Extras only exist past a reached goal.
-    const xs = events.filter(e => e.type === 'extra' && !undone.has(e.id) && `${e.rowId}|${e.revision}|${e.periodKey}` === `${list[0].rowId}|${list[0].revision}|${list[0].periodKey}`);
-    if (xs.length && sum < goalOf(rule)) problems.push(`${row.name}: extras are logged in a period whose goal is not reached.`);
     if (rule.counting === 'distinct-day' && new Set(list.map(e => e.boardDate)).size !== list.length) problems.push(`${row.name}: a separate-days goal counts the same day twice.`);
     const named = list.filter(e => 'item' in e).map(e => e.item);
     if (rule.items && new Set(named).size !== named.length) problems.push(`${row.name}: a checklist item is ticked twice in one period.`);
+  }
+  // Extras only exist past a reached goal: every period with a live extra must have live logs that reach it
+  // (a period with extras and no logs at all included).
+  const seen = new Set();
+  for (const x of events) {
+    if (x.type !== 'extra' || undone.has(x.id)) continue;
+    const k = `${x.rowId}|${x.revision}|${x.periodKey}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const row = rowById.get(x.rowId);
+    const rev = row.revisions.find(r => r.revision === x.revision);
+    const sum = (groups.get(k) || []).reduce((s, e) => s + e.amount, 0);
+    if (sum < goalOf(normalizeRule(rev.rule))) problems.push(`${row.name}: extras are logged in a period whose goal is not reached.`);
   }
   return problems;
 }
@@ -118,6 +128,7 @@ export function readBackup(text, channel = CHANNEL) {
     if (validateDue(r.due).length) problems.push(`${where} has a damaged due date.`);
     for (const p of validateTodoFields(r)) problems.push(`${where} has a ${p}.`);
     if (r.plan !== undefined) for (const p of validatePlan(r.plan, 0)) problems.push(`${where}: its build-up plan is not readable (${p})`);
+    if (r.plan !== undefined && r.todo) problems.push(`${where} is a to-do with a build-up plan.`);
     if (!Array.isArray(r.revisions) || !r.revisions.length) { problems.push(`${where} has no goal.`); return; }
     const nums = new Set();
     for (const rev of r.revisions) {
@@ -165,6 +176,7 @@ export function readBackup(text, channel = CHANNEL) {
       const xv = xr && Array.isArray(xr.revisions) ? xr.revisions.find(r => r && r.revision === e.revision) : null;
       if (xr && xv && xv.rule && typeof xv.rule === 'object' && !takesExtra(xr, xv.rule)) problems.push(`${where} is an extra on a row that cannot take extras.`);
       if (e.item !== undefined) problems.push(`${where} is an extra that names a checklist item.`);
+      if (e.note !== undefined && (typeof e.note !== 'string' || e.note.length > MAX_NOTE)) problems.push(`${where} has a damaged note.`);
       logIds.add(e.id);
     } else if (e.type === 'undo') {
       if (e.why !== undefined && !['removed', 'reset'].includes(e.why)) problems.push(`${where} has an unknown kind of correction.`);
