@@ -27,7 +27,7 @@ import {
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 
-export const APP_VERSION = 'm4.4-2026-12-02.1';
+export const APP_VERSION = 'm4.4-2026-12-02.2';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -1355,15 +1355,29 @@ function styleLabel(s) {
 function noticeToast() {
   const n = $('notice');
   clearTimeout(noticeToast.timer);
-  if (!isCozy() || !ui.notice) { n.classList.remove('toast-gone'); ui.noticeShown = ui.notice || ''; return; }
-  if (ui.noticeShown !== ui.notice) { ui.noticeShown = ui.notice; ui.noticeUntil = performance.now() + Math.min(6000, 2500 + ui.notice.length * 30); }
+  if (!isCozy() || !ui.notice) { n.classList.remove('toast-gone'); ui.noticeShown = ui.notice || ''; sayInBar(false); return; }
+  // A message knows which log it came with, so the Undo bar of a later log never repeats it.
+  if (ui.noticeShown !== ui.notice) { ui.noticeShown = ui.notice; ui.noticeFor = ui.ownLog || null; ui.noticeUntil = performance.now() + Math.min(6000, 2500 + ui.notice.length * 30); }
   const left = ui.noticeUntil - performance.now();
   // One message at a time: while the big celebration is up, it says it all.
   n.classList.toggle('toast-gone', left <= 0 || !$('celebrate').hidden);
   // It sits at the bottom with the Undo bar, as one group: just above the bar while the bar is up.
   const bar = $('undo-bar');
   n.dataset.above = !bar.hidden && !bar.classList.contains('mini') ? 'bar' : !bar.hidden ? 'pill' : 'none';
+  // While the full Undo bar is up, the message is said inside it: one box, never two stacked over the cards.
+  // Only a message that came with this bar's own log is said in it; an older one simply ends.
+  const full = !CLASSIC && n.dataset.above === 'bar';
+  const merge = full && left > 0 && !!ui.noticeFor && ui.noticeFor === ui.undoFor;
+  if (full) n.classList.add('toast-gone');
+  sayInBar(merge);
   if (left > 0) noticeToast.timer = setTimeout(noticeToast, left + 30);
+}
+
+/** The Undo bar's words: the message that came with its log while it lasts, otherwise what the log was. */
+function sayInBar(on) {
+  const ut = $('undo-text');
+  if (on) { ut.textContent = ui.notice; ut.dataset.notice = 'true'; }
+  else if (ut.dataset.notice) { delete ut.dataset.notice; ut.textContent = ut.dataset.log || ut.textContent; }
 }
 
 function renderThree() {
@@ -1974,10 +1988,13 @@ function renderUndo() {
   noticeToast();
   // A note belongs to a log; an extra has none.
   $('undo-note').hidden = target.type === 'extra';
-  $('undo-text').textContent = row.todo ? `Done: ${row.name}.`
+  const ut = $('undo-text');
+  ut.dataset.log = row.todo ? `Done: ${row.name}.`
     : target.item !== undefined ? `Ticked ${itemNameOf(target, row)} on ${row.name}.`
       : target.type === 'extra' ? `Logged ${target.amount} extra ${unitWord(target.unit, target.amount)} to ${row.name}.`
         : `Logged ${target.amount} ${unitWord(target.unit, target.amount)} to ${row.name}.`;
+  if (!ut.dataset.notice) ut.textContent = ut.dataset.log;
+  noticeToast();
 }
 
 const UNDO_BAR_MS = 8000;

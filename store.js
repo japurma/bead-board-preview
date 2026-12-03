@@ -1036,7 +1036,7 @@ class Store {
     const zone = await this.#zone(kv);
     if (!undoStillValid(undo, target, row, this.now(), zone)) {
       kv.delete('undo'); await finished(t);
-      return { status: 'rejected', reason: 'That log’s period or goal has ended, so it can no longer be undone.' };
+      return { status: 'rejected', reason: 'Undo works on the day of the log. To change an older one, open History.' };
     }
     const seq = await this.#nextSeq(kv);
     const event = {
@@ -1080,9 +1080,9 @@ export function undoStillValid(undo, target, row, now, zone) {
   if (!undo || !target || !row) return false;
   const rev = revisionAt(row, now);
   if (!rev || rev.revision !== undo.revision) return false;
-  // A to-do is a one-time row, so its period never ends by itself: its Undo ends with the
-  // board day it was finished on (review K1).
-  if (row.todo && localDate(now, zone) !== (target.boardDate || localDate(target.atMs ?? Date.parse(target.at), zone))) return false;
+  // Undo ends with the board day the log was made on, for every habit and task: a weekly
+  // habit's Undo does not linger for days (month sim). An older log is changed in History.
+  if (localDate(now, zone) !== (target.boardDate || localDate(target.atMs ?? Date.parse(target.at), zone))) return false;
   const period = periodAt(normalizeRule(rev.rule).period, now, zone, rev.revision);
   return period.key === (target.periodKey || 'once:' + target.revision);
 }
