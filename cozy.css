@@ -671,3 +671,16 @@
 .three-quiet .pick-name.done { font-weight: 700; }
 .edit-switch { justify-content: flex-end; }
 .edit-switch .seg-btn[hidden] { display: none; }
+/* John's sections: one arrow per header (the .sec-chev span), not the old group arrow as well. */
+.sec-toggle.group-toggle::after { content: none; }
+/* PM (m4.10.2): "Edit habits" / "‹ Done editing" is a small text button in the header, beside + Add. */
+header.top #habits-switch { display: flex; flex: none; gap: 0; margin: 0; padding: 0; background: none; border: 0; border-radius: 0; }
+header.top #habits-switch[hidden] { display: none; }
+header.top #habits-switch .seg-btn, header.top #habits-switch .seg-btn[aria-pressed] { flex: none; min-height: 44px; padding: 4px 8px; background: none; box-shadow: none; color: var(--accent); font-size: .95rem; font-weight: 700; text-decoration: none; white-space: nowrap; }
+header.top #habits-switch .seg-btn[hidden] { display: none; }
+:root[data-look][data-skin="tide"] header.top #habits-switch { grid-row: 1; }
+:root[data-look][data-skin="tide"][data-mode="light"] header.top #habits-switch .seg-btn { color: #17685d; }
+@media (max-width: 379px) { :root[data-look][data-skin="tide"] header.top #habits-switch { grid-row: 3; grid-column: 1; justify-self: start; margin-top: 6px; } }
+/* PM (m4.10.2): a task's due line is plain text in the card's colour, not an underlined link; the whole line still opens the date panel. */
+button.todo-due.link-btn { display: block; width: 100%; min-height: 44px; padding: 0; text-align: left; text-decoration: none; color: var(--muted); font-weight: 400; }
+:root[data-look] button.todo-due.link-btn, :root[data-look][data-skin="tide"] button.todo-due.link-btn, :root[data-look][data-skin="tide"][data-mode="light"] button.todo-due.link-btn { color: var(--muted); text-decoration: none; font-weight: 400; }

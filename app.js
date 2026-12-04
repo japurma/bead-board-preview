@@ -30,7 +30,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.10-2026-12-03.1';
+export const APP_VERSION = 'm4.10-2026-12-03.2';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -1761,6 +1761,11 @@ function renderNav(showSetup) {
   $('f-controls').hidden = true;
   $('totals-pointer').hidden = showSetup || ui.view !== 'review';
   $('habits-switch').classList.add('edit-switch');
+  // PM (m4.10.2): "Edit habits" is a small text button beside "+ Add" in the header, so Today starts higher.
+  const sw = $('habits-switch'), top = document.querySelector('header.top');
+  if (top && sw.parentElement !== top) top.insertBefore(sw, $('add-row'));
+  sw.hidden = showSetup || !habits;
+  $('habits-row').hidden = true;
   $('habits-today').hidden = today;
   $('habits-today').textContent = '‹ Done editing';
   $('habits-today').setAttribute('aria-label', 'Done editing: back to Habits');
