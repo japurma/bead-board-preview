@@ -94,6 +94,15 @@ export function buildSample(now, zone) {
   return {
     rows, events,
     kv: { zone, weekStart: 'monday', seq: events.length, setupDone: true, settings: { sample: true, look: 'tide', gemletLook: 1, tideLook: 1 },
-      routines: [{ id: 'sample-routine', name: 'Morning', rowIds: [stretch.id, push.id, squats.id] }] },
+      routines: [{ id: 'sample-routine', name: 'Morning', rowIds: [stretch.id, push.id, squats.id] }],
+      // m4.16: one list, two Dates and one goal, so testers see all the new parts.
+      lists: [{ id: 'sample-list-groceries', name: 'Groceries', starter: 'groceries', link: null, usedAt: now,
+        items: ['Milk', 'Eggs', 'Apples', 'Bread'].map((text, i) => ({ id: `sample-item-${i + 1}`, text, ticked: i === 1, order: i + 1 })) }],
+      dates: [
+        { id: 'sample-date-birthday', title: 'Sam’s birthday', kind: 'birthday', date: addDays(today, 20), repeat: 'yearly', headsUp: 7, pinned: false, createdAt: now },
+        { id: 'sample-date-newyear', title: 'New Year’s Day', kind: 'holiday', holiday: 'newyear', date: `${Number(today.slice(0, 4)) + 1}-01-01`, repeat: 'yearly', headsUp: 7, pinned: true, createdAt: now },
+      ],
+      goals: [{ id: 'sample-goal', title: 'Get walking', template: 'own', start: addDays(today, -14), aim: null,
+        steps: [{ kind: 'habit', id: walk.id, weeks: 4 }, { kind: 'task', id: 'sample-todo-haircut' }], archived: false }] },
   };
 }

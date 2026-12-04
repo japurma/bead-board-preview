@@ -13,6 +13,7 @@ import { moveToTomorrow, undoMove, nextOccurrence, nextOccurrenceId, validateSho
 import { deviceZone, isValidZone, localDate, periodAt, dateLabel, WEEK_START, startOfDate } from './calendar.js';
 import { planTakes, validatePlan, planDecision, ruleForGoal, newPlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { validateRoutines, MAX_NOTE } from './extras.js';
+import { NEW_KV, validateNewKey } from './boardkeys.js';
 
 // The database name comes from the channel: the real app's name never changes; the preview
 // copy has one of its own (see channel.js).
@@ -100,7 +101,7 @@ export async function openStore(name = DB_NAME) {
 const fail = (code, message) => { const e = new Error(message); e.code = code; return e; };
 
 // Board settings that travel with a board (backups and safety copies).
-const BOARD_KV = ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone', 'zoneHistory', 'lastExport', 'picks', 'routines'];
+const BOARD_KV = ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone', 'zoneHistory', 'lastExport', 'picks', 'routines', ...NEW_KV];
 // This device's reward memory (which moments were shown, the Monday recap, held-back notes).
 // Not in backup files, but kept in saved boards, so putting one back brings it back too.
 const DEVICE_KV = ['moments', 'momentsDue', 'recapSeen', 'notesDue'];
@@ -789,6 +790,22 @@ class Store {
   }
 
   /**
+   * m4.16: saves one of the new board settings (dates, holidayNo, lists, goals, weekPlan) whole,
+   * checked first. null removes it. Returns the saved value.
+   */
+  async saveBoardKey(key, value) {
+    if (!NEW_KV.includes(key)) throw fail('invalid', 'Unknown board setting.');
+    if (value !== null) {
+      const problems = validateNewKey(key, value);
+      if (problems.length) throw fail('invalid', problems.join(' '));
+    }
+    const t = this.db.transaction('kv', 'readwrite');
+    if (value === null) t.objectStore('kv').delete(key); else t.objectStore('kv').put(value, key);
+    await finished(t);
+    return value;
+  }
+
+  /**
    * Sets, changes or removes (null) a habit's build-up plan. The plan's own bookkeeping (when it
    * last stepped, which period it last decided for) is kept when a plan is only changed.
    */
@@ -970,7 +987,7 @@ class Store {
     evStore.clear();
     for (const r of data.rows) rowsStore.put(r);
     for (const e of data.events) evStore.put(e);
-    for (const k of ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'zoneHistory', 'picks', 'routines']) {
+    for (const k of ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'zoneHistory', 'picks', 'routines', ...NEW_KV]) {
       if (data.kv[k] !== undefined) kv.put(data.kv[k], k); else if (k !== 'zone' && k !== 'weekStart') kv.delete(k);
     }
     // A saved board brings back this device's reward memory with it; a backup file has none,
@@ -1008,13 +1025,18 @@ class Store {
     const ids = new Set(rows.filter(goes).map(r => r.id));
     // Everything belonging to a cleared row goes, and for "everything" any stray entry too.
     const goneEvents = events.filter(e => scope === 'all' || ids.has(e.rowId));
-    if (!ids.size && !goneEvents.length) { t.abort(); await finished(t).catch(() => {}); return { rows: 0, events: 0, copy: null }; }
+    // m4.16: "Clear tasks" also clears lists, Dates, holiday answers and week plans; "Clear habits"
+    // clears the pencil marks; "Clear all" clears everything, goals included.
+    const goneKv = (scope === 'all' ? NEW_KV : scope === 'tasks' ? ['lists', 'dates', 'holidayNo', 'weekPlan'] : ['weekPlan'])
+      .filter(k => all[k] !== undefined && !(Array.isArray(all[k]) && !all[k].length));
+    if (!ids.size && !goneEvents.length && !goneKv.length) { t.abort(); await finished(t).catch(() => {}); return { rows: 0, events: 0, copy: null }; }
     const cur = copyKv(all);
     const copy = { id: newId(), savedAt: new Date(this.now()).toISOString(), reason: 'before-clear-' + scope, summary: boardSummary(rows, events), data: { ...extra, rows, events, kv: cur } };
     kv.put([copy, ...safetyStack(all)].slice(0, SAFETY_COPIES), 'safetyCopies');
     kv.delete('preRestore');
     if (scope === 'all') { rowsStore.clear(); evStore.clear(); }
     else { for (const id of ids) rowsStore.delete(id); for (const e of goneEvents) evStore.delete(e.id); }
+    for (const k of goneKv) kv.delete(k);
     if (scope !== 'tasks') {
       for (const k of ['routines', 'picks', ...DEVICE_KV]) kv.delete(k);
       const s = all.settings;

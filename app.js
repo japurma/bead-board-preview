@@ -22,6 +22,7 @@ import {
 } from './todos.js';
 import { STARTERS, FIRST_STARTER } from './templates.js';
 import { makeBackup, readBackup, backupFileName } from './backup.js';
+import { newItemCounts } from './boardkeys.js';
 import { setsToday, bestDay, chartSeries, routineProgress, MAX_NOTE } from './extras.js';
 import {
   FUN_FEATURES, funOn, computeRewards, gemsBetween, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff, pictureProgress, pictureIndex, pictureWalk,
@@ -31,7 +32,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.15-2026-12-04.1';
+export const APP_VERSION = 'm4.16-2026-12-04.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -4246,7 +4247,7 @@ async function chooseImport() {
   const s = res.summary;
   const zoneNote = s.zone !== state.zone ? ` Its days follow ${s.zone}.` : '';
   box.append(h('div', { class: 'import-box', 'data-import': 'valid' },
-    h('p', { text: hw`Backup from ${s.exportedAt ? instantLabel(Date.parse(s.exportedAt), state.zone) : 'an unknown date'}: ${s.rows} rows (${s.archived} archived) and ${s.logs} logs.${zoneNote}` }),
+    h('p', { text: hw`Backup from ${s.exportedAt ? instantLabel(Date.parse(s.exportedAt), state.zone) : 'an unknown date'}: ${s.rows} rows (${s.archived} archived) and ${s.logs} logs${newItemCounts(res.data.kv) ? `, plus ${newItemCounts(res.data.kv)}` : ''}.${zoneNote}` }),
     h('p', { class: 'small', text: hw`Restoring replaces this board (${state.rows.length} rows, ${curLogs} logs). This board is kept first as a safety copy, so you can put it back afterwards.` + ((ui.safety || []).length >= SAFETY_COPIES ? ` Your oldest saved board (${instantLabel(Date.parse(ui.safety[SAFETY_COPIES - 1].savedAt), state.zone)}) will be dropped to make room.` : '') }),
     h('div', { class: 'row-actions' },
       h('button', { class: 'btn', type: 'button', id: 'import-confirm', text: 'Replace with this backup', onclick: confirmImport }),

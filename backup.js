@@ -7,18 +7,22 @@ import { validateTodoFields } from './todos.js';
 import { CHANNEL } from './channel.js';
 import { validatePlan } from './plan.js';
 import { APP_TITLE, gw, hw, CLASSIC } from './words.js';
+import { NEW_KV, hasNewItems, validateNewKv } from './boardkeys.js';
 
 export const BACKUP_APP = 'bead-board';
+// m4.16: format 2 only when the backup holds Dates, Lists, Goals or Week ahead marks (an older app refuses it
+// with its own "newer version" message rather than silently dropping them). Every other backup stays format 1.
 export const BACKUP_FORMAT = 1;
+export const BACKUP_FORMAT_NEW = 2;
 export const MAX_BACKUP_BYTES = 20 * 1024 * 1024;
-const KV_KEYS = ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone', 'zoneHistory', 'lastExport', 'picks', 'routines'];
+const KV_KEYS = ['zone', 'weekStart', 'seq', 'collapsed', 'settings', 'setupDone', 'zoneHistory', 'lastExport', 'picks', 'routines', ...NEW_KV];
 
 export function makeBackup({ rows, events, kv }, now, appVersion) {
   const keep = {};
   for (const k of KV_KEYS) if (kv[k] !== undefined) keep[k] = kv[k];
   return {
     // The channel marks where the file came from: a preview file must never replace a real board.
-    app: BACKUP_APP, format: BACKUP_FORMAT, channel: CHANNEL, appVersion, exportedAt: new Date(now).toISOString(),
+    app: BACKUP_APP, format: hasNewItems(keep) ? BACKUP_FORMAT_NEW : BACKUP_FORMAT, channel: CHANNEL, appVersion, exportedAt: new Date(now).toISOString(),
     rows: JSON.parse(JSON.stringify(rows)), events: JSON.parse(JSON.stringify(events)), kv: keep,
   };
 }
@@ -103,7 +107,7 @@ export function readBackup(text, channel = CHANNEL) {
   let raw;
   try { raw = JSON.parse(text); } catch { return fail(gw('This file is not a Bead Board backup (it is not readable as a backup file).')); }
   if (!raw || typeof raw !== 'object' || raw.app !== BACKUP_APP) return fail(gw('This file is not a Bead Board backup.'));
-  if (raw.format !== BACKUP_FORMAT) return fail(`This backup was made by a newer or unknown version (format ${raw.format}). Update the app and try again.`);
+  if (raw.format !== BACKUP_FORMAT && raw.format !== BACKUP_FORMAT_NEW) return fail(`This backup was made by a newer or unknown version (format ${raw.format}). Update the app and try again.`);
   // A file from the preview copy (made-up sample data) must never replace a real board, and the
   // preview copy keeps to its own files: each side refuses the other's.
   const fromPreview = raw.channel === 'preview' || !!(raw.kv && typeof raw.kv === 'object' && raw.kv.settings && raw.kv.settings.sample === true);
@@ -187,6 +191,7 @@ export function readBackup(text, channel = CHANNEL) {
     if (e && e.type === 'undo' && !logIds.has(e.target)) problems.push(`Log ${i + 1} undoes a log that is not in the backup.`);
   });
   problems.push(...validateRoutines(kv.routines, rowIds));
+  problems.push(...validateNewKv(kv));
   if (!problems.length) problems.push(...ruleChecks(raw.rows, raw.events, kv));
   if (problems.length > 12) problems.splice(12, problems.length - 12, `…and ${problems.length - 12} more problems.`);
   if (problems.length) return { ok: false, problems, data: null, summary: null };
@@ -199,6 +204,7 @@ export function readBackup(text, channel = CHANNEL) {
   };
   return {
     ok: true, problems: [], data,
-    summary: { rows: raw.rows.length, archived: raw.rows.filter(r => r.archived).length, logs, events: raw.events.length, exportedAt: raw.exportedAt || null, zone: kv.zone, appVersion: raw.appVersion || null },
+    summary: { rows: raw.rows.length, archived: raw.rows.filter(r => r.archived).length, logs, events: raw.events.length, exportedAt: raw.exportedAt || null, zone: kv.zone, appVersion: raw.appVersion || null,
+      lists: Array.isArray(kv.lists) ? kv.lists.length : 0, dates: Array.isArray(kv.dates) ? kv.dates.length : 0, goals: Array.isArray(kv.goals) ? kv.goals.length : 0 },
   };
 }
