@@ -9,7 +9,7 @@ import { hw } from './words.js';
 import { stampFunOff } from './rewards.js';
 import { DB_NAME } from './channel.js';
 import { onBoard } from './packs.js';
-import { moveToTomorrow, undoMove, nextOccurrence, nextOccurrenceId, validateShowDays, validateRepeat } from './todos.js';
+import { moveToTomorrow, undoMove, nextOccurrence, nextOccurrenceId, validateShowDays, validateRepeat, skipOnce, validateNote, validateCal } from './todos.js';
 import { deviceZone, isValidZone, localDate, periodAt, dateLabel, WEEK_START, startOfDate } from './calendar.js';
 import { planTakes, validatePlan, planDecision, ruleForGoal, newPlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { validateRoutines, MAX_NOTE } from './extras.js';
@@ -484,7 +484,55 @@ class Store {
    * days before its date it shows (`showDays`), and its repeat (`repeat: null` clears it).
    * Each change of the due time raises its counter, so a newer Calendar file replaces an older one.
    */
-  async setTodo(rowId, { name, due, showDays, repeat } = {}, { keepRepeatDate = false } = {}) {
+  /** Tasks deep dive B1 (m4.12): "Skip this time" on a repeating task. Returns {row, before}, or null if it can't be skipped. */
+  async skipTodo(rowId) {
+    const t = this.db.transaction(['rows', 'kv'], 'readwrite');
+    const s = t.objectStore('rows');
+    const row = await req(s.get(rowId));
+    if (!row || !row.todo || row.archived) { t.abort(); await finished(t).catch(() => {}); throw new Error('That task no longer exists.'); }
+    const zone = await this.#zone(t.objectStore('kv'));
+    const iso = new Date(this.now()).toISOString();
+    const res = skipOnce(row, localDate(this.now(), zone), iso);
+    if (!res) { await finished(t); return null; }
+    res.row.updatedAt = iso;
+    s.put(res.row);
+    await finished(t);
+    return { row: res.row, before: row };
+  }
+
+  /**
+   * Puts a task back as it was before one change (the bottom Undo, m4.12), only if nothing else changed it
+   * since: its `updatedAt` must still be the one that change left. Returns the row, or null.
+   */
+  async putTodoBack(before, expectUpdatedAt) {
+    const t = this.db.transaction('rows', 'readwrite');
+    const s = t.objectStore('rows');
+    const row = await req(s.get(before.id));
+    if (!row || !row.todo || row.updatedAt !== expectUpdatedAt) { await finished(t); return null; }
+    const back = { ...before, updatedAt: new Date(this.now()).toISOString() };
+    if (back.due) back.due = { ...back.due, seq: ((row.due && row.due.seq) || 0) + 1 };
+    s.put(back);
+    await finished(t);
+    return back;
+  }
+
+  /** B5 (m4.12): remembers what Calendar was given for this task (`cal: null` forgets it). */
+  async setTodoCal(rowId, cal) {
+    const t = this.db.transaction('rows', 'readwrite');
+    const s = t.objectStore('rows');
+    const row = await req(s.get(rowId));
+    if (!row || !row.todo) { await finished(t); return null; }
+    if (cal === null) delete row.cal;
+    else {
+      if (validateCal(cal).length) { t.abort(); await finished(t).catch(() => {}); throw fail('invalid', validateCal(cal).join(' ')); }
+      row.cal = cal;
+    }
+    s.put(row);
+    await finished(t);
+    return row;
+  }
+
+  async setTodo(rowId, { name, due, showDays, repeat, note } = {}, { keepRepeatDate = false } = {}) {
     const t = this.db.transaction('rows', 'readwrite');
     const s = t.objectStore('rows');
     const row = await req(s.get(rowId));
@@ -523,12 +571,19 @@ class Store {
     if (repeat === null) delete row.repeat;
     else if (repeat !== undefined) {
       if (validateRepeat(repeat).length) return abort(fail('invalid', validateRepeat(repeat).join(' ')));
-      row.repeat = { every: repeat.every, unit: repeat.unit };
+      row.repeat = { every: repeat.every, unit: repeat.unit, ...(repeat.after === true ? { after: true } : {}) };
       // Months and years remember their day of the month (review m4.6 M2).
       const anchor = row.repeatBase || (row.due && row.due.date);
       if ((repeat.unit === 'months' || repeat.unit === 'years') && anchor) row.repeat.day = Number(anchor.slice(8, 10));
     }
     if (!row.repeat) delete row.repeatBase;
+    // Tasks deep dive 10 (m4.12): an optional short note (an account number, a phone number, a code).
+    if (note !== undefined) {
+      const text = typeof note === 'string' ? note.trim() : '';
+      if (!text) delete row.note;
+      else if (validateNote(text).length) return abort(fail('invalid', validateNote(text).join(' ')));
+      else row.note = text;
+    }
     row.updatedAt = new Date(this.now()).toISOString();
     s.put(row);
     await finished(t);

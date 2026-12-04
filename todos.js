@@ -52,7 +52,28 @@ export function validateRepeat(r) {
   if (r === undefined || r === null) return [];
   return typeof r === 'object' && Number.isInteger(r.every) && r.every >= 1 && REPEAT_MAX[r.unit] && r.every <= REPEAT_MAX[r.unit]
     && (r.day === undefined || (MONTH_UNITS[r.unit] && Number.isInteger(r.day) && r.day >= 1 && r.day <= 31))
+    // Tasks deep dive B2 (m4.12): days and weeks may count from when it is finished ("after: true").
+    && (r.after === undefined || (r.after === true && !!REPEAT_UNITS[r.unit]))
     ? [] : [`Repeat every 1 to ${MAX_REPEAT} days, 104 weeks, 60 months or 10 years.`];
+}
+/** Days and weeks counted from when it is finished, not from its date (an opt-in; B2). */
+export const countsFromDone = r => !!(r && r.after === true && REPEAT_UNITS[r.unit]);
+export const MAX_SKIPS = 20;
+export const MAX_NOTE = 300;
+export function validateNote(n) {
+  return n === undefined || (typeof n === 'string' && n.trim() && n.length <= MAX_NOTE) ? [] : [`Keep the note to ${MAX_NOTE} characters.`];
+}
+export function validateSkips(s) {
+  if (s === undefined) return [];
+  return Array.isArray(s) && s.length <= MAX_SKIPS && s.every(x => x && typeof x === 'object' && isDateKey(x.from) && isDateKey(x.to) && typeof x.at === 'string' && isFinite(Date.parse(x.at)))
+    ? [] : ['The skipped-dates history is damaged.'];
+}
+/** What Calendar was last given for this task (B5): its name, date, time and repeat when the file was made. */
+export function validateCal(c) {
+  if (c === undefined) return [];
+  return c && typeof c === 'object' && typeof c.name === 'string' && isDateKey(c.date) && (c.time === null || isClockTime(c.time))
+    && typeof c.at === 'string' && isFinite(Date.parse(c.at)) && (c.repeat === null || !validateRepeat(c.repeat).length) && (c.allDay === undefined || typeof c.allDay === 'boolean')
+    ? [] : ['The Calendar mark is damaged.'];
 }
 export function validateMoves(m) {
   if (m === undefined) return [];
@@ -71,6 +92,9 @@ export function validateTodoFields(row) {
   if (validateMoves(row.moves).length) p.push('damaged moved-to-tomorrow history');
   if (row.spawnedBy !== undefined && (typeof row.spawnedBy !== 'string' || !row.spawnedBy)) p.push('damaged repeat link');
   if (row.doneHidden !== undefined && typeof row.doneHidden !== 'boolean') p.push('damaged Done-list mark');
+  if (validateNote(row.note).length) p.push('damaged note');
+  if (validateSkips(row.skips).length) p.push('damaged skipped-dates history');
+  if (validateCal(row.cal).length) p.push('damaged Calendar mark');
   return p;
 }
 
@@ -85,17 +109,29 @@ const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
  * task's own date (bills), so the line says which day and the next date: "Again on the 2nd of each
  * month · after this one: Jan 2". Days and weeks keep their words, as does a task with no date.
  */
-export function repeatLine(row, zone) {
+export function repeatLine(row, zone, today) {
   const r = row && row.repeat;
   if (!r || validateRepeat(r).length) return '';
-  if (!MONTH_UNITS[r.unit] || !hasDue(row)) return repeatText(r);
+  if (countsFromDone(r) || !hasDue(row)) return repeatText(r);
+  if (!MONTH_UNITS[r.unit]) {
+    // Tasks deep dive B2 (m4.12): days and weeks keep their schedule too, like the Calendar event.
+    const base = isDateKey(row.repeatBase) ? row.repeatBase : row.due.date;
+    const next = repeatFrom(base, r);
+    return `${everyText(r).replace(/^e/, 'E')} · after this one: ${farLabel(next, today || base, zone)}`;
+  }
   const base = isDateKey(row.repeatBase) ? row.repeatBase : row.due.date;
   const day = Number.isInteger(r.day) ? r.day : Number(base.slice(8, 10));
   const next = repeatFrom(base, { ...r, day });
   const on = r.unit === 'years'
     ? `Again on ${MONTH_NAMES[Number(base.slice(5, 7)) - 1]} ${day} ${r.every === 1 ? 'each year' : `every ${r.every} years`}`
     : `Again on the ${ordinal(day)} ${r.every === 1 ? 'of each month' : `every ${r.every} months`}`;
-  return `${on} · after this one: ${dateLabel(next, zone)}`;
+  return `${on} · after this one: ${farLabel(next, today || base, zone)}`;
+}
+/** B7 (m4.12): a date about 6 months or more away carries its year: "Tue, Dec 28, 2027". */
+export const FAR_DAYS = 183;
+export function farLabel(date, today, zone) {
+  const label = dateLabel(date, zone);
+  return isDateKey(today) && Math.abs(daysBetween(today, date)) >= FAR_DAYS ? `${label}, ${date.slice(0, 4)}` : label;
 }
 /** "every 6 months", "every week": the plain words for a repeat. */
 export function everyText(r) {
@@ -167,7 +203,7 @@ export function whenText(row, today, zone) {
   const t = time ? `, ${clock(time)}` : '';
   if (date < today) return `Was due ${dateLabel(date, zone)}${t}`;
   if (date === today) return `Due today${t}`;
-  return `${dateLabel(date, zone)}${t} · ${relativeDay(today, date)}`;
+  return `${farLabel(date, today, zone)}${t} · ${relativeDay(today, date)}`;
 }
 
 /** The row "Tomorrow" produces, plus the history entry. Pure: the store saves the result. */
@@ -210,20 +246,45 @@ export function nextOccurrence(row, event, order) {
   // or moved by Tomorrow or Tonight (PM decision on review m4.9 L3): a bill due the 31st stays on the
   // 31st, clamped to the month's last day. Weeks and days count from the day it was done when late.
   const monthly = !!MONTH_UNITS[row.repeat.unit];
-  const onTime = !!base && (monthly || event.boardDate <= base);
+  // Tasks deep dive B2 (m4.12): days and weeks keep their schedule too (trash every other Monday stays on
+  // Monday, as in Calendar), unless the task counts "from when I finish it".
+  const fixed = monthly || !countsFromDone(row.repeat);
+  const onTime = !!base && (fixed || event.boardDate <= base);
   const from = onTime ? base : event.boardDate;
   // Months and years keep their day of the month: the task's own, or the date it counts from.
   const day = monthly ? (onTime && Number.isInteger(row.repeat.day) ? row.repeat.day : Number(from.slice(8, 10))) : undefined;
-  const date = repeatFrom(from, { ...row.repeat, day });
+  let date = repeatFrom(from, { ...row.repeat, day });
+  // A fixed day or week schedule finished very late goes on to its first date after the day it was done.
+  for (let i = 0; !monthly && onTime && date <= event.boardDate && i < 1000; i++) date = repeatFrom(date, row.repeat);
   const next = {
     id: nextOccurrenceId(event.id), name: row.name, category: row.category || TODO_CATEGORY, subgroup: null, todo: true, order, archived: false,
     revisions: [{ revision: 1, rule: { ...TODO_RULE }, startedAt: event.at, effectiveFrom: event.atMs }],
     due: { date, time: hasDue(row) ? row.due.time || null : null, seq: 0 },
-    repeat: monthly ? { every: row.repeat.every, unit: row.repeat.unit, day } : { every: row.repeat.every, unit: row.repeat.unit }, spawnedBy: event.id,
+    repeat: monthly ? { every: row.repeat.every, unit: row.repeat.unit, day } : { every: row.repeat.every, unit: row.repeat.unit, ...(countsFromDone(row.repeat) ? { after: true } : {}) }, spawnedBy: event.id,
     createdAt: event.at, updatedAt: event.at,
   };
   if (row.showDays !== undefined && !validateShowDays(row.showDays).length) next.showDays = row.showDays;
+  // The note and the Calendar mark go on to the next one: Calendar's repeating event already holds it.
+  if (typeof row.note === 'string' && !validateNote(row.note).length) next.note = row.note;
+  if (row.cal && !validateCal(row.cal).length && row.cal.repeat) next.cal = { ...row.cal };
   return next;
+}
+
+/**
+ * Tasks deep dive B1 (m4.12): "Skip this time" on a repeating task with a date. It moves to its next
+ * scheduled date (the first one from today on), records nothing as done, and keeps a short history.
+ * Returns {row, skip}, or null when the task can't be skipped (no repeat, or no date).
+ */
+export function skipOnce(row, today, at) {
+  if (!row.todo || !row.repeat || validateRepeat(row.repeat).length || !hasDue(row)) return null;
+  const base = isDateKey(row.repeatBase) ? row.repeatBase : row.due.date;
+  const r = MONTH_UNITS[row.repeat.unit] ? { ...row.repeat, day: Number.isInteger(row.repeat.day) ? row.repeat.day : Number(base.slice(8, 10)) } : row.repeat;
+  let date = repeatFrom(base, r);
+  for (let i = 0; date < today && i < 1000; i++) date = repeatFrom(date, r);
+  const skip = { at, from: base, to: date };
+  const next = { ...row, due: { date, time: row.due.time || null, seq: (row.due.seq || 0) + 1 }, skips: [...(Array.isArray(row.skips) ? row.skips : []), skip].slice(-MAX_SKIPS) };
+  delete next.repeatBase; delete next.showFrom;
+  return { row: next, skip };
 }
 
 // ---------- sending a task to someone ----------

@@ -86,7 +86,37 @@ export function rruleFor(repeat, date) {
  * `sequence` goes up each time the same reminder is changed, so Calendar can tell a newer copy.
  * A `repeat` ({every, unit, day?}) adds a repeat rule, so every later date has the same alert.
  */
-export function buildIcs({ uid, title, date, time, zone, now, sequence = 0, minutes = 15, alertMinutes = 0, repeat = null }) {
+/**
+ * Tasks deep dive 3 (m4.12): a task with a date and no time becomes an all-day event, with its alert at
+ * `alertHour` (9 AM) on the day or `alertDays` days before. All-day dates are calendar dates, so they need no zone.
+ */
+export const ALL_DAY_HOUR = 9;
+export function allDayTrigger(days, hour = ALL_DAY_HOUR) {
+  // The alert is measured from the start of the day: 9 AM on the day is +9 h; 1 day before is -15 h.
+  if (!days) return `TRIGGER:PT${hour}H`;
+  const back = days * 24 - hour, d = Math.floor(back / 24), hrs = back % 24;
+  return `TRIGGER:-P${d ? d + 'D' : ''}${hrs ? 'T' + hrs + 'H' : ''}`;
+}
+export function buildAllDayIcs({ uid, title, date, now, sequence = 0, alertDays = 0, repeat = null, note = '' }) {
+  const ymd = date.replace(/-/g, '');
+  const [y, m, d] = date.split('-').map(Number);
+  const end = new Date(Date.UTC(y, m - 1, d + 1));
+  const endYmd = `${pad(end.getUTCFullYear(), 4)}${pad(end.getUTCMonth() + 1)}${pad(end.getUTCDate())}`;
+  const summary = icsText(title);
+  const rule = rruleFor(repeat, date);
+  const lines = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', gw('PRODID:-//Bead Board//Quick tasks//EN'), 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    'BEGIN:VEVENT', `UID:${uid}`, `DTSTAMP:${utcStamp(now)}`, `SEQUENCE:${sequence}`,
+    `DTSTART;VALUE=DATE:${ymd}`, `DTEND;VALUE=DATE:${endYmd}`, ...(rule ? [rule] : []),
+    'TRANSP:TRANSPARENT', `SUMMARY:${summary}`,
+    `DESCRIPTION:${note ? icsText(note) : gw('Reminder from Bead Board')}`,
+    'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${summary}`, allDayTrigger(Number.isInteger(alertDays) && alertDays > 0 ? alertDays : 0), 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR',
+  ];
+  return { text: lines.map(foldLine).join('\r\n') + '\r\n', wallDate: date, wallTime: null, allDay: true };
+}
+
+export function buildIcs({ uid, title, date, time, zone, now, sequence = 0, minutes = 15, alertMinutes = 0, repeat = null, note = '' }) {
   const lead = Number.isInteger(alertMinutes) && alertMinutes > 0 ? alertMinutes : 0;
   const start = zonedTime(date, time, zone);
   const p = partsIn(start, zone);
@@ -118,7 +148,7 @@ export function buildIcs({ uid, title, date, time, zone, now, sequence = 0, minu
     `DURATION:PT${minutes}M`,
     ...(rruleFor(repeat, `${pad(p.y, 4)}-${pad(p.m)}-${pad(p.d)}`) ? [rruleFor(repeat, `${pad(p.y, 4)}-${pad(p.m)}-${pad(p.d)}`)] : []),
     `SUMMARY:${summary}`,
-    gw('DESCRIPTION:Reminder from Bead Board'),
+    note ? `DESCRIPTION:${icsText(note)}` : gw('DESCRIPTION:Reminder from Bead Board'),
     'BEGIN:VALARM',
     'ACTION:DISPLAY',
     `DESCRIPTION:${summary}`,
