@@ -14,9 +14,9 @@ import { buildIcs, icsFileName } from './ics.js';
 import { IS_PREVIEW, CACHE_PREFIX, CHANNEL, DB_NAME } from './channel.js';
 import { APP_TITLE, W, gw, hw, CLASSIC } from './words.js';
 import { buildSample } from './sample.js';
-import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices } from './packs.js';
+import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices, bookName } from './packs.js';
 import {
-  readyTodos, comingUp, todoReady, showDate, whenText, repeatText, validateRepeat, taskMessage, readTaskLink, tonightTime,
+  readyTodos, comingUp, todoReady, showDate, whenText, repeatText, repeatLine, validateRepeat, taskMessage, readTaskLink, tonightTime,
   DEFAULT_SHOW_DAYS, SHOW_CHOICES, REPEAT_UNITS, REPEAT_MAX, MAX_REPEAT, everyText, repeatFrom, cleanTitle,
 } from './todos.js';
 import { STARTERS, FIRST_STARTER } from './templates.js';
@@ -30,7 +30,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.10-2026-12-04.3';
+export const APP_VERSION = 'm4.11-2026-12-04.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -146,9 +146,23 @@ async function ensurePicks() {
   if (!fun('three') || !state.rows.length) return;
   const today = localDate(now(), state.zone);
   const picks = state.kv.picks || {};
-  if (picks[today]) return;
+  if (picks[today] && CLASSIC) return;
   const t = now();
   const undone = undoneIds(state.events);
+  if (picks[today]) {
+    // Codex demo 3 (m4.11): a pick that was paused or archived after it was chosen is swapped for another
+    // habit that can be logged; one already logged today stays. During a whole-board break nothing is required.
+    const cur = picks[today];
+    const loggedToday = id => state.events.some(e => e.rowId === id && e.boardDate === today && (e.type === 'log' || e.type === 'extra') && !undone.has(e.id));
+    const can = id => { const r = rowById(id); return !!r && !r.archived && !r.paused && !r.todo; };
+    const keep = cur.filter(id => loggedToday(id) || can(id));
+    const fresh = suggestThree(state.rows.map(r => rowState(r, state.events, t, state.zone, undone)), 12).filter(id => !keep.includes(id));
+    const next = [...keep, ...fresh].slice(0, 3);
+    if (keep.length === cur.length && (next.length === cur.length || keep.some(loggedToday))) return;   // nothing to swap (a started day keeps its picks)
+    if (JSON.stringify(next) === JSON.stringify(cur)) return;
+    try { state.kv.picks = await store.replacePicks(today, cur, next); } catch { /* not essential */ }
+    return;
+  }
   const ids = suggestThree(state.rows.map(r => rowState(r, state.events, t, state.zone, undone)));
   if (!ids.length) return;
   // Merged inside one write and never pruned (review H2, H6).
@@ -381,12 +395,34 @@ function renderHabitSections() {
   }
 }
 
+/**
+ * Codex demo 3 (m4.11): a picture finished in the middle of a routine or a checklist waits. A small line
+ * offers it ("Picture finished · View"), and it opens by itself once the routine and the checklist are done.
+ */
+function renderPictureQueued() {
+  let el = $('picture-queued');
+  const q = ui.pictureQueued;
+  const st = q && stateOf(q.rowId);
+  const busy = !!q && (!!ui.routineRun || !!(st && st.items && st.nextItem && !st.reached));
+  if (q && !busy) {
+    ui.pictureQueued = null;
+    if (el) el.remove();
+    if (loud()) setTimeout(() => { if (!document.querySelector('dialog[open]')) openPicture({ slot: q.slot, fresh: true }); }, 600);
+    return;
+  }
+  if (!q) { if (el) el.remove(); return; }
+  if (!el) { el = h('p', { class: 'picture-queued notice', id: 'picture-queued' }); $('focus-list').before(el); }
+  el.replaceChildren(h('span', { text: 'Picture finished · ' }),
+    h('button', { class: 'link-btn', type: 'button', id: 'picture-queued-view', text: 'View', onclick: () => { ui.pictureQueued = null; render(); openPicture({ slot: q.slot, fresh: true }); } }));
+}
+
 function renderFocus() {
   if (!CLASSIC) {
     renderTodos();
     renderRoutinePanel();
     renderThree();
     renderHabitSections();
+    renderPictureQueued();
     return;
   }
   const o = ui.focus;
@@ -570,15 +606,32 @@ const readyCount = () => { const today = todayKey(); return states.filter(s => s
 
 /** A task with a time whose day has passed: an appointment that asks "Did you go?" (deep demo fix 2). */
 const pastAppointment = row => !!(row.due && row.due.time && !validateDue(row.due).length && row.due.date < todayKey());
+/**
+ * Codex demo 3 (m4.11): "Did you go?" is for a visit or appointment; any other timed task asks "Did you finish it?".
+ * Told by its name (the starter visits and the usual words), so no new stored field is needed.
+ */
+const VISIT_WORDS = /\b(dentist|doctor|dr\.?|appointment|appt|visit|check-?up|exam|haircut|hair|barber|salon|vet|clinic|hospital|therapy|therapist|physio|consult\w*|interview|meeting|class|lesson|inspection|registration|oil change|estimate|service)\b/i;
+const isVisit = row => VISIT_WORDS.test(row.name || '');
 const isOverdue = row => !!(row.due && !validateDue(row.due).length && row.due.date < todayKey());
 // Deep demo fixes 2 and 9: a "Catch up" card from 5 overdue tasks; search from more than 15 tasks;
 // Coming up shows its first 5; the Done list its newest 10.
 const CATCH_UP_FROM = 5;
 const SEARCH_FROM = 15;
+const JUMP_FROM = 8;
 const COMING_SHOWN = 5;
 const DONE_SHOWN = 10;
 const TASK_SECTIONS_ON = true;
-const TASK_SECTIONS = [['overdue', 'Overdue', true], ['today', 'Today', true], ['week', 'This week', true], ['later', 'Later', true], ['anytime', 'Anytime', true]];
+// Codex demo 3 (m4.11): "Next 7 days" (a rolling week, not the Monday week of Progress), the same name in every receipt.
+const TASK_SECTIONS = [['overdue', 'Overdue', true], ['today', 'Today', true], ['week', 'Next 7 days', true], ['later', 'Later', true], ['anytime', 'Anytime', true]];
+const taskSectionName = k => (TASK_SECTIONS.find(s => s[0] === k) || [k, k])[1];
+/** On a task's advance-notice day ("Put it on my To-do list 7 days before"), it sits in Today as "Prepare today", keeping its date. */
+const preparing = (row, today) => !!(row.due && !validateDue(row.due).length && row.due.date > today && Number.isInteger(row.showDays) && row.showDays >= 2 && todoReady(row, today));
+/** The Tasks section a task is in now (the name the receipts use). */
+function taskSectionOf(row, today) {
+  if (preparing(row, today)) return 'today';
+  if (!todoReady(row, today) && !(row.due && !validateDue(row.due).length)) { const d = showDate(row); return d && daysBetween(today, d) < 7 ? 'week' : 'later'; }
+  return todoSection(row, today);
+}
 const TODO_SECTIONS = [['overdue', 'Overdue'], ['today', 'Today'], ['week', 'This week'], ['later', 'Later'], ['anytime', 'Anytime']];
 function todoSection(row, today) {
   if (!row.due || validateDue(row.due).length) return 'anytime';
@@ -602,19 +655,24 @@ function renderTodos() {
   else if (TASK_SECTIONS_ON) {
     // John (2026-12-03): Tasks in collapsible sections by date, like Habits; Coming up joins them by date.
     const items = [...list.map(s => [s, false]), ...coming.map(s => [s, true])];
-    const keyOf = ([s, c]) => (!c || (s.row.due && !validateDue(s.row.due).length) ? todoSection(s.row, today) : (showDate(s.row) && daysBetween(today, showDate(s.row)) < 7 ? 'week' : 'later'));
+    const keyOf = ([s]) => taskSectionOf(s.row, today);
     const parts = [];
     for (const [k, title, def] of TASK_SECTIONS) {
       const these = items.filter(x => keyOf(x) === k);
       if (!these.length) continue;
-      const open = q ? true : sectionOpen('task-' + k, def);
+      // A task being dated (its panel open) is never folded away or behind "Show more".
+      const working = these.some(([s]) => s.row.id === ui.remindFor || s.row.id === ui.justAdded);
+      const open = q || working ? true : sectionOpen('task-' + k, def);
       const all = ui.secAll && ui.secAll[k];
-      const shown = (k === 'week' || k === 'later') && !all && !q ? these.slice(0, COMING_SHOWN) : these;
+      let shown = (k === 'week' || k === 'later') && !all && !q ? these.slice(0, COMING_SHOWN) : these;
+      if (working && shown !== these) { const w = these.filter(x => (x[0].row.id === ui.remindFor || x[0].row.id === ui.justAdded) && !shown.includes(x)); shown = [...shown, ...w]; }
       const id = 'tsec-' + k;
       parts.push(h('section', { class: 'task-sec', 'data-sec': k, 'data-count': String(these.length) },
         h('button', { class: 'sec-toggle group-toggle', type: 'button', 'data-section': k, 'aria-expanded': String(open), 'aria-controls': id, onclick: () => toggleSection('task-' + k, def) },
           h('span', { class: 'sec-name', text: title }), h('span', { class: 'sec-count', text: String(these.length) }), h('span', { class: 'sec-chev', 'aria-hidden': 'true', text: open ? '▾' : '▸' })),
-        h('div', { class: 'sec-body', id, hidden: !open }, ...(open ? [...shown.map(([s, c]) => { const el = todoCard(s, c); el.dataset.section = k; return el; }),
+        h('div', { class: 'sec-body', id, hidden: !open }, ...(open ? [...shown.map(([s, c]) => { const el = todoCard(s, c); el.dataset.section = k;
+            if (preparing(s.row, today)) { el.dataset.prepare = 'true'; const t = el.querySelector('.todo-text'); if (t) t.prepend(h('p', { class: 'todo-prepare', text: 'Prepare today' })); }
+            return el; }),
           shown.length < these.length ? h('button', { class: 'link-btn show-more', type: 'button', 'data-more': k, text: `Show ${these.length - shown.length} more`, onclick: () => { ui.secAll = { ...(ui.secAll || {}), [k]: true }; render(); } }) : null].filter(Boolean) : []))));
     }
     $('todo-list').replaceChildren(...parts);
@@ -642,6 +700,7 @@ function renderTodos() {
     comingShown.length < coming.length ? h('button', { class: 'link-btn show-more', type: 'button', id: 'coming-more', text: `Show ${coming.length - comingShown.length} more`, onclick: () => { ui.comingAll = true; render(); } }) : null].filter(Boolean) : []));
   $('done-box').replaceChildren(...doneSection());
   renderRemovedTodos();
+  renderJustAdded();
 }
 
 /** Search (from more than 15 tasks) and the Catch up card (from 5 overdue), above the list. */
@@ -650,6 +709,26 @@ function renderTodoTools(list, coming, q) {
   if (!box) return;
   if (CLASSIC) { box.replaceChildren(); return; }
   const parts = [];
+  // Codex demo 3 (m4.11): on a long list, "Overdue 5 · Today 5" jump straight to their sections, and the
+  // next timed task today is named, so nothing due soon is missed below the fold.
+  const today = todayKey();
+  if (!q && list.length + coming.length >= JUMP_FROM) {
+    const nOver = list.filter(s => taskSectionOf(s.row, today) === 'overdue').length;
+    const nToday = list.filter(s => taskSectionOf(s.row, today) === 'today').length;
+    const jump = k => async () => {
+      if (!sectionOpen('task-' + k, true)) await toggleSection('task-' + k, true);
+      document.querySelector(`#todo-list [data-sec="${k}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    };
+    const clock = wallClock();
+    const next = list.map(s => s.row).filter(r => r.due && !validateDue(r.due).length && r.due.date === today && r.due.time && r.due.time >= clock)
+      .sort((a, b) => (a.due.time < b.due.time ? -1 : 1))[0];
+    if (nOver || nToday || next) {
+      parts.push(h('div', { class: 'task-jumps', id: 'task-jumps' },
+        nOver ? h('button', { class: 'chip jump-chip', type: 'button', 'data-jump': 'overdue', text: `Overdue ${nOver}`, onclick: jump('overdue') }) : null,
+        nToday ? h('button', { class: 'chip jump-chip', type: 'button', 'data-jump': 'today', text: `Today ${nToday}`, onclick: jump('today') }) : null,
+        next ? h('p', { class: 'task-next', id: 'task-next', text: `Next: ${next.name} at ${clockLabel(next.due.time)}` }) : null));
+    }
+  }
   if (list.length + coming.length > SEARCH_FROM || q) {
     const input = h('input', { type: 'search', id: 'todo-search', placeholder: 'Search tasks', value: ui.todoSearch || '', autocomplete: 'off', 'aria-label': 'Search tasks' });
     input.addEventListener('input', () => { ui.todoSearch = input.value; render(); const f = $('todo-search'); if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); } });
@@ -699,7 +778,7 @@ function catchUpCard(st, run, left) {
   return h('section', { class: 'catch-up', id: 'catch-up', 'data-step': 'item', 'data-todo-catch': row.id },
     h('p', { class: 'catch-count muted small', text: `Catch up · ${step} of ${run.total}` }),
     h('p', { class: 'catch-title row-name', text: row.name }),
-    h('p', { class: 'muted small', text: whenText(row, todayKey(), state.zone) + (pastAppointment(row) ? ' · Did you go?' : '') }),
+    h('p', { class: 'muted small', text: whenText(row, todayKey(), state.zone) + (pastAppointment(row) ? (isVisit(row) ? ' · Did you go?' : ' · Did you finish it?') : '') }),
     dateBox || h('div', { class: 'row-actions catch-actions' },
       h('button', { class: 'btn', type: 'button', 'data-action': 'catch-done', text: 'Done', onclick: () => { next(); logAmount(st, 1); } }),
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'catch-tomorrow', text: 'Tomorrow', onclick: () => { next(); tomorrow(row); } }),
@@ -729,15 +808,17 @@ function renderRemovedTodos() {
 function todoCard(st, coming) {
   const row = st.row;
   const due = row.due && !validateDue(row.due).length ? row.due : null;
-  const when = whenText(row, todayKey(), state.zone);
-  const again = repeatText(row.repeat);
+  // Codex demo 3 (m4.11): a time earlier today reads differently from one still ahead.
+  const passed = !CLASSIC && !!(due && due.time && due.date === todayKey() && due.time < wallClock());
+  const when = whenText(row, todayKey(), state.zone) + (passed ? ' · time passed' : '');
+  const again = CLASSIC ? repeatText(row.repeat) : repeatLine(row, state.zone);
   const toggle = (key, id) => () => {
     const open = ui[key] === id;
     ui.todoMore = null; ui.remindFor = null; ui.remindDraft = null; ui.rowMsg[id] = null; ui.calOffer = null; ui.renameFor = null;
     if (!open) ui[key] = id;
     render();
   };
-  const card = h('article', { class: 'todo-card', 'data-todo': row.id, 'data-name': row.name, 'data-coming': coming ? 'true' : null },
+  const card = h('article', { class: 'todo-card', 'data-todo': row.id, 'data-name': row.name, 'data-coming': coming ? 'true' : null, 'data-passed': passed ? 'true' : null },
     h('div', { class: 'todo-main' },
       // A to-do dated later is easy to tick by mistake: its button is smaller and asks first.
       due && due.date > todayKey()
@@ -761,9 +842,10 @@ function todoCard(st, coming) {
   // missed appointment does not sit there as "Was due" for ever.
   if (!CLASSIC && !coming && pastAppointment(row)) {
     card.dataset.past = 'true';
-    card.append(h('div', { class: 'did-you-go', 'data-ask': 'went' },
-      h('span', { text: 'Did you go?' }),
-      h('button', { class: 'link-btn', type: 'button', 'data-action': 'went', 'aria-label': `Yes, I went: ${row.name}`, text: 'Yes, done', onclick: () => logAmount(st, 1) }),
+    const visit = isVisit(row);
+    card.append(h('div', { class: 'did-you-go', 'data-ask': visit ? 'went' : 'finished' },
+      h('span', { text: visit ? 'Did you go?' : 'Did you finish it?' }),
+      h('button', { class: 'link-btn', type: 'button', 'data-action': 'went', 'aria-label': visit ? `Yes, I went: ${row.name}` : `Yes, I finished: ${row.name}`, text: 'Yes, done', onclick: () => logAmount(st, 1) }),
       h('button', { class: 'link-btn', type: 'button', 'data-action': 'reschedule', 'aria-label': `Reschedule ${row.name}`, text: 'Reschedule', onclick: toggle('remindFor', row.id) })));
   }
   const msg = ui.rowMsg[row.id] && !(ui.rowMsg[row.id].until && performance.now() >= ui.rowMsg[row.id].until) ? ui.rowMsg[row.id] : null;
@@ -879,7 +961,11 @@ function whenPanelNow(row, due) {
     const r = { every: Number(draft.every), unit: draft.unit };
     const ok = String(draft.every || '').trim() !== '' && !validateRepeat(r).length;
     const from = draft.date && isDateKey(draft.date) && (today <= draft.date || r.unit === 'months' || r.unit === 'years') ? draft.date : today;
-    preview.textContent = ok ? `${everyText(r).replace(/^e/, 'E')} after it’s done. If done ${from === today ? 'today' : 'on ' + dateLabel(from, state.zone)}, the next one is due ${dateLabel(repeatFrom(from, r), state.zone)}.` : '';
+    // Codex demo 3 (m4.11): months and years keep the task's own date (bills), so the words say so.
+    const fixed = (r.unit === 'months' || r.unit === 'years') && draft.date && isDateKey(draft.date);
+    preview.textContent = !ok ? '' : fixed
+      ? repeatLine({ repeat: r, due: { date: draft.date, time: null } }, state.zone).replace(' · after this one:', ', whenever you finish it. After this one:') + '.'
+      : `${everyText(r).replace(/^e/, 'E')} after it’s done. If done ${from === today ? 'today' : 'on ' + dateLabel(from, state.zone)}, the next one is due ${dateLabel(repeatFrom(from, r), state.zone)}.`;
     preview.hidden = !ok;
     const timed = !!draft.date && !!draft.time;
     cal.textContent = `Add to Calendar (alert: ${alertWords(Number(draft.alert) || 0)})`;
@@ -905,7 +991,7 @@ function whenPanelNow(row, due) {
   const more = h('details', { class: 'when-more', id: 'when-more', open: !!ui.whenMoreOpen },
     h('summary', { text: 'More options' }),
     h('label', { for: 'todo-show', text: 'Put it on my To-do list' }), show,
-    h('p', { class: 'muted small', text: 'Until then a dated to-do waits in Coming up.' }),
+    h('p', { class: 'muted small', text: 'With 2 days or more, from that day it shows under Today as “Prepare today”, still with its own date.' }),
     h('div', { class: 'row-actions' }, share,
       due ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remind-clear', text: 'Remove date', onclick: () => clearReminder(row) }) : null));
   more.addEventListener('toggle', () => { ui.whenMoreOpen = more.open; });
@@ -1002,6 +1088,12 @@ function readWhen() {
 
 const whereNow = row => {
   const today = todayKey();
+  if (!CLASSIC) {
+    // Codex demo 3 (m4.11): the receipt names the section it is really in, as the list shows it.
+    const k = taskSectionOf(row, today);
+    const lead = row.due && !validateDue(row.due).length && Number.isInteger(row.showDays) && row.showDays >= 2 && !preparing(row, today) && row.due.date > today ? showDate(row) : null;
+    return ` It’s under ${preparing(row, today) ? 'Today, as “Prepare today”' : taskSectionName(k)} in Tasks.` + (lead ? ` From ${dateLabel(lead, state.zone)} it shows under Today as “Prepare today”.` : '');
+  }
   if (todoReady(row, today)) return '';
   const d = showDate(row);
   return ` It waits in Coming up and shows in To-dos ${d === addDays(today, 1) ? 'tomorrow' : 'on ' + dateLabel(d, state.zone)}.`;
@@ -1141,7 +1233,10 @@ async function tomorrow(row) {
   const res = await guarded(row.id, () => store.moveTomorrow(row.id));
   if (!res) return;
   const dateMoved = res.row.due && (!row.due || row.due.date !== res.row.due.date);
-  const text = `${row.name} moved to tomorrow.` + (dateMoved ? ' Its date is now tomorrow too.' + (res.row.due.time ? ' A Calendar reminder you added stays where it was.' : '') : '');
+  // Codex demo 3 (m4.11): the receipt names the new date; an undated task now gets tomorrow's date too.
+  const text = CLASSIC ? `${row.name} moved to tomorrow.` + (dateMoved ? ' Its date is now tomorrow too.' + (res.row.due.time ? ' A Calendar reminder you added stays where it was.' : '') : '')
+    : dateMoved ? `${row.name} moved to tomorrow, ${dateLabel(res.move.to, state.zone)}. It will be under Today then.` + (row.due && res.row.due.time ? ' A Calendar reminder you added stays where it was.' : '')
+    : `${row.name} is out of the list until tomorrow. It stays due ${dateLabel(res.row.due.date, state.zone)}.`;
   ui.moved = { rowId: row.id, moveId: res.move.id, text };
   ui.todoMore = null; ui.remindFor = null; ui.remindDraft = null; ui.rowMsg[row.id] = null; ui.notice = '';
   announce(text);
@@ -1219,7 +1314,7 @@ async function addIncoming() {
   catch { ui.notice = store.closed ? 'A newer version is ready. Reloading…' : 'Not saved. Try again.'; render(); return; }
   ui.view = 'focus'; ui.pane = 'tasks';
   await reload();
-  ui.notice = `Added: ${row.name}.` + (todoReady(row, todayKey()) ? '' : ' It’s in Coming up.');
+  ui.notice = `Added: ${row.name}.` + (CLASSIC ? (todoReady(row, todayKey()) ? '' : ' It’s in Coming up.') : whereNow(row));
   announce(ui.notice);
   render();
 }
@@ -1274,8 +1369,27 @@ async function addTodo(e) {
   finally { addingTodo = false; }
   input.value = '';
   ui.notice = '';
+  // Codex demo 3 (m4.11): the new task's date choices sit right by the add box, so it needn't be found again.
+  if (!CLASSIC) ui.justAdded = row.id;
   announce(`Added to your to-dos: ${row.name}.`);
   await reload();
+}
+
+/** Codex demo 3 (m4.11): "Added: X · Set date · Tonight · Tomorrow", under the add box, for the task just added. */
+function renderJustAdded() {
+  let el = $('todo-added');
+  const row = ui.justAdded && rowById(ui.justAdded);
+  const st = row && stateOf(row.id);
+  if (CLASSIC || !row || row.archived || !st || st.reached || ui.remindFor === row.id) { if (el) el.remove(); if (!row || row.archived || (st && st.reached)) ui.justAdded = null; return; }
+  if (!el) { el = h('div', { class: 'todo-added', id: 'todo-added', role: 'group', 'aria-label': `Date for ${row.name}` }); $('todo-add').after(el); }
+  const done = () => { ui.justAdded = null; };
+  el.replaceChildren(
+    h('span', { class: 'todo-added-name', text: `Added: ${row.name}` + (row.due && !validateDue(row.due).length ? ` · ${whenText(row, todayKey(), state.zone)}` : '') }),
+    h('span', { class: 'todo-added-actions' },
+      h('button', { class: 'link-btn', type: 'button', 'data-action': 'added-date', text: 'Set date', onclick: () => { done(); ui.todoMore = null; ui.remindDraft = null; ui.remindFor = row.id; render(); document.querySelector(`[data-todo="${row.id}"]`)?.scrollIntoView({ block: 'center' }); } }),
+      tonightAt() ? h('button', { class: 'link-btn', type: 'button', 'data-action': 'added-tonight', text: 'Tonight', onclick: () => { done(); tonight(row); } }) : null,
+      h('button', { class: 'link-btn', type: 'button', 'data-action': 'added-tomorrow', text: 'Tomorrow', onclick: () => { done(); tomorrow(row); } }),
+      h('button', { class: 'link-btn', type: 'button', 'data-action': 'added-close', 'aria-label': 'Close', text: '✕', onclick: () => { done(); render(); } })));
 }
 
 const BEADS_STAY = gw('Your beads and history stay. Only this list gets shorter.');
@@ -1482,18 +1596,20 @@ function renderPacks() {
       const set = () => { v.dates[it.name] = date.value; if (date.value && !CLASSIC) v.ticked.add(k); };
       // The Add button counts this to-do once it has a date, so the sheet is redrawn when one is picked.
       date.addEventListener('input', set); date.addEventListener('change', () => { set(); renderPacks(); });
-      item.append(h('div', { class: 'pack-date', 'data-off': on ? null : 'true' }, h('label', { for: id, text: !it.needDate ? 'Next date (optional)' : v.dates[it.name] ? 'Next date' : on ? 'Next date: pick one to add this' : 'Next date' }), date));
+      item.append(h('div', { class: 'pack-date', 'data-off': on ? null : 'true' }, h('label', { for: id, text: !it.needDate ? 'Next date (optional)' : CLASSIC ? (v.dates[it.name] ? 'Next date' : on ? 'Next date: pick one to add this' : 'Next date')
+        : `Next date, or none for “${bookName(it.name)}”` }), date));   // the same words ticked or not, so nothing moves
     }
     kids.push(item);
   }
-  if (kinds.has('todo')) kids.push(h('p', { class: 'muted small', text: 'With a date, a to-do waits in Coming up. Without one, it goes straight into To-dos.' }));
+  if (kinds.has('todo')) kids.push(h('p', { class: 'muted small', text: CLASSIC ? 'With a date, a to-do waits in Coming up. Without one, it goes straight into To-dos.'
+    : 'With a date, it goes under that date in Tasks and comes back after you mark it done. Without one, a visit is added as “Book …” under Anytime: give it its date once it’s booked.' }));
   body.replaceChildren(...kids);
   const words = planWords(sel);
   $('packs-add').hidden = false;
   $('packs-add').disabled = !words;
   // One thing to add is named on the button ("Add Oil change").
   const only = !CLASSIC && sel.rows.length + sel.todos.length + sel.routines.length === 1 ? (sel.rows[0] || sel.todos[0] || sel.routines[0]).name : null;
-  $('packs-add').textContent = only ? `Add ${only}` : words ? `Add ${words}` : !CLASSIC && v.pack.items.some(it => it.needDate) ? 'Pick a date to add one' : 'Nothing to add';
+  $('packs-add').textContent = only ? `Add ${only}` : words ? `Add ${words}` : !CLASSIC && v.pack.items.some(it => it.needDate) ? 'Tick one to add it' : 'Nothing to add';
 }
 
 // ---------- "Add one appointment": a name, a date, an optional time and an explicit repeat ----------
@@ -1676,6 +1792,7 @@ function go(view, pane) {
  * Worked out once a visit, at the first look. The greeting comes before any log is needed; the
  * recap shows on the first open of a new week, when last week had any effort, and only kind words.
  */
+const HELLO_KEY = DB_NAME + '-hello-ok';
 function prepareHello() {
   if (CLASSIC || ui.helloReady || !state.kv.setupDone) return;
   ui.helloReady = true;
@@ -1686,7 +1803,9 @@ function prepareHello() {
   if (!state.rows.some(r => !r.archived && !r.todo)) return;
   const hello = {};
   const gap = daysSinceLastLog(state.events, today, state.zone);
-  if (isWelcomeBack(gap)) {
+  let okToday = false;
+  try { okToday = localStorage.getItem(HELLO_KEY) === today; } catch { /* no storage */ }
+  if (isWelcomeBack(gap) && !okToday) {
     hello.greet = `Welcome back! It’s been ${gap} days. Pick one small thing to start`
       + (fun('welcome') ? gw('; your first log today adds a bonus bead to your jar.') : '.');
   }
@@ -1739,7 +1858,10 @@ function renderHello(show) {
       h('p', { class: 'hello-title', text: `Last week (from ${dateLabel(v.recap.week, state.zone)})` }),
       h('ul', { class: 'hello-lines' }, v.recap.lines.map(t => h('li', { text: t }))),
       h('p', { class: 'hello-kind', text: v.recap.kind })) : null,
-    h('div', { class: 'row-actions' }, h('button', { class: 'btn btn-light', type: 'button', id: 'hello-ok', text: 'OK', onclick: () => { ui.hello = null; render(); } })),
+    h('div', { class: 'row-actions' }, h('button', { class: 'btn btn-light', type: 'button', id: 'hello-ok', text: 'OK', onclick: () => {
+      // Codex demo 3 (m4.11): OK on "Welcome back" holds for the rest of the day (this device), so it isn't said again.
+      if (v.greet) try { localStorage.setItem(HELLO_KEY, todayKey()); } catch { /* private mode: shown again next open */ }
+      ui.hello = null; render(); } })),
   ].filter(Boolean));
 }
 
@@ -1762,6 +1884,7 @@ function renderNav(showSetup) {
   $('f-bar').hidden = true;
   $('f-controls').hidden = true;
   $('totals-pointer').hidden = showSetup || ui.view !== 'review';
+  if (!CLASSIC) $('totals-pointer').textContent = ui.reviewWeek ? `Totals for the week of ${dateLabel(ui.reviewWeek, state.zone).replace(/^\w+, /, '')} ›` : 'This week’s totals ›';
   $('habits-switch').classList.add('edit-switch');
   // PM (m4.10.2): "Edit habits" is a small text button beside "+ Add" in the header, so Today starts higher.
   const sw = $('habits-switch'), top = document.querySelector('header.top');
@@ -2080,10 +2203,13 @@ function sayInBar(on) {
 }
 
 const THREE_ON_TOP_FROM = 6;
+/** Codex demo 3 (m4.11): the picks are named by their real number: "Today’s three", "Today’s two", "Today’s pick". */
+const picksWord = n => (n >= 3 ? 'Today’s three' : n === 2 ? 'Today’s two' : 'Today’s pick');
 function renderThree() {
   const box = $('three');
   const th = rewards && rewards.three;
-  if (!fun('three') || !th || !th.ids.length || rowsOnBoard() < EXTRAS_FROM) { box.hidden = true; box.replaceChildren(); return; }
+  // Codex demo 3 (m4.11): no bonus challenge during a whole-board break.
+  if (!fun('three') || !th || !th.ids.length || rowsOnBoard() < EXTRAS_FROM || (!CLASSIC && breakOf())) { box.hidden = true; box.replaceChildren(); return; }
   const names = th.ids.map(id => rowById(id)).filter(Boolean);
   if (!names.length) { box.hidden = true; return; }
   box.hidden = false;
@@ -2096,7 +2222,7 @@ function renderThree() {
     const list = $('focus-list');
     if (box.nextElementSibling !== list) list.before(box);
     box.replaceChildren(h('p', { class: 'three-quiet', id: 'three-status' },
-      h('span', { class: 'three-label', text: th.complete ? 'Today’s three done · bonus gem earned ✓' : `Today’s three for a bonus gem (${th.done.length} of ${names.length}): ` }),
+      h('span', { class: 'three-label', text: th.complete ? `${picksWord(names.length)} done · bonus gem earned ✓` : `${picksWord(names.length)} for a bonus gem (${th.done.length} of ${names.length}): ` }),
       ...(th.complete ? [] : names.flatMap((r, i) => [i ? ' · ' : '', h('span', { class: 'pick-name' + (th.done.includes(r.id) ? ' done' : ''), 'data-pick': r.id, 'data-done': String(th.done.includes(r.id)), text: (th.done.includes(r.id) ? '✓ ' : '') + r.name })]))));
     return;
   }
@@ -2388,7 +2514,8 @@ function renderRewards() {
   const full = computeRewards(state, today, state.zone, weeks);
   if (fun('recap')) {
     box.append(h('div', { class: 'reward-block', id: 'recap-block' },
-      h('button', { class: 'btn', type: 'button', id: 'recap-share', text: 'Share this week’s recap', onclick: () => shareRecap(weeks, full) })));
+      // Codex demo 3 (m4.11): the label follows the week chosen below.
+      h('button', { class: 'btn', type: 'button', id: 'recap-share', text: CLASSIC || !ui.reviewWeek ? 'Share this week’s recap' : `Share the recap for the week of ${dateLabel(ui.reviewWeek, state.zone).replace(/^\w+, /, '')}`, onclick: () => shareRecap(weeks, full) })));
   }
   if (fun('jar')) {
     const shelf = h('div', { class: 'shelf', id: 'shelf' });
@@ -2686,7 +2813,10 @@ function renderReview() {
     // The week in short: what was done, never what was missed.
     const s = weekSummary(items);
     const weekEnd = addDays(week, 7);
-    const gems = gemsBetween(state, week, weekEnd) + (rewards.bonusDates || []).filter(d => d >= week && d < weekEnd).length;
+    // Codex demo 3 (m4.11): a week's gems are the whole gems reached by its end minus those reached by its start,
+    // so part-gems (a glass of water worth a third) are counted in the week they make whole, and the weeks add up to the lifetime total.
+    const gems = (CLASSIC ? gemsBetween(state, week, weekEnd) : gemsBetween(state, '0000-01-01', weekEnd) - gemsBetween(state, '0000-01-01', week))
+      + (rewards.bonusDates || []).filter(d => d >= week && d < weekEnd).length;
     const tile = (n, one, many, key) => h('div', { class: 'ws-tile', 'data-stat': key, 'data-value': String(n) }, h('strong', { text: String(n) }), h('span', { text: n === 1 ? one : many }));
     list.append(h('section', { class: 'week-summary', id: 'week-summary', 'aria-label': week === thisWeek ? 'This week in short' : 'That week in short' },
       h('div', { class: 'ws-tiles' },
@@ -3129,7 +3259,8 @@ async function logAmount(st, amount, itemId) {
       const due = dueInstant(row, state.zone);
       notes.push(`Done: ${row.name}.` + (fun('jar') ? gw(' Its bead is in your jar.') : '')
         + (due !== null && due > now() && !(row.repeat && !CLASSIC) ? ' If you added its reminder to Calendar, delete it there.' : '')
-        + (result.next ? ` The next one is in Coming up for ${dateLabel(result.next.due.date, state.zone)}.` : ''));
+        + (result.next ? (CLASSIC ? ` The next one is in Coming up for ${dateLabel(result.next.due.date, state.zone)}.`
+          : ` The next one is due ${dateLabel(result.next.due.date, state.zone)}, under ${taskSectionName(taskSectionOf(result.next, todayKey()))}.`) : ''));
       ui.todoMore = null; ui.remindFor = null; ui.remindDraft = null; ui.moved = null;
     } else if (goalNow) {
       notes.push(`Goal reached: ${row.name}!`);
@@ -3154,7 +3285,7 @@ async function logAmount(st, amount, itemId) {
       firsts = newBadges.map(b => b.key);
       badgeNow = newBadges.length ? newBadges[newBadges.length - 1] : null;
       jarNow = fun('jar') && rewards.jars > before.rewards.jars;
-      if (fun('three') && rewards.three.complete && !before.rewards.three.complete) { notes.push(bonusNote(rewards.three.ids.length)); short.push([5, 'Today’s three done: bonus gem!']); }
+      if (fun('three') && rewards.three.complete && !before.rewards.three.complete) { notes.push(bonusNote(rewards.three.ids.length)); short.push([5, CLASSIC ? 'Today’s three done: bonus gem!' : `${picksWord(rewards.three.ids.length)} done: bonus gem!`]); }
       if (jarNow) { notes.push(gw(`Your bead jar is full! It moved to the ${isTide() ? 'beach' : 'shelf'} and a new jar started.`)); short.push([2, 'Jar full! A new jar started.']); }
       // A finished picture: said in the message, and shown large a moment later (when celebrations are on).
       const doneBefore = picProgress(before.rewards.beads).finished, doneNow = picProgress(rewards.beads).finished;
@@ -3162,7 +3293,11 @@ async function logAmount(st, amount, itemId) {
         notes.push(`Picture finished: ${picFor(doneNow - 1).name}!`);
         short.push([1, `Picture finished: ${picFor(doneNow - 1).name}!`]);
         pictureNow = true;
-        if (loud()) {
+        // Codex demo 3 (m4.11): in the middle of a routine or a checklist the big picture waits until it ends;
+        // meanwhile a small "Picture finished · View" line offers it.
+        const midway = !CLASSIC && (!!ui.routineRun || !!(after && after.items && after.nextItem && !after.reached));
+        if (midway) ui.pictureQueued = { slot: doneNow - 1, rowId: row.id };
+        else if (loud()) {
           setTimeout(() => { if (!document.querySelector('dialog[open]')) openPicture({ slot: doneNow - 1, fresh: true }); }, 900);
           // Pre-wife audit: the picture card is this tap's moment. A big first that came with it
           // (the first full jar) waits in momentsDue and shows on the next visit.
@@ -3839,6 +3974,19 @@ function rowForm(values, prefix) {
     preview.textContent = problems.length ? problems.join(' ') : explainRule(r);
     preview.classList.toggle('error', problems.length > 0);
   };
+  if (!CLASSIC) {
+    // Codex demo 3 (m4.11): the numbers follow the kind. Choosing Workouts from a plain once-a-day goal
+    // offers sets and reps; leaving Workouts with reps goes back to once; a daily "separate days" goal is one day.
+    let wasCategory = category.value;
+    category.addEventListener('change', () => {
+      const now = category.value;
+      if (now === 'Workouts' && wasCategory !== 'Workouts' && unit.value === 'times' && perBead.value === '1') { beads.value = '3'; perBead.value = '10'; unit.value = 'reps'; }
+      else if (now !== 'Workouts' && wasCategory === 'Workouts' && (unit.value === 'reps')) { beads.value = '1'; perBead.value = '1'; unit.value = 'times'; }
+      wasCategory = now;
+    });
+    const oneDay = () => { if (counting.value === 'distinct-day' && period.value === 'day' && Number(beads.value) > 1) beads.value = '1'; };
+    period.addEventListener('change', oneDay); counting.addEventListener('change', oneDay);
+  }
   for (const el of [kind, category, period, counting, beads, perBead, unit]) { el.addEventListener('input', update); el.addEventListener('change', update); }
   update();
   return wrap;
@@ -3904,7 +4052,9 @@ function openEditor(row, starter) {
     const latest = pendingRevision(row, t) || revisionAt(row, t);
     values = { ...row, rule: latest.rule };
   } else {
-    values = starter || { name: '', category: 'Workouts', subgroup: 'Upper body', rule: { beads: 10, perBead: 5, unit: 'reps', period: 'day', counting: 'any' } };
+    // Codex demo 3 (m4.11): a habit of one's own starts as once a day (name and time of day); reps and sets only for a workout.
+    values = starter || (CLASSIC ? { name: '', category: 'Workouts', subgroup: 'Upper body', rule: { beads: 10, perBead: 5, unit: 'reps', period: 'day', counting: 'any' } }
+      : { name: '', category: 'Habits', subgroup: null, rule: { beads: 1, perBead: 1, unit: 'times', period: 'day', counting: 'any' } });
   }
   $('editor-title').textContent = row ? `Edit ${row.name}` : hw('New row');
   $('editor-save').textContent = row ? 'Save' : hw('Add row');
@@ -4154,7 +4304,8 @@ function openHistory(row) {
   if (row.todo) {
     // A to-do's own history: its repeat, and each time it was moved to tomorrow.
     const extra = [];
-    if (repeatText(row.repeat)) extra.push(h('p', { class: 'muted small', 'data-repeat': '', text: repeatText(row.repeat) + '.' }));
+    const rl = CLASSIC ? repeatText(row.repeat) : repeatLine(row, zone);
+    if (rl) extra.push(h('p', { class: 'muted small', 'data-repeat': '', text: rl + '.' }));
     if (row.spawnedBy) extra.push(h('p', { class: 'muted small', 'data-spawned': '', text: 'Scheduled when the one before it was finished.' }));
     for (const m of [...(Array.isArray(row.moves) ? row.moves : [])].reverse()) {
       extra.push(h('div', { class: 'history-item' + (m.undone ? ' undone' : ''), 'data-move': m.id },

@@ -683,3 +683,15 @@ header.top #habits-switch .seg-btn[hidden] { display: none; }
 /* PM (m4.10.2): a task's due line is plain text in the card's colour, not an underlined link; the whole line still opens the date panel. */
 button.todo-due.link-btn { display: block; width: 100%; min-height: 44px; padding: 0; text-align: left; text-decoration: none; color: var(--muted); font-weight: 400; }
 :root[data-look] button.todo-due.link-btn, :root[data-look][data-skin="tide"] button.todo-due.link-btn, :root[data-look][data-skin="tide"][data-mode="light"] button.todo-due.link-btn { color: var(--muted); text-decoration: none; font-weight: 400; }
+/* Codex demo 3 (m4.11) */
+.task-jumps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 8px; }
+.task-jumps .jump-chip { min-height: 44px; font-weight: 700; }
+.task-next { margin: 0; flex-basis: 100%; font-weight: 600; }
+.todo-prepare { margin: 0 0 2px; font-size: .8rem; font-weight: 700; letter-spacing: .02em; color: var(--accent); }
+.todo-card[data-passed="true"] .todo-due { font-style: italic; }
+.todo-added { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 6px 0 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 12px; }
+.todo-added-name { font-weight: 600; overflow-wrap: anywhere; }
+.todo-added-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.todo-added .link-btn, .picture-queued .link-btn { min-height: 44px; }
+.picture-queued { display: flex; align-items: center; gap: 4px; margin: 4px 0 8px; }
+@media (min-width: 900px) { #todos .todo-card, #todo-tools, .todo-added, #todo-add { max-width: 760px; } }

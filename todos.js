@@ -78,6 +78,25 @@ export function repeatText(r) {
   if (!r || validateRepeat(r).length) return '';
   return `Again ${r.every} ${UNIT_WORDS[r.unit][r.every === 1 ? 0 : 1]} after it’s done`;
 }
+const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/**
+ * Codex demo 3 (m4.11): the repeat line on a task card. Months and years always count from the
+ * task's own date (bills), so the line says which day and the next date: "Again on the 2nd of each
+ * month · after this one: Jan 2". Days and weeks keep their words, as does a task with no date.
+ */
+export function repeatLine(row, zone) {
+  const r = row && row.repeat;
+  if (!r || validateRepeat(r).length) return '';
+  if (!MONTH_UNITS[r.unit] || !hasDue(row)) return repeatText(r);
+  const base = isDateKey(row.repeatBase) ? row.repeatBase : row.due.date;
+  const day = Number.isInteger(r.day) ? r.day : Number(base.slice(8, 10));
+  const next = repeatFrom(base, { ...r, day });
+  const on = r.unit === 'years'
+    ? `Again on ${MONTH_NAMES[Number(base.slice(5, 7)) - 1]} ${day} ${r.every === 1 ? 'each year' : `every ${r.every} years`}`
+    : `Again on the ${ordinal(day)} ${r.every === 1 ? 'of each month' : `every ${r.every} months`}`;
+  return `${on} · after this one: ${dateLabel(next, zone)}`;
+}
 /** "every 6 months", "every week": the plain words for a repeat. */
 export function everyText(r) {
   if (!r || validateRepeat(r).length) return '';
@@ -159,6 +178,8 @@ export function moveToTomorrow(row, today, at, moveId) {
   const next = { ...row, showFrom: to, moves: [...(Array.isArray(row.moves) ? row.moves : []), move].slice(-MAX_MOVES) };
   // A date that is today or already past moves with it; a later date stays where it is.
   if (due && due.date < to) next.due = { ...due, date: to, seq: (due.seq || 0) + 1 };
+  // Codex demo 3 (m4.11): an undated task gets tomorrow's date, so it is in Today tomorrow (not back in Anytime).
+  if (!due) { next.due = { date: to, time: null }; move.gaveDate = true; }
   return { row: next, move };
 }
 /** Takes back the latest "Tomorrow" if it is the one named and still in place; null otherwise. */
@@ -169,6 +190,7 @@ export function undoMove(row, moveId) {
   const next = { ...row, moves: [...moves.slice(0, -1), { ...last, undone: true }] };
   if (last.fromShow) next.showFrom = last.fromShow; else delete next.showFrom;
   if (last.fromDue) next.due = { ...last.fromDue, seq: ((row.due && row.due.seq) || 0) + (row.due && row.due.date === last.fromDue.date ? 0 : 1) };
+  else if (last.gaveDate && row.due && row.due.date === last.to) delete next.due;   // undated again
   return next;
 }
 

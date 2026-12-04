@@ -3,7 +3,9 @@
 // what the user ticks is saved as the same rows, routines and to-dos they could make by hand,
 // and everything stays editable afterwards. Targets are modest starting points, not advice.
 import { normalizeRule, goalOf, unitWord, PERIODS, validateRule, validateRowMeta, MAX_TODO_TITLE, undoneIds, checklistRule, isChecklist } from './model.js';
-import { hw } from './words.js';
+import { hw, CLASSIC } from './words.js';
+/** "Oil change" → "Book oil change": the to-do for a visit whose date isn't known yet. */
+export const bookName = name => `Book ${name.charAt(0).toLowerCase()}${name.slice(1)}`;
 import { validateRepeat, repeatText } from './todos.js';
 
 const rule = (beads, perBead, unit, period = 'day', counting = 'any') => ({ beads, perBead, unit, period, counting });
@@ -219,7 +221,11 @@ export function packSelection(pack, level, ticked, dates, have, builds = {}) {
     rows: pack.items.filter(it => it.kind === 'row' && want(it)).map(it => ({ name: it.name, category: it.category, subgroup: it.subgroup || null, rule: itemRule(it, level), ...(it.when ? { when: it.when } : {}), ...plan(it) })),
     // A visit (dentist, haircut) is added once its next date is picked: without one it would sit in
     // today's list and look due now. Home jobs may stay undated.
-    todos: pack.items.filter(it => it.kind === 'todo' && want(it) && (!it.needDate || (dates && dates[it.name]))).map(it => ({ name: it.name, repeat: { ...it.repeat }, due: dates && dates[it.name] ? { date: dates[it.name], time: null } : null })),
+    // Codex demo 3 (m4.11): a visit ticked without a date is added as a one-off "Book …" task with no date
+    // (under Anytime); once it is booked, its date goes on that task.
+    todos: pack.items.filter(it => it.kind === 'todo' && want(it) && (!it.needDate || (dates && dates[it.name]) || !CLASSIC)).map(it => (it.needDate && !(dates && dates[it.name])
+      ? { name: bookName(it.name), due: null }
+      : { name: it.name, repeat: { ...it.repeat }, due: dates && dates[it.name] ? { date: dates[it.name], time: null } : null })),
     routines: pack.items.filter(it => it.kind === 'routine' && want(it)).map(it => ({ name: it.name, rowNames: [...it.rowNames] })),
   };
 }

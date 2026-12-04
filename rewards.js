@@ -132,12 +132,12 @@ export function welcomeBonusDates(dates) {
 }
 
 /** Today's three for a date: stored picks, or new suggestions from Ready now (quick wins first). */
-export function suggestThree(states) {
+export function suggestThree(states, n = 3) {
   const ready = states.filter(s => s.ready && !s.row.archived && !s.row.todo);
   const order = new Map(boardOrder(states.map(s => s.row)).map((r, i) => [r.id, i]));
   return ready
     .sort((a, b) => (b.row.pinned ? 1 : 0) - (a.row.pinned ? 1 : 0) || a.beadsLeft - b.beadsLeft || order.get(a.row.id) - order.get(b.row.id))
-    .slice(0, 3).map(s => s.row.id);
+    .slice(0, n).map(s => s.row.id);
 }
 
 export function threeStatus(picks, date, live) {

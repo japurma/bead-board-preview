@@ -181,6 +181,16 @@ class Store {
     return picks;
   }
 
+  /** Codex demo 3 (m4.11): swaps one date's picks, only if they are still the ones the caller saw. */
+  async replacePicks(date, from, ids) {
+    const t = this.db.transaction('kv', 'readwrite');
+    const kv = t.objectStore('kv');
+    const picks = (await req(kv.get('picks'))) || {};
+    if (JSON.stringify(picks[date] || null) === JSON.stringify(from)) { picks[date] = ids; kv.put(picks, 'picks'); }
+    await finished(t);
+    return picks;
+  }
+
   async setKv(key, value) {
     const t = this.db.transaction('kv', 'readwrite');
     t.objectStore('kv').put(value, key);
