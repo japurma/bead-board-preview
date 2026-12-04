@@ -79,7 +79,6 @@
       <div id="done-box"></div>
       <div id="todo-removed"></div>
     </section>
-    <div id="quick" class="quick" hidden></div>
     <div id="routine-panel" hidden></div>
     <div class="row-actions" id="routines-bar" hidden><button id="open-routines" class="btn btn-light" type="button">Routines</button></div>
     <div id="f-bar" class="f-bar" hidden><button id="f-toggle" class="chip" type="button" aria-expanded="false" aria-controls="f-controls">Filter</button><span id="f-active" class="f-active"></span></div>
@@ -252,7 +251,7 @@
 </dialog>
 
 <dialog id="settings" aria-labelledby="settings-title">
-  <h2 id="settings-title">Settings and backup</h2>
+  <h2 id="settings-title" tabindex="-1" autofocus>Settings and backup</h2>
   <section id="break-box" hidden></section>
   <h3>Feedback</h3>
   <label class="check"><input type="checkbox" id="set-sound"> Play a short sound when I log</label>

@@ -194,7 +194,7 @@
 :root[data-look="cozy"] .todo-card { border-left-width: 1px; border-radius: 18px; padding: 8px 10px; margin: 0 0 8px; }
 :root[data-look="cozy"] .todo-card .row-name { font-size: 1.05rem; font-family: inherit; font-weight: 700; }
 :root[data-look="cozy"] .todo-due { font-size: .82rem; }
-:root[data-look="cozy"] .todos h2, :root[data-look="cozy"] .quick h2, :root[data-look="cozy"] .three h2 { font-size: 1.12rem; margin: 6px 4px 8px; }
+:root[data-look="cozy"] .todos h2, :root[data-look="cozy"] .three h2 { font-size: 1.12rem; margin: 6px 4px 8px; }
 :root[data-look="cozy"] .todo-add { margin: 0 0 10px; }
 
 /* ---------- review ---------- */
@@ -274,7 +274,6 @@
 #focus #done-today { order: 5; }
 #focus #coming { order: 7; }
 #focus #done-box { order: 8; }
-#focus #quick { order: 9; }
 #focus #routines-bar { order: 10; }
 #focus #three { order: 11; }
 /* Today's three on top (m4.8 for long boards, Tidepool audit fix 5 always): just above the habit cards. */

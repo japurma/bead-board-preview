@@ -21,7 +21,7 @@ import {
 } from './todos.js';
 import { STARTERS, FIRST_STARTER } from './templates.js';
 import { makeBackup, readBackup, backupFileName } from './backup.js';
-import { mostUsed, setsToday, bestDay, chartSeries, routineProgress, MAX_NOTE } from './extras.js';
+import { setsToday, bestDay, chartSeries, routineProgress, MAX_NOTE } from './extras.js';
 import {
   FUN_FEATURES, funOn, computeRewards, gemsBetween, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff, pictureProgress, pictureIndex, pictureWalk,
 } from './rewards.js';
@@ -30,7 +30,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.10-2026-12-03.2';
+export const APP_VERSION = 'm4.10-2026-12-04.3';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -384,7 +384,6 @@ function renderHabitSections() {
 function renderFocus() {
   if (!CLASSIC) {
     renderTodos();
-    renderQuick();
     renderRoutinePanel();
     renderThree();
     renderHabitSections();
@@ -399,7 +398,6 @@ function renderFocus() {
   $('f-sort').value = o.sort;
   renderFilterBar();
   renderTodos();
-  renderQuick();
   renderRoutinePanel();
   renderThree();
   let list = focusList(states, o);
@@ -1600,7 +1598,7 @@ async function loadSample() {
   render();
 }
 
-// ---------- M3.6: look, quick log, routines ----------
+// ---------- M3.6: look and routines (Quick log removed in m4.10.3) ----------
 // The look. "Cozy" is the app's main look (an evening room in dark mode, soft lilac in light
 // mode); the earlier board looks stay selectable. `data-mode` is the light or dark actually
 // in use, worked out here once so the styles don't have to repeat every rule three times.
@@ -1621,7 +1619,11 @@ async function switchLookOnce() {
   // Once for Gemlet's look, and once more for Tidepool: each board is switched one time, with a note.
   if (s[LOOK_SWITCH] && s[TIDE_SWITCH]) return;
   const hadBoard = state.rows.length > 0 || !!state.kv.setupDone;
-  try { await store.setKv('settings', { ...s, look: 'tide', [LOOK_SWITCH]: s[LOOK_SWITCH] || 1, [TIDE_SWITCH]: 1 }); } catch { return; }   // tried again next time
+  // John, 2026-12-04: a brand-new board (first open ever: no rows, no setup, never switched, no colour chosen)
+  // starts in Dark (dusk on Tidepool). Settings › Colors still offers Light and Match this phone.
+  // A board that already exists keeps whatever it had, including "Match this phone".
+  const fresh = !hadBoard && !s[LOOK_SWITCH] && !s[TIDE_SWITCH] && s.theme === undefined;
+  try { await store.setKv('settings', { ...s, look: 'tide', [LOOK_SWITCH]: s[LOOK_SWITCH] || 1, [TIDE_SWITCH]: 1, ...(fresh ? { theme: 'dark' } : {}) }); } catch { return; }   // tried again next time
   // One message per open (PM, 2026-12-03): with the look note, the hello card (welcome back, Monday recap) waits for the next open.
   // The recap is marked seen only when it is shown, so it still shows once.
   if (hadBoard) { ui.notice = 'You’re on the new Tidepool look. You can change it in Settings.'; ui.helloReady = true; ui.hello = null; }
@@ -1866,18 +1868,6 @@ function renderHead(showSetup) {
 // Extras that only earn their space once a board has a few rows.
 const EXTRAS_FROM = 3;
 const rowsOnBoard = () => state.rows.filter(r => !r.archived && !r.todo).length;
-
-function renderQuick() {
-  const box = $('quick');
-  const ids = fun('quick') && rowsOnBoard() >= EXTRAS_FROM ? mostUsed(state.rows, state.events, localDate(now(), state.zone)) : [];
-  if (!ids.length) { box.hidden = true; box.replaceChildren(); return; }
-  box.hidden = false;
-  box.replaceChildren(h('h2', { text: 'Quick log' }), ...ids.map(id => {
-    const st = stateOf(id);
-    const label = !st.ready ? `${st.row.name} ✓` : st.items ? `${st.row.name}: ${st.nextItem.name}` : `${st.row.name} ${presetLabel(st.preset, st.rule.unit)}`;
-    return h('button', { class: 'btn btn-light', type: 'button', 'data-quick': id, disabled: !st.ready, text: label, onclick: () => logAmount(st, st.preset) });
-  }));
-}
 
 function renderRoutinePanel() {
   // The Routines button shows once there is a routine, or enough rows to make one worth it.
@@ -3108,7 +3098,7 @@ async function logAmount(st, amount, itemId) {
   ui.rowMsg[row.id] = null;
   ui.notice = '';
   // A checklist row logs one named item: the one tapped, or the next open one in order
-  // (the main button, Quick log and routines).
+  // (the main button and routines).
   const item = st.items ? (itemId || (st.nextItem && st.nextItem.id)) : undefined;
   const itemLabel = st.items ? (st.items.find(i => i.id === item) || {}).name : null;
   const result = await guarded(row.id, () => store.commitLog({ actionId: newId(), rowId: row.id, revision: st.rev.revision, periodKey: st.period.key, amount, item }));
@@ -3343,6 +3333,11 @@ function openSettings() {
   $('zone-msg').textContent = '';
   $('settings-zone').textContent = `Weeks start Monday. ${APP_VERSION}.`;
   $('settings').showModal();
+  // John, 2026-12-04: opening Settings must not open the calendar. A dialog focuses its first field,
+  // here the "Back on" date, and an iPhone pops the date picker for a focused date field. The title
+  // takes the focus instead (also marked autofocus in the page), and Settings opens at its top.
+  $('settings-title').focus({ preventScroll: true });
+  $('settings').scrollTop = 0;
 }
 
 /**
@@ -4373,19 +4368,13 @@ async function main() {
     await reload();
   };
   for (const id of ['set-theme', 'set-look', 'set-rest', 'set-rest-sec']) $(id).addEventListener('change', saveLook);
-  // Home Screen shortcuts: ?view=review opens the review; ?quick=1 shows the quick-log strip.
+  // Home Screen shortcut: ?view=review opens the review. (?quick=1, from the removed Quick log, now just opens the app.)
   const params = new URLSearchParams(location.search);
   if (!CLASSIC) loadTab();
   if (params.get('view') === 'review') ui.view = 'review';
   wordPage();
   await reload();
   await switchLookOnce();
-  // The Quick log shortcut always opens where Quick log lives.
-  if (params.get('quick') === '1' && !CLASSIC && !(ui.view === 'focus' && ui.pane === 'habits')) { ui.view = 'focus'; ui.pane = 'habits'; render(); }
-  if (params.get('quick') === '1') {
-    const q = $('quick');
-    if (!q.hidden) { q.classList.add('flash'); q.scrollIntoView({ block: 'start' }); setTimeout(() => q.classList.remove('flash'), 3000); }
-  }
   // A task someone sent: ask before adding (never automatic).
   checkIncoming(location.hash, true);
   window.__bb = { store, reload, openPicture, state: () => state, states: () => states, rewards: () => rewards, ui, version: APP_VERSION, channel: CHANNEL, db: DB_NAME };

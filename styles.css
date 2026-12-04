@@ -197,9 +197,7 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 :root[data-theme="dark"][data-beads="summer"] { --bead-color: #f5c542; }
 :root[data-theme="dark"][data-beads="autumn"] { --bead-color: #f0955a; }
 /* ---------- M3.6 extras ---------- */
-.quick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 8px; }
-.quick h2 { font-size: 1rem; margin: 0; width: 100%; }
-.quick.flash { outline: 3px solid #e0a100; outline-offset: 3px; border-radius: 10px; }
+#settings-title:focus { outline: none; }
 .rest-bar { position: fixed; left: 12px; right: 12px; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 5;
   display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--accent); color: var(--accent-ink);
   border-radius: 14px; padding: 8px 8px 8px 14px; font-weight: 700; }

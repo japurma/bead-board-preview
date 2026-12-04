@@ -3,7 +3,7 @@
 // changes a logged count or history. The only stored reward input is the daily "today's
 // three" picks (kv 'picks'), which is included in backups.
 import { normalizeRule, goalOf, gemWorth, undoneIds, rowWeekReview, weekStartOf, revisionAt, boardOrder } from './model.js';
-import { gw, hw, CLASSIC } from './words.js';
+import { gw, CLASSIC } from './words.js';
 import { addDays, localDate, daysBetween } from './calendar.js';
 
 export const JAR_SIZE = 50;
@@ -52,7 +52,6 @@ export const FUN_FEATURES = {
   three: 'Today’s three',
   welcome: 'Welcome-back bonus',
   recap: 'Weekly recap card',
-  quick: hw('Quick-log strip (most-used rows)'),
   bests: 'Personal bests',
   charts: 'Progress charts in History',
   routines: 'Routines',

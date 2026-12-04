@@ -1,6 +1,6 @@
 // Bead Board M3.6: nice-to-have helpers (pure). Like the rewards, everything here is worked
 // out from the saved logs; nothing changes a logged count.
-import { normalizeRule, undoneIds, boardOrder, revisionAt, gemWorth } from './model.js';
+import { normalizeRule, undoneIds, revisionAt, gemWorth } from './model.js';
 import { hw } from './words.js';
 import { addDays, localDate, windowDates } from './calendar.js';
 
@@ -8,18 +8,6 @@ export const MAX_NOTE = 140;
 
 const liveLogsOf = (events, rowId, undone) =>
   events.filter(e => (e.type === 'log' || e.type === 'extra') && (!rowId || e.rowId === rowId) && !undone.has(e.id));
-
-/** Most-used active rows over the last 30 board days (most logs first, ties in board order). */
-export function mostUsed(rows, events, today, n = 3) {
-  const undone = undoneIds(events);
-  const from = addDays(today, -29);
-  const counts = new Map();
-  for (const e of liveLogsOf(events, null, undone)) if (e.boardDate >= from) counts.set(e.rowId, (counts.get(e.rowId) || 0) + 1);
-  const order = boardOrder(rows);
-  return order.filter(r => !r.paused && counts.get(r.id))
-    .map((r, i) => ({ id: r.id, count: counts.get(r.id), i }))
-    .sort((a, b) => b.count - a.count || a.i - b.i).slice(0, n).map(x => x.id);
-}
 
 /** Sets logged today for a row (each log of a workout row is one set). */
 export function setsToday(events, rowId, today) {
