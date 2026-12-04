@@ -3,7 +3,7 @@
 // changes a logged count or history. The only stored reward input is the daily "today's
 // three" picks (kv 'picks'), which is included in backups.
 import { normalizeRule, goalOf, gemWorth, undoneIds, rowWeekReview, weekStartOf, revisionAt, boardOrder } from './model.js';
-import { gw, hw } from './words.js';
+import { gw, hw, CLASSIC } from './words.js';
 import { addDays, localDate, daysBetween } from './calendar.js';
 
 export const JAR_SIZE = 50;
@@ -240,14 +240,18 @@ export function computeRewards({ rows, events, kv }, today, zone, weeks = null) 
   const groups = new Map();
   for (const x of live) {
     const k = `${x.e.rowId}|${x.e.revision}|${x.e.periodKey || 'once:' + x.e.revision}`;
-    const g = groups.get(k) || { total: 0, rule: x.rule };
+    const g = groups.get(k) || { total: 0, rule: x.rule, todo: !!(x.row && x.row.todo) };
     g.total += x.e.amount;
     groups.set(k, g);
   }
+  // Deep demo fix 10 (PM, 2026-12-03): the habit badges (taps, goals, days) count habits only. A
+  // finished task still puts its gem in the jar, but it is not a "goal" and earns no habit badge.
   let goals = 0;
-  for (const g of groups.values()) if (g.total >= goalOf(g.rule)) goals++;
+  // The classic look keeps counting tasks as before.
+  for (const g of groups.values()) if (g.total >= goalOf(g.rule) && (CLASSIC || !g.todo)) goals++;
+  const habit = CLASSIC ? live : live.filter(x => !(x.row && x.row.todo));
   const metrics = {
-    logs: live.length, beads, goals, days: new Set(live.map(x => x.date)).size,
+    logs: habit.length, beads, goals, days: new Set(habit.map(x => x.date)).size,
     weeksOnTrack: weeks ? weeks.total : 0, welcomeBonus: welcome.length,
     // Build-up targets reached, counted on the plans themselves (a plan keeps its count when eased off).
     targets: rows.reduce((s, r) => s + (r.plan && Number.isInteger(r.plan.reachedCount) ? r.plan.reachedCount : 0), 0),

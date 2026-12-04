@@ -789,7 +789,9 @@ class Store {
    * One step by hand: 'down' (ease off) or 'up' (step up now). When this period already has
    * logs, the new goal starts with the next period, like any goal change; otherwise it starts now.
    */
-  async planNudge(rowId, dir) {
+  // Deep demo fix 5: `opts.step` moves by the habit's own tap size; `dir: 'to'` with `opts.to` is the
+  // one-tap lighter goal after a gap (below today's goal, never below 1).
+  async planNudge(rowId, dir, opts = {}) {
     const t = this.db.transaction(['rows', 'events', 'kv'], 'readwrite');
     const s = t.objectStore('rows');
     const row = await req(s.get(rowId));
@@ -803,7 +805,9 @@ class Store {
     const rule = normalizeRule(cur.rule);
     const goal = goalOf(rule);
     const plan = row.plan;
-    const to = dir === 'up' ? Math.min(plan.target, goal + plan.step) : Math.max(1, goal - plan.step);
+    const step = Number.isInteger(opts.step) && opts.step > 0 ? opts.step : plan.step;
+    const to = dir === 'to' ? (Number.isInteger(opts.to) && opts.to >= 1 && opts.to < goal ? opts.to : goal)
+      : dir === 'up' ? Math.min(plan.target, goal + step) : Math.max(1, goal - step);
     if (to === goal) return stop(fail('invalid', dir === 'up' ? 'The goal is already at the target.' : 'The goal can’t go lower.'));
     const period = periodAt(rule.period, now, zone, cur.revision);
     const events = await req(t.objectStore('events').index('rowId').getAll(rowId));

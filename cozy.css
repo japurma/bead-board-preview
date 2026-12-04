@@ -633,3 +633,41 @@
 .line-open .line-less { display: block; margin: 0 0 4px auto; min-height: 44px; }
 @media (max-width: 360px) { .row-line .beads-small { display: none; } }
 .row-line .line-title { min-width: 5.5em; }
+
+/* ---------- Deep demo fixes (m4.10): tasks ---------- */
+.todo-head { font-size: .95rem; margin: 12px 2px 6px; opacity: .85; }
+.todo-search input { width: 100%; margin: 4px 0 8px; }
+.catch-up { border: 1px solid var(--line, #c9c2b8); border-radius: 18px; padding: 10px 12px; margin: 4px 0 10px; background: var(--card, rgba(255,255,255,.6)); }
+.catch-up .catch-title { margin: 2px 0 4px; font-weight: 700; }
+.catch-up .catch-count { margin: 0; }
+.catch-up .row-actions { flex-wrap: wrap; }
+.catch-date input { width: 100%; max-width: 260px; }
+.did-you-go { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 2px 0 2px; font-size: .92rem; }
+.did-you-go span { font-weight: 700; }
+.cal-offer { margin: 6px 0 2px; }
+.cal-offer p { margin: 0 0 4px; }
+.when-more { margin: 10px 0 2px; }
+.when-more summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
+.when-now .when-actions { margin-top: 10px; }
+.rename-box input { width: 100%; margin: 4px 0 6px; }
+.show-more { display: block; margin: 4px 0 10px; }
+
+/* ---------- Deep demo fix 4 (m4.10): the small goal flash, never in the way ---------- */
+.mini-flash { position: fixed; z-index: 44; top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); margin: 0; padding: 6px 14px; border-radius: 999px;
+  background: rgba(20, 60, 64, .92); color: #f4fbf8; font-weight: 700; font-size: .95rem; box-shadow: 0 4px 14px rgba(0, 0, 0, .25); pointer-events: none; max-width: 86vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-flash[hidden] { display: none; }
+@media (prefers-reduced-motion: no-preference) { .mini-flash:not([hidden]) { animation: mini-in .25s ease-out; } }
+@keyframes mini-in { from { opacity: 0; transform: translate(-50%, -6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+/* ---------- John's calmer layout (m4.10): sections on Habits and Tasks, no header widgets ---------- */
+.habit-sec, .task-sec { margin: 0 0 6px; }
+.sec-toggle { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; }
+.sec-toggle .sec-name { font-weight: 800; }
+.sec-toggle .sec-count { margin-left: auto; opacity: .75; font-weight: 600; font-size: .92rem; }
+.sec-toggle .sec-chev { width: 1.2em; text-align: center; opacity: .8; }
+.sec-body { padding: 4px 0 6px; }
+#three.three-line { padding: 6px 2px; margin: 0 0 6px; border: 0; background: none; box-shadow: none; }
+.three-quiet { margin: 0; font-size: .92rem; opacity: .9; }
+.three-quiet .pick-name.done { font-weight: 700; }
+.edit-switch { justify-content: flex-end; }
+.edit-switch .seg-btn[hidden] { display: none; }

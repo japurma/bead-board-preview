@@ -32,10 +32,61 @@ export function icsFileName(title) {
 }
 
 /**
+ * The zone's clock changes in `year`, as yearly rules ("the 2nd Sunday of March at 2:00"), found by
+ * probing the zone's offset day by day. Empty for a zone with no daylight saving.
+ */
+export function zoneChanges(zone, year) {
+  const out = [];
+  let t = Date.UTC(year, 0, 1, 12), prev = offsetAt(t, zone);
+  for (let i = 1; i <= 366; i++) {
+    const t2 = Date.UTC(year, 0, 1 + i, 12), off = offsetAt(t2, zone);
+    if (off !== prev) {
+      // The exact minute it changes, between the two noons.
+      let lo = t, hi = t2;
+      while (hi - lo > 60000) { const mid = Math.floor((lo + hi) / 2 / 60000) * 60000; if (offsetAt(mid, zone) === prev) lo = mid; else hi = mid; }
+      const local = new Date(hi + prev * 60000); // the wall clock just before the change, in the old offset
+      const y = local.getUTCFullYear(), m = local.getUTCMonth() + 1, d = local.getUTCDate(), w = local.getUTCDay();
+      const last = d + 7 > new Date(Date.UTC(y, m, 0)).getUTCDate();
+      const by = `${last ? -1 : Math.ceil(d / 7)}${['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][w]}`;
+      out.push({ kind: off > prev ? 'DAYLIGHT' : 'STANDARD', from: prev, to: off,
+        start: `${pad(y, 4)}${pad(m)}${pad(d)}T${pad(local.getUTCHours())}${pad(local.getUTCMinutes())}00`,
+        rule: `RRULE:FREQ=YEARLY;BYMONTH=${m};BYDAY=${by}` });
+      prev = off;
+    }
+    t = t2;
+  }
+  return out.length === 2 ? out : [];
+}
+
+/**
+ * Deep demo fix 1: the repeat as a Calendar rule (RFC 5545 RRULE), so Calendar repeats the event and its
+ * alert by itself. Days and weeks repeat from the first date; months and years keep their day of the
+ * month (the task's own, or the date's), clamped to a shorter month's last day like the app does:
+ * the 31st becomes "the last of the 28th–31st", so February gets the 28th (or 29th), never a skip.
+ * Returns '' for no repeat (or a damaged one).
+ */
+export function rruleFor(repeat, date) {
+  if (!repeat || typeof repeat !== 'object' || !Number.isInteger(repeat.every) || repeat.every < 1) return '';
+  const freq = { days: 'DAILY', weeks: 'WEEKLY', months: 'MONTHLY', years: 'YEARLY' }[repeat.unit];
+  if (!freq || !/^\d{4}-\d{2}-\d{2}$/.test(String(date))) return '';
+  const parts = [`FREQ=${freq}`, `INTERVAL=${repeat.every}`];
+  if (freq === 'MONTHLY' || freq === 'YEARLY') {
+    const month = Number(date.slice(5, 7));
+    const day = Number.isInteger(repeat.day) && repeat.day >= 1 && repeat.day <= 31 ? repeat.day : Number(date.slice(8, 10));
+    if (freq === 'YEARLY') parts.push(`BYMONTH=${month}`);
+    // Only a day some months lack needs the clamp (29–31; for years, Feb 29 or a 31st).
+    if (day > 28) { const days = []; for (let d = 28; d <= day; d++) days.push(d); parts.push(`BYMONTHDAY=${days.join(',')}`, 'BYSETPOS=-1'); }
+    else parts.push(`BYMONTHDAY=${day}`);
+  }
+  return 'RRULE:' + parts.join(';');
+}
+
+/**
  * One event with one alert, at its start unless `alertMinutes` asks for earlier. Returns {text, start, wallDate, wallTime, offset}.
  * `sequence` goes up each time the same reminder is changed, so Calendar can tell a newer copy.
+ * A `repeat` ({every, unit, day?}) adds a repeat rule, so every later date has the same alert.
  */
-export function buildIcs({ uid, title, date, time, zone, now, sequence = 0, minutes = 15, alertMinutes = 0 }) {
+export function buildIcs({ uid, title, date, time, zone, now, sequence = 0, minutes = 15, alertMinutes = 0, repeat = null }) {
   const lead = Number.isInteger(alertMinutes) && alertMinutes > 0 ? alertMinutes : 0;
   const start = zonedTime(date, time, zone);
   const p = partsIn(start, zone);
@@ -47,14 +98,17 @@ export function buildIcs({ uid, title, date, time, zone, now, sequence = 0, minu
     gw('PRODID:-//Bead Board//Quick tasks//EN'),
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
-    // The zone as it stands at the event time; enough for a single event.
+    // The zone as it stands at the event time; enough for a single event. A repeating one carries
+    // the zone's yearly clock changes too, so 9:15 stays 9:15 after daylight saving starts or ends.
     'BEGIN:VTIMEZONE',
     `TZID:${zone}`,
-    'BEGIN:STANDARD',
-    'DTSTART:19700101T000000',
-    `TZOFFSETFROM:${offsetText(offset)}`,
-    `TZOFFSETTO:${offsetText(offset)}`,
-    'END:STANDARD',
+    ...(rruleFor(repeat, date) && zoneChanges(zone, p.y).length ? zoneChanges(zone, p.y).flatMap(c => [
+      `BEGIN:${c.kind}`, `DTSTART:${c.start}`, `TZOFFSETFROM:${offsetText(c.from)}`, `TZOFFSETTO:${offsetText(c.to)}`, c.rule, `END:${c.kind}`]) : [
+      'BEGIN:STANDARD',
+      'DTSTART:19700101T000000',
+      `TZOFFSETFROM:${offsetText(offset)}`,
+      `TZOFFSETTO:${offsetText(offset)}`,
+      'END:STANDARD']),
     'END:VTIMEZONE',
     'BEGIN:VEVENT',
     `UID:${uid}`,
@@ -62,6 +116,7 @@ export function buildIcs({ uid, title, date, time, zone, now, sequence = 0, minu
     `SEQUENCE:${sequence}`,
     `DTSTART;TZID=${zone}:${stamp(p)}`,
     `DURATION:PT${minutes}M`,
+    ...(rruleFor(repeat, `${pad(p.y, 4)}-${pad(p.m)}-${pad(p.d)}`) ? [rruleFor(repeat, `${pad(p.y, 4)}-${pad(p.m)}-${pad(p.d)}`)] : []),
     `SUMMARY:${summary}`,
     gw('DESCRIPTION:Reminder from Bead Board'),
     'BEGIN:VALARM',

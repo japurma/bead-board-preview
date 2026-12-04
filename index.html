@@ -69,6 +69,7 @@
       </form>
       <p id="todo-error" class="error small" role="alert"></p>
       <p id="todo-moved" class="notice todo-moved" hidden><span id="todo-moved-text"></span> <button id="todo-moved-undo" class="btn btn-light" type="button">Undo</button></p>
+      <div id="todo-tools"></div>
       <h2 id="todos-title" hidden>To-dos</h2>
       <div id="todo-list"></div>
       <section id="coming" hidden aria-labelledby="coming-title">
@@ -76,6 +77,7 @@
         <div id="coming-list"></div>
       </section>
       <div id="done-box"></div>
+      <div id="todo-removed"></div>
     </section>
     <div id="quick" class="quick" hidden></div>
     <div id="routine-panel" hidden></div>
@@ -251,6 +253,7 @@
 
 <dialog id="settings" aria-labelledby="settings-title">
   <h2 id="settings-title">Settings and backup</h2>
+  <section id="break-box" hidden></section>
   <h3>Feedback</h3>
   <label class="check"><input type="checkbox" id="set-sound"> Play a short sound when I log</label>
   <label class="check"><input type="checkbox" id="set-buzz"> Buzz when I log</label>

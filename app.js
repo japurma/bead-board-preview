@@ -9,7 +9,7 @@ import {
   TIMES_OF_DAY, MAX_GROUP, customGroup, splitByTime, rowMeta, EVENING_FIRST_FROM,
 } from './model.js';
 import { openStore, newId, undoStillValid, safetyStack, boardSummary, SAFETY_COPIES } from './store.js';
-import { deviceZone, localDate, addDays, startOfDate, dateLabel, instantLabel, isDateKey, isClockTime, zonedTime, partsIn } from './calendar.js';
+import { deviceZone, localDate, addDays, daysBetween, startOfDate, dateLabel, instantLabel, isDateKey, isClockTime, zonedTime, partsIn } from './calendar.js';
 import { buildIcs, icsFileName } from './ics.js';
 import { IS_PREVIEW, CACHE_PREFIX, CHANNEL, DB_NAME } from './channel.js';
 import { APP_TITLE, W, gw, hw, CLASSIC } from './words.js';
@@ -30,7 +30,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.9-2026-12-03.4';
+export const APP_VERSION = 'm4.10-2026-12-03.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -133,6 +133,8 @@ async function reload() {
   if (lantern && lantern.earned && rewards.metrics.weeksOnTrack === 1 && !(state.kv.moments || {})['week-1']) await milestone(['week-1']);
   // A moment that could not show in an earlier visit shows now, one per visit.
   else if (!CLASSIC && loud() && !ui.momentShown && Array.isArray(state.kv.momentsDue) && state.kv.momentsDue.length) await milestone([]);
+  // Deep demo fix 6: a break with a return date ends by itself on that day.
+  await breakDue();
 }
 
 const settingsOf = () => state.kv.settings || {};
@@ -298,7 +300,96 @@ function renderSetup() {
   if (isCozy()) showOwnRow(false); else choices.hidden = true;
 }
 
+/**
+ * John (2026-12-03): Habits is ONE list in collapsible sections, grouped by when habits are due.
+ * Today (open): daily habits, weekly ones not yet met and not logged today, monthly and quarterly ones in
+ * their last week, and pinned ones; split by time of day when that is used. This week, This month,
+ * This quarter: the rest, folded. Done today (folded, with the extra button) and Paused (folded, last).
+ * Each section remembers whether it is open (kv.collapsed "sec:<key>": true = open, false = closed).
+ */
+const HABIT_SECTIONS = [['today', 'Today', true], ['week', 'This week', false], ['month', 'This month', false], ['quarter', 'This quarter', false], ['done', 'Done today', false], ['paused', 'Paused', false]];
+function habitSection(s) {
+  if (s.status === 'paused' || s.row.paused) return 'paused';
+  const p = s.rule.period;
+  if (s.reached) return s.countedToday || p === 'day' || p === 'once' ? 'done' : p;
+  if (s.row.pinned || p === 'day' || p === 'once') return 'today';
+  if (p === 'week') return s.countedToday || s.status === 'waiting' ? 'week' : 'today';
+  return notTodayYet(s) ? p : 'today';
+}
+const sectionOpen = (key, def) => { const v = (state.kv.collapsed || {})['sec:' + key]; return v === undefined ? def : !!v; };
+async function toggleSection(key, def) {
+  const collapsed = { ...(state.kv.collapsed || {}), ['sec:' + key]: !sectionOpen(key, def) };
+  state.kv.collapsed = collapsed;
+  render();
+  try { await store.setKv('collapsed', collapsed); } catch { /* kept for this visit */ }
+}
+function renderHabitSections() {
+  const box = $('focus-list');
+  box.replaceChildren();
+  box.classList.remove('line-list');
+  $('done-today').replaceChildren();
+  $('reset-caption').hidden = true;
+  const habits = states.filter(s => !s.row.archived && !s.row.todo);
+  const lingering = ui.justDone && performance.now() < ui.justDone.until ? stateOf(ui.justDone.rowId) : null;
+  // While a routine runs, its current step is shown once, in the routine card, not again in the list.
+  let skip = null;
+  if (ui.routineRun) {
+    const r = (state.kv.routines || []).find(x => x.id === ui.routineRun.id);
+    const cur = r ? routineProgress(r, states, ui.routineRun.skipped).current : null;
+    skip = cur ? cur.id : null;
+  }
+  const order = new Map(boardOrder(state.rows).map((r, i) => [r.id, i]));
+  const byOrder = (a, b) => (b.row.pinned ? 1 : 0) - (a.row.pinned ? 1 : 0) || order.get(a.row.id) - order.get(b.row.id);
+  const groups = Object.fromEntries(HABIT_SECTIONS.map(([k]) => [k, []]));
+  for (const s of habits) {
+    if (s.row.id === skip) continue;
+    // A habit that has just reached its goal stays where it was for a few seconds, saying so.
+    const k = lingering && s.row.id === lingering.row.id ? 'today' : habitSection(s);
+    groups[k].push(s);
+  }
+  for (const k of Object.keys(groups)) groups[k].sort(byOrder);
+  box.dataset.count = String(groups.today.length);
+  if (!habits.length) { box.append(h('p', { class: 'muted empty', text: 'No habits yet. Tap “+ Add” to add one.' })); return; }
+  // Deep demo fix 3: a long Today uses the short rows (above 8 habits); the folded sections always do.
+  const set = settingsOf().compactToday;
+  const short = set === true || set === false ? set : groups.today.length > SHORT_FROM;
+  for (const [key, title, def] of HABIT_SECTIONS) {
+    const list = groups[key];
+    if (!list.length && key !== 'today') continue;
+    const open = sectionOpen(key, def);
+    const left = list.filter(s => !s.reached).length;
+    const count = key === 'done' || key === 'paused' ? String(list.length) : left ? `${left} left` : list.length ? 'all done' : '';
+    const id = 'sec-' + key;
+    const head = h('button', { class: 'sec-toggle group-toggle', type: 'button', 'data-section': key, 'aria-expanded': String(open), 'aria-controls': id, onclick: () => toggleSection(key, def) },
+      h('span', { class: 'sec-name', text: title }), h('span', { class: 'sec-count', text: count }), h('span', { class: 'sec-chev', 'aria-hidden': 'true', text: open ? '▾' : '▸' }));
+    const body = h('div', { class: 'sec-body' + (key !== 'today' || short ? ' line-list' : ''), id, hidden: !open });
+    if (open) {
+      if (key === 'today') {
+        if (!list.length) {
+          const doneSome = groups.done.length > 0;
+          body.append(doneSome && isCozy() ? h('div', { class: 'alldone', id: 'alldone' }, (isTide() ? tideArt('empty-alldone.webp', 'art/empty-alldone.webp', { alt: '', width: '360', height: '270' }) : h('img', { src: 'art/empty-alldone.webp', alt: '', width: '360', height: '270' })), h('p', { class: 'empty', text: 'Everything for today is done.' }))
+            : h('p', { class: 'muted empty', text: 'Nothing due today.' }));
+        } else {
+          const make = s => (short ? rowLine(s, null) : rowCard(s, null));
+          if (list.some(s => s.row.when)) renderByTime(body, list, make);
+          else for (const s of list) body.append(make(s));
+        }
+      } else if (key === 'done') for (const s of list) body.append(rowCard(s, null));
+      else for (const s of list) body.append(rowLine(s, null));
+    }
+    box.append(h('section', { class: 'habit-sec', 'data-sec': key, 'data-count': String(list.length) }, head, body));
+  }
+}
+
 function renderFocus() {
+  if (!CLASSIC) {
+    renderTodos();
+    renderQuick();
+    renderRoutinePanel();
+    renderThree();
+    renderHabitSections();
+    return;
+  }
   const o = ui.focus;
   $('f-filter').value = o.filter;
   $('f-category').value = o.category;
@@ -311,7 +402,11 @@ function renderFocus() {
   renderQuick();
   renderRoutinePanel();
   renderThree();
-  const list = focusList(states, o);
+  let list = focusList(states, o);
+  // Deep demo fix 3: a monthly or quarterly habit shows on Today only in its last week, when it is
+  // pinned, or when it is due (a days-count goal that can't wait); otherwise it lives in All.
+  const resting = CLASSIC ? [] : list.filter(s => notTodayYet(s));
+  if (resting.length) list = list.filter(s => !resting.includes(s));
   // While a routine runs, its current step is shown once, in the routine card, not again in the list.
   if (!CLASSIC && ui.routineRun) {
     const r = (state.kv.routines || []).find(x => x.id === ui.routineRun.id);
@@ -343,8 +438,18 @@ function renderFocus() {
       if (next) box.append(h('p', { class: 'muted', id: 'focus-next', text: `Next up: ${next.row.name}, ${whenLabel(next.waitUntil)}.` }));
     }
   }
-  if (!CLASSIC && list.some(s => s.row.when)) renderByTime(box, list);
-  else for (const s of list) box.append(rowCard(s, null));
+  // Deep demo fix 3: the short list on Today too; it switches on by itself above 8 habits.
+  const short = todayShort();
+  const make = s => (short ? rowLine(s, null) : rowCard(s, null));
+  box.classList.toggle('line-list', short);
+  renderTodaySwitch(short);
+  if (!CLASSIC && list.some(s => s.row.when)) renderByTime(box, list, make);
+  else for (const s of list) box.append(make(s));
+  if (resting.length) {
+    const words = resting.every(s => s.rule.period === 'month') ? 'monthly' : resting.every(s => s.rule.period === 'quarter') ? 'quarterly' : 'monthly and quarterly';
+    box.append(h('p', { class: 'muted small', id: 'focus-resting', 'data-count': String(resting.length),
+      text: `${resting.length} ${words} ${resting.length === 1 ? 'habit is' : 'habits are'} in All until ${resting.length === 1 ? 'its' : 'their'} last week.` }));
+  }
   // Compact look: when each kind of row resets is said once here, not on every card.
   const words = { day: hw('Daily rows'), week: hw('Weekly rows'), month: hw('Monthly rows'), quarter: hw('Quarterly rows') };
   const resets = isCozy() ? Object.keys(words).map(p => {
@@ -357,12 +462,50 @@ function renderFocus() {
   renderDoneToday(lingering);
 }
 
+/** Deep demo fix 3: a monthly or quarterly habit that can wait in All for now. */
+const LAST_WEEK_DAYS = 7;
+function notTodayYet(s) {
+  if (!s || s.row.todo || s.row.pinned || (s.rule.period !== 'month' && s.rule.period !== 'quarter')) return false;
+  if (!s.period || !s.period.endDate || s.status !== 'ready') return false;
+  const left = daysBetween(todayKey(), s.period.endDate);
+  if (left <= LAST_WEEK_DAYS) return false;
+  // A days-count goal that needs every day left is due now.
+  if (s.rule.counting === 'distinct-day' && left <= s.left + LAST_WEEK_DAYS) return false;
+  return true;
+}
+/** Short rows on Today: chosen with the switch, or by themselves above 8 habits. */
+const SHORT_FROM = 8;
+function todayShort() {
+  if (CLASSIC) return false;
+  const set = settingsOf().compactToday;
+  if (set === true || set === false) return set;
+  return state.rows.filter(r => !r.archived && !r.todo).length > SHORT_FROM;
+}
+function renderTodaySwitch(short) {
+  const bar = $('f-bar');
+  let b = $('today-compact');
+  if (CLASSIC) { if (b) b.remove(); return; }
+  if (!b) {
+    b = h('button', { class: 'chip', type: 'button', id: 'today-compact', onclick: () => saveCompactToday(!todayShort()) });
+    bar.append(b);
+  }
+  b.textContent = short ? 'Full cards' : 'Short list';
+  b.setAttribute('aria-pressed', String(short));
+  b.setAttribute('aria-label', short ? 'Show full cards on Today' : 'Show Today as a short list');
+}
+async function saveCompactToday(on) {
+  const settings = { ...(state.kv.settings || {}), compactToday: on };
+  if (!on) ui.openLine = null;
+  if ((await guarded(null, () => store.setKv('settings', settings).then(() => true))) === undefined) return;
+  await reload();
+}
+
 /**
  * R2e: the list in time-of-day groups: Morning, Any time, Evening (from 5 PM: Evening, Any time, Morning). Before noon (board time)
  * the evening items wait, folded, under "This evening" at the end. A heading shows only when
  * more than one group has something in it.
  */
-function renderByTime(box, list) {
+function renderByTime(box, list, make = s => rowCard(s, null)) {
   const hour = partsIn(now(), state.zone).H % 24;
   const parts = splitByTime(list, hour);
   // Pre-wife audit: in the evening the evening items come first and the morning ones last.
@@ -372,13 +515,13 @@ function renderByTime(box, list) {
   for (const [k, title] of shown) {
     const sec = h('section', { class: 'time-group', 'data-time': k });
     if (shown.length > 1 || parts.later.length) sec.append(h('h3', { class: 'time-head', text: title }));
-    for (const s of parts[k]) sec.append(rowCard(s, null));
+    for (const s of parts[k]) sec.append(make(s));
     box.append(sec);
   }
   if (parts.later.length) {
     const d = h('details', { class: 'time-later', id: 'time-later', 'data-time': 'later', open: !!ui.laterOpen },
       h('summary', { text: `This evening (${parts.later.length})` }),
-      ...parts.later.map(s => rowCard(s, null)));
+      ...parts.later.map(s => make(s)));
     d.addEventListener('toggle', () => { ui.laterOpen = d.open; });
     box.append(d);
   }
@@ -427,25 +570,162 @@ const todayKey = () => localDate(now(), state.zone);
 /** Rows that can be logged now, leaving out to-dos still waiting in Coming up. */
 const readyCount = () => { const today = todayKey(); return states.filter(s => s.ready && (!s.row.todo || todoReady(s.row, today))).length; };
 
+/** A task with a time whose day has passed: an appointment that asks "Did you go?" (deep demo fix 2). */
+const pastAppointment = row => !!(row.due && row.due.time && !validateDue(row.due).length && row.due.date < todayKey());
+const isOverdue = row => !!(row.due && !validateDue(row.due).length && row.due.date < todayKey());
+// Deep demo fixes 2 and 9: a "Catch up" card from 5 overdue tasks; search from more than 15 tasks;
+// Coming up shows its first 5; the Done list its newest 10.
+const CATCH_UP_FROM = 5;
+const SEARCH_FROM = 15;
+const COMING_SHOWN = 5;
+const DONE_SHOWN = 10;
+const TASK_SECTIONS_ON = true;
+const TASK_SECTIONS = [['overdue', 'Overdue', true], ['today', 'Today', true], ['week', 'This week', true], ['later', 'Later', true], ['anytime', 'Anytime', true]];
+const TODO_SECTIONS = [['overdue', 'Overdue'], ['today', 'Today'], ['week', 'This week'], ['later', 'Later'], ['anytime', 'Anytime']];
+function todoSection(row, today) {
+  if (!row.due || validateDue(row.due).length) return 'anytime';
+  if (row.due.date < today) return 'overdue';
+  if (row.due.date === today) return 'today';
+  return daysBetween(today, row.due.date) < 7 ? 'week' : 'later';
+}
+const matches = (row, q) => !q || row.name.toLowerCase().includes(q);
+
 function renderTodos() {
   const today = todayKey();
-  const list = readyTodos(states, today);
-  const coming = comingUp(states, today);
-  $('todos-title').hidden = !list.length;
+  const q = !CLASSIC && ui.todoSearch ? ui.todoSearch.trim().toLowerCase() : '';
+  const allList = readyTodos(states, today);
+  const allComing = comingUp(states, today);
+  const list = allList.filter(s => matches(s.row, q));
+  const coming = allComing.filter(s => matches(s.row, q));
+  $('todos-title').hidden = !list.length || !CLASSIC;
   $('todos-title').textContent = `${TODOS_LABEL} (${list.length})`;
   $('todo-list').dataset.count = String(list.length);
-  $('todo-list').replaceChildren(...list.map(s => todoCard(s, false)));
+  if (CLASSIC) $('todo-list').replaceChildren(...list.map(s => todoCard(s, false)));
+  else if (TASK_SECTIONS_ON) {
+    // John (2026-12-03): Tasks in collapsible sections by date, like Habits; Coming up joins them by date.
+    const items = [...list.map(s => [s, false]), ...coming.map(s => [s, true])];
+    const keyOf = ([s, c]) => (!c || (s.row.due && !validateDue(s.row.due).length) ? todoSection(s.row, today) : (showDate(s.row) && daysBetween(today, showDate(s.row)) < 7 ? 'week' : 'later'));
+    const parts = [];
+    for (const [k, title, def] of TASK_SECTIONS) {
+      const these = items.filter(x => keyOf(x) === k);
+      if (!these.length) continue;
+      const open = q ? true : sectionOpen('task-' + k, def);
+      const all = ui.secAll && ui.secAll[k];
+      const shown = (k === 'week' || k === 'later') && !all && !q ? these.slice(0, COMING_SHOWN) : these;
+      const id = 'tsec-' + k;
+      parts.push(h('section', { class: 'task-sec', 'data-sec': k, 'data-count': String(these.length) },
+        h('button', { class: 'sec-toggle group-toggle', type: 'button', 'data-section': k, 'aria-expanded': String(open), 'aria-controls': id, onclick: () => toggleSection('task-' + k, def) },
+          h('span', { class: 'sec-name', text: title }), h('span', { class: 'sec-count', text: String(these.length) }), h('span', { class: 'sec-chev', 'aria-hidden': 'true', text: open ? '▾' : '▸' })),
+        h('div', { class: 'sec-body', id, hidden: !open }, ...(open ? [...shown.map(([s, c]) => { const el = todoCard(s, c); el.dataset.section = k; return el; }),
+          shown.length < these.length ? h('button', { class: 'link-btn show-more', type: 'button', 'data-more': k, text: `Show ${these.length - shown.length} more`, onclick: () => { ui.secAll = { ...(ui.secAll || {}), [k]: true }; render(); } }) : null].filter(Boolean) : []))));
+    }
+    $('todo-list').replaceChildren(...parts);
+    $('todo-list').dataset.count = String(items.length);
+  } else {
+    // Small headings once the list holds more than one kind: Overdue, Today, This week, Anytime.
+    const groups = TODO_SECTIONS.map(([k, t]) => [k, t, list.filter(s => todoSection(s.row, today) === k)]).filter(g => g[2].length);
+    const heads = groups.length > 1;
+    $('todo-list').replaceChildren(...groups.flatMap(([k, t, items]) => [
+      heads ? h('h3', { class: 'todo-head', 'data-section': k, text: `${t} (${items.length})` }) : null,
+      ...items.map(s => { const c = todoCard(s, false); c.dataset.section = k; return c; })].filter(Boolean)));
+  }
+  renderTodoTools(allList, allComing, q);
   const moved = ui.moved && rowById(ui.moved.rowId) ? ui.moved : null;
   $('todo-moved').hidden = !moved;
   if (moved) $('todo-moved-text').textContent = moved.text;
   const open = !(state.kv.collapsed || {})[COMING_LABEL];
-  $('coming').hidden = !coming.length;
+  $('coming').hidden = !coming.length || (!CLASSIC && TASK_SECTIONS_ON);
   $('coming-toggle').setAttribute('aria-expanded', String(open));
   $('coming-title').textContent = `${COMING_LABEL} (${coming.length})`;
   $('coming-list').hidden = !open;
   $('coming-list').dataset.count = String(coming.length);
-  $('coming-list').replaceChildren(...(open ? coming.map(s => todoCard(s, true)) : []));
+  const comingShown = CLASSIC || ui.comingAll || q ? coming : coming.slice(0, COMING_SHOWN);
+  $('coming-list').replaceChildren(...(open && (CLASSIC || !TASK_SECTIONS_ON) ? [...comingShown.map(s => todoCard(s, true)),
+    comingShown.length < coming.length ? h('button', { class: 'link-btn show-more', type: 'button', id: 'coming-more', text: `Show ${coming.length - comingShown.length} more`, onclick: () => { ui.comingAll = true; render(); } }) : null].filter(Boolean) : []));
   $('done-box').replaceChildren(...doneSection());
+  renderRemovedTodos();
+}
+
+/** Search (from more than 15 tasks) and the Catch up card (from 5 overdue), above the list. */
+function renderTodoTools(list, coming, q) {
+  const box = $('todo-tools');
+  if (!box) return;
+  if (CLASSIC) { box.replaceChildren(); return; }
+  const parts = [];
+  if (list.length + coming.length > SEARCH_FROM || q) {
+    const input = h('input', { type: 'search', id: 'todo-search', placeholder: 'Search tasks', value: ui.todoSearch || '', autocomplete: 'off', 'aria-label': 'Search tasks' });
+    input.addEventListener('input', () => { ui.todoSearch = input.value; render(); const f = $('todo-search'); if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); } });
+    parts.push(h('div', { class: 'todo-search' }, input));
+  }
+  const overdue = list.filter(s => isOverdue(s.row));
+  const run = ui.catchUp;
+  if (run) {
+    const left = overdue.filter(s => !run.skipped.includes(s.row.id));
+    if (!left.length) {
+      parts.push(h('section', { class: 'catch-up', id: 'catch-up', 'data-step': 'done' },
+        h('p', { class: 'catch-title', text: run.handled ? `All caught up: ${run.handled} sorted.` : 'All caught up.' }),
+        h('div', { class: 'row-actions' }, h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'catch-close', text: 'Close', onclick: () => { ui.catchUp = null; render(); } }))));
+    } else parts.push(catchUpCard(left[0], run, left.length));
+  } else if (overdue.length >= CATCH_UP_FROM) {
+    parts.push(h('section', { class: 'catch-up', id: 'catch-up', 'data-step': 'offer' },
+      h('p', { class: 'catch-title', text: `${overdue.length} older tasks are waiting. Sort them one at a time?` }),
+      h('div', { class: 'row-actions' },
+        h('button', { class: 'btn', type: 'button', 'data-action': 'catch-start', text: 'Catch up', onclick: () => { ui.catchUp = { skipped: [], handled: 0, total: overdue.length }; render(); } }))));
+  }
+  box.replaceChildren(...parts);
+}
+
+/** One older task at a time: Done, Tomorrow, Pick a date, or Let it go. */
+function catchUpCard(st, run, left) {
+  const row = st.row;
+  const step = run.handled + run.skipped.length + 1;
+  run.total = Math.max(run.total, run.handled + run.skipped.length + left);
+  const next = () => { run.handled++; };
+  const dateBox = run.picking === row.id ? (() => {
+    const input = h('input', { type: 'date', id: 'catch-date', min: todayKey(), value: run.date || addDays(todayKey(), 1) });
+    input.addEventListener('change', () => { run.date = input.value; });
+    input.addEventListener('input', () => { run.date = input.value; });
+    return h('div', { class: 'catch-date' },
+      h('label', { for: 'catch-date', text: 'New date' }), input,
+      h('div', { class: 'row-actions' },
+        h('button', { class: 'btn', type: 'button', 'data-action': 'catch-date-save', text: 'Save date', onclick: async () => {
+          const d = run.date || input.value;
+          if (!isDateKey(d) || d < todayKey()) { ui.notice = 'Pick a date from today on.'; announce(ui.notice); render(); return; }
+          if (!(await guarded(row.id, () => store.setTodo(row.id, { due: { date: d, time: row.due.time || null } }, { keepRepeatDate: true })))) return;
+          run.picking = null; run.date = null; next();
+          announce(`${row.name}: ${dateLabel(d, state.zone)}.`);
+          await reload();
+        } }),
+        h('button', { class: 'btn btn-light', type: 'button', text: 'Back', onclick: () => { run.picking = null; render(); } })));
+  })() : null;
+  return h('section', { class: 'catch-up', id: 'catch-up', 'data-step': 'item', 'data-todo-catch': row.id },
+    h('p', { class: 'catch-count muted small', text: `Catch up · ${step} of ${run.total}` }),
+    h('p', { class: 'catch-title row-name', text: row.name }),
+    h('p', { class: 'muted small', text: whenText(row, todayKey(), state.zone) + (pastAppointment(row) ? ' · Did you go?' : '') }),
+    dateBox || h('div', { class: 'row-actions catch-actions' },
+      h('button', { class: 'btn', type: 'button', 'data-action': 'catch-done', text: 'Done', onclick: () => { next(); logAmount(st, 1); } }),
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'catch-tomorrow', text: 'Tomorrow', onclick: () => { next(); tomorrow(row); } }),
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'catch-date', text: 'Pick a date', onclick: () => { run.picking = row.id; render(); } }),
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'catch-drop', text: 'Let it go', onclick: () => { next(); archive(row, true); } })),
+    h('div', { class: 'row-actions' },
+      h('button', { class: 'link-btn', type: 'button', 'data-action': 'catch-skip', text: 'Skip for now', onclick: () => { run.skipped.push(row.id); render(); } }),
+      h('button', { class: 'link-btn', type: 'button', 'data-action': 'catch-stop', text: 'Stop', onclick: () => { ui.catchUp = null; render(); } })));
+}
+
+/** Deep demo fix 10: removed tasks wait at the bottom of Tasks (not among archived habits), with Restore. */
+function renderRemovedTodos() {
+  const box = $('todo-removed');
+  if (!box) return;
+  const removed = CLASSIC ? [] : state.rows.filter(r => r.todo && r.archived).sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  if (!removed.length) { box.replaceChildren(); return; }
+  const open = !!ui.removedOpen;
+  box.replaceChildren(
+    h('button', { class: 'group-toggle', type: 'button', id: 'todos-removed-toggle', 'aria-expanded': String(open), 'aria-controls': 'todos-removed-list',
+      onclick: () => { ui.removedOpen = !open; render(); } }, h('span', { text: `Removed tasks (${removed.length})` })),
+    h('div', { id: 'todos-removed-list', hidden: !open }, open ? removed.slice(0, 30).map(row => h('article', { class: 'row-card todo-removed-row', 'data-todo-removed': row.id, 'data-name': row.name },
+      h('p', { class: 'row-name', text: row.name }),
+      h('div', { class: 'row-actions' },
+        h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'restore', 'aria-label': `Restore ${row.name}`, text: 'Restore', onclick: () => archive(row, false) })))) : []));
 }
 
 function todoCard(st, coming) {
@@ -455,7 +735,7 @@ function todoCard(st, coming) {
   const again = repeatText(row.repeat);
   const toggle = (key, id) => () => {
     const open = ui[key] === id;
-    ui.todoMore = null; ui.remindFor = null; ui.remindDraft = null; ui.rowMsg[id] = null;
+    ui.todoMore = null; ui.remindFor = null; ui.remindDraft = null; ui.rowMsg[id] = null; ui.calOffer = null; ui.renameFor = null;
     if (!open) ui[key] = id;
     render();
   };
@@ -479,8 +759,26 @@ function todoCard(st, coming) {
         'aria-label': `Date and reminder for ${row.name}`, text: 'Date & reminder…', onclick: toggle('remindFor', row.id) }),
       h('button', { class: 'link-btn', type: 'button', 'data-action': 'todo-more', 'aria-expanded': String(ui.todoMore === row.id),
         'aria-label': `More for ${row.name}`, text: 'More', onclick: toggle('todoMore', row.id) })));
-  const msg = ui.rowMsg[row.id];
+  // Deep demo fix 2: a timed task whose day has passed asks "Did you go?" (Done, or Reschedule), so a
+  // missed appointment does not sit there as "Was due" for ever.
+  if (!CLASSIC && !coming && pastAppointment(row)) {
+    card.dataset.past = 'true';
+    card.append(h('div', { class: 'did-you-go', 'data-ask': 'went' },
+      h('span', { text: 'Did you go?' }),
+      h('button', { class: 'link-btn', type: 'button', 'data-action': 'went', 'aria-label': `Yes, I went: ${row.name}`, text: 'Yes, done', onclick: () => logAmount(st, 1) }),
+      h('button', { class: 'link-btn', type: 'button', 'data-action': 'reschedule', 'aria-label': `Reschedule ${row.name}`, text: 'Reschedule', onclick: toggle('remindFor', row.id) })));
+  }
+  const msg = ui.rowMsg[row.id] && !(ui.rowMsg[row.id].until && performance.now() >= ui.rowMsg[row.id].until) ? ui.rowMsg[row.id] : null;
   if (msg) card.append(h('p', { class: 'row-msg' + (msg.error ? ' error' : ' note'), role: msg.error ? 'alert' : null, text: msg.text }));
+  // Fix 1: after Save, a task with a time is offered its Calendar file in the same step.
+  if (!CLASSIC && ui.calOffer === row.id && due && due.time && ui.remindFor !== row.id) {
+    card.append(h('div', { class: 'cal-offer', 'data-offer': 'calendar' },
+      h('p', { class: 'small', text: gw('Calendar holds the alert (Bead Board can’t alert you by itself).') + (row.repeat ? ' It repeats there by itself.' : '') }),
+      h('div', { class: 'row-actions' },
+        h('button', { class: 'btn', type: 'button', 'data-action': 'cal-offer', text: `Add to Calendar (alert: ${alertWords(alertFor(row.id))})`, onclick: () => saveReminder(rowById(row.id) || row, 'save', true) }),
+        h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'cal-offer-no', text: 'Not now', onclick: () => { ui.calOffer = null; render(); } }))));
+  }
+  if (!CLASSIC && ui.renameFor === row.id) card.append(renameBox(row));
   if (ui.remindFor === row.id) card.append(whenPanel(row, due));
   if (ui.todoMore === row.id) {
     card.append(h('div', { class: 'todo-panel row-more', 'data-panel': 'more' },
@@ -549,8 +847,87 @@ const canShareIcs = () => {
   try { return !!(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.ics', { type: 'text/calendar' })] })); } catch { return false; }
 };
 
+/**
+ * Deep demo fix 8: the date panel in the current look. Date, time, repeat and the Calendar alert; Save
+ * is the main button and "Add to Calendar" the second one; the rest is under "More options".
+ */
+const REPEAT_PICKS = [['', 'No repeat'], ['1:days', 'Every day'], ['1:weeks', 'Every week'], ['1:months', 'Every month'], ['1:years', 'Every year'], ['custom', 'Other…']];
+function repeatPickOf(draft) {
+  if (String(draft.every || '').trim() === '') return '';
+  const k = `${Number(draft.every)}:${draft.unit}`;
+  return REPEAT_PICKS.some(([v]) => v === k) ? k : 'custom';
+}
+function whenPanelNow(row, due) {
+  const today = todayKey();
+  const draft = ui.remindDraft || (ui.remindDraft = {
+    date: due ? due.date : '', time: (due && due.time) || '',
+    showDays: Number.isInteger(row.showDays) ? row.showDays : DEFAULT_SHOW_DAYS,
+    every: row.repeat ? String(row.repeat.every) : '', unit: row.repeat ? row.repeat.unit : 'days', alert: alertFor(row.id),
+  });
+  if (draft.pick === undefined) draft.pick = repeatPickOf(draft);
+  const bind = (el, key, num) => { const set = () => { draft[key] = num ? Number(el.value) : el.value; }; el.addEventListener('input', set); el.addEventListener('change', set); return el; };
+  const date = bind(h('input', { type: 'date', id: 'remind-date', value: draft.date }), 'date');
+  const time = bind(h('input', { type: 'time', id: 'remind-time', value: draft.time }), 'time');
+  const pick = h('select', { id: 'repeat-pick' }, REPEAT_PICKS.map(([v, t]) => h('option', { value: v, selected: v === draft.pick, text: t })));
+  const every = bind(h('input', { type: 'number', id: 'repeat-every', inputmode: 'numeric', min: '1', max: String(MAX_REPEAT), step: '1', value: draft.every, placeholder: 'How many' }), 'every');
+  const unit = bind(h('select', { id: 'repeat-unit' }, Object.keys(REPEAT_MAX).map(u => h('option', { value: u, selected: u === draft.unit, text: u }))), 'unit');
+  const custom = h('div', { class: 'field-row', id: 'repeat-custom', hidden: draft.pick !== 'custom' }, h('div', {}, h('label', { for: 'repeat-every', class: 'visually-hidden', text: 'Repeat every' }), every), h('div', {}, unit));
+  const preview = h('p', { class: 'muted small', id: 'repeat-preview', 'aria-live': 'polite' });
+  const alert = bind(h('select', { id: 'remind-alert' }, ALERTS.map(([n, t]) => h('option', { value: String(n), selected: n === draft.alert, text: t }))), 'alert', true);
+  alert.addEventListener('change', () => rememberAlert(row.id, Number(alert.value)));
+  const honest = h('p', { class: 'muted small', id: 'remind-honest' });
+  const cal = h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remind-save', onclick: () => saveReminder(row, 'save') });
+  const refresh = () => {
+    const r = { every: Number(draft.every), unit: draft.unit };
+    const ok = String(draft.every || '').trim() !== '' && !validateRepeat(r).length;
+    const from = draft.date && isDateKey(draft.date) && (today <= draft.date || r.unit === 'months' || r.unit === 'years') ? draft.date : today;
+    preview.textContent = ok ? `${everyText(r).replace(/^e/, 'E')} after it’s done. If done ${from === today ? 'today' : 'on ' + dateLabel(from, state.zone)}, the next one is due ${dateLabel(repeatFrom(from, r), state.zone)}.` : '';
+    preview.hidden = !ok;
+    const timed = !!draft.date && !!draft.time;
+    cal.textContent = `Add to Calendar (alert: ${alertWords(Number(draft.alert) || 0)})`;
+    cal.disabled = !timed;
+    honest.textContent = gw('Bead Board can’t alert you by itself. Calendar holds the alert: ') + (timed
+      ? 'Save, then tap “Add to Calendar” once and add the event there.' + (ok ? ' Calendar repeats it, and its alert, by itself.' : '')
+      : 'give it a time to add it to Calendar.');
+  };
+  pick.addEventListener('change', () => {
+    draft.pick = pick.value;
+    if (pick.value === '') draft.every = '';
+    else if (pick.value !== 'custom') { const [n, u] = pick.value.split(':'); draft.every = n; draft.unit = u; every.value = n; unit.value = u; }
+    else if (String(draft.every || '').trim() === '') { draft.every = '2'; every.value = '2'; }
+    custom.hidden = pick.value !== 'custom';
+    refresh();
+  });
+  for (const el of [every, unit, date, time, alert]) { el.addEventListener('input', refresh); el.addEventListener('change', refresh); }
+  refresh();
+  const shows = [...new Set([...SHOW_CHOICES, draft.showDays])].sort((a, b) => a - b);
+  const show = bind(h('select', { id: 'todo-show' }, shows.map(n => h('option', { value: String(n), selected: n === draft.showDays, text: n === 0 ? 'On the day' : n === 1 ? '1 day before' : `${n} days before` }))), 'showDays', true);
+  const close = () => { ui.remindFor = null; ui.remindDraft = null; ui.rowMsg[row.id] = null; render(); };
+  const share = canShareIcs() ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remind-share', text: 'Share Calendar file…', onclick: () => saveReminder(row, 'share') }) : null;
+  const more = h('details', { class: 'when-more', id: 'when-more', open: !!ui.whenMoreOpen },
+    h('summary', { text: 'More options' }),
+    h('label', { for: 'todo-show', text: 'Put it on my To-do list' }), show,
+    h('p', { class: 'muted small', text: 'Until then a dated to-do waits in Coming up.' }),
+    h('div', { class: 'row-actions' }, share,
+      due ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remind-clear', text: 'Remove date', onclick: () => clearReminder(row) }) : null));
+  more.addEventListener('toggle', () => { ui.whenMoreOpen = more.open; });
+  return h('div', { class: 'todo-panel when-now', 'data-panel': 'remind' },
+    h('div', { class: 'field-row' },
+      h('div', {}, h('label', { for: 'remind-date', text: 'Date' }), date),
+      h('div', {}, h('label', { for: 'remind-time', text: 'Time (optional)' }), time)),
+    h('label', { for: 'repeat-pick', text: 'Repeat' }), pick, custom, preview,
+    h('label', { for: 'remind-alert', text: 'Alert in Calendar' }), alert,
+    honest,
+    h('div', { class: 'row-actions when-actions' },
+      h('button', { class: 'btn', type: 'button', 'data-action': 'when-save', text: 'Save', onclick: () => saveWhen(row) }),
+      cal,
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remind-close', text: 'Close', onclick: close })),
+    more);
+}
+
 /** Date, time, when it shows, repeat, and the Calendar reminder for one to-do. */
 function whenPanel(row, due) {
+  if (!CLASSIC) return whenPanelNow(row, due);
   const today = todayKey();
   const draft = ui.remindDraft || (ui.remindDraft = {
     date: due ? due.date : '', time: (due && due.time) || '',
@@ -640,11 +1017,40 @@ async function saveWhen(row) {
   ui.remindDraft = null;
   // With a date and a time the panel stays open on the Calendar button: saving alone sets no alert.
   const timed = !CLASSIC && saved.due && saved.due.time;
-  if (!timed) ui.remindFor = null;
-  const text = 'Saved.' + whereNow(saved) + (timed ? ' For an alert, tap “Add to Calendar”.' : '');
-  ui.rowMsg[row.id] = { text };
-  announce(text);
+  if (CLASSIC) {
+    ui.remindFor = null;
+    const text = 'Saved.' + whereNow(saved);
+    ui.rowMsg[row.id] = { text };
+    announce(text);
+    await reload();
+    return;
+  }
+  // Deep demo fixes 1 and 8: Save closes the panel. A task with a time is offered its Calendar file
+  // in the same step (Calendar holds the alert); the short "Saved." goes by itself.
+  ui.remindFor = null;
+  if (timed && zonedTime(saved.due.date, saved.due.time, state.zone) > now()) ui.calOffer = row.id;
+  const text = 'Saved.' + whereNow(saved);
+  todoNote(row.id, text);
+  announce(text + (ui.calOffer === row.id ? ' Calendar holds the alert: tap “Add to Calendar” to add it.' : ''));
   await reload();
+}
+
+/** A short note on a task card that goes by itself (deep demo fix 8: no lingering "Saved." lines). */
+const TODO_NOTE_MS = 5000;
+function todoNote(rowId, text, ms = TODO_NOTE_MS) {
+  ui.rowMsg[rowId] = { text, until: performance.now() + ms };
+  setTimeout(() => { const m = ui.rowMsg[rowId]; if (m && m.until && performance.now() >= m.until) { ui.rowMsg[rowId] = null; render(); } }, ms + 40);
+}
+/** The first to-do of a repeating series: its Calendar event keeps one ID for every later date. */
+function seriesRoot(rowId) {
+  let id = rowId;
+  for (let i = 0; i < 200; i++) {
+    const row = state.rows.find(r => r.id === id);
+    const from = row && row.spawnedBy ? state.events.find(e => e.id === row.spawnedBy) : null;
+    if (!from) return id;
+    id = from.rowId;
+  }
+  return id;
 }
 
 /**
@@ -652,8 +1058,11 @@ async function saveWhen(row) {
  * share sheet), then saves the panel on the to-do. The file goes first so the phone still
  * treats it as part of the tap.
  */
-async function saveReminder(row, how) {
-  const v = readWhen();
+async function saveReminder(row, how, fromRow = false) {
+  ui.calOffer = null;
+  // The offer after Save makes the file from the saved task itself (fix 1).
+  const v = fromRow ? { due: row.due && !validateDue(row.due).length ? { date: row.due.date, time: row.due.time || null } : null, showDays: Number.isInteger(row.showDays) ? row.showDays : DEFAULT_SHOW_DAYS, repeat: row.repeat || null } : readWhen();
+  if (fromRow) ui.remindDraft = { alert: alertFor(row.id) };
   const bad = text => { ui.rowMsg[row.id] = { text, error: true }; announce(text); render(); };
   if (v.error) return bad(v.error);
   if (!v.due || !v.due.time) return bad('Pick a date and a time for the reminder.');
@@ -664,7 +1073,12 @@ async function saveReminder(row, how) {
   const next = { date: probe.wallDate, time: probe.wallTime };
   const sequence = prev ? (prev.seq || 0) + (prev.date === next.date && prev.time === next.time ? 0 : 1) : 0;
   const alertMinutes = Number((ui.remindDraft || {}).alert) || 0;
-  const ics = buildIcs({ uid: `${row.id}@bead-board`, title: row.name, date: next.date, time: next.time, zone: state.zone, now: now(), sequence, alertMinutes });
+  // Fix 1: a repeating task writes its repeat into the file, so Calendar repeats the event and its alert.
+  // The day of the month comes from the task's own repeat when it has one.
+  const repeat = v.repeat ? { ...v.repeat, ...(row.repeat && row.repeat.unit === v.repeat.unit && Number.isInteger(row.repeat.day) ? { day: row.repeat.day } : {}) } : null;
+  // Every date of a repeating series is one Calendar event, so adding a later one updates it.
+  const uid = `${CLASSIC || !repeat ? row.id : seriesRoot(row.id)}@bead-board`;
+  const ics = buildIcs({ uid, title: row.name, date: next.date, time: next.time, zone: state.zone, now: now(), sequence, alertMinutes, repeat: CLASSIC ? null : repeat });
   const name = icsFileName(row.name);
   const blob = new Blob([ics.text], { type: 'text/calendar;charset=utf-8' });
   // The wording never promises an alert: it asks the user to check the event in Calendar.
@@ -684,18 +1098,20 @@ async function saveReminder(row, how) {
   const saved = await guarded(row.id, () => store.setTodo(row.id, { ...v, due: next }));
   if (!saved) return;
   // A7: a receipt that repeats what the file holds: the to-do, its date and time, and the alert.
-  const text = (made ? `Calendar file created · ${row.name} · ${dueLabel(saved.due, state.zone)} · alert ${alertWords(alertInFile(ics.text) ?? alertMinutes)}. ` : `Due ${dueLabel(saved.due, state.zone)}. `)
-    + gw`${handed} Bead Board itself won’t alert you.` + whereNow(saved);
+  const repeats = !CLASSIC && repeat && /^RRULE:/m.test(ics.text) ? ` · repeats ${everyText(repeat)}` : '';
+  const text = (made ? `Calendar file created · ${row.name} · ${dueLabel(saved.due, state.zone)} · alert ${alertWords(alertInFile(ics.text) ?? alertMinutes)}${repeats}. ` : `Due ${dueLabel(saved.due, state.zone)}. `)
+    + (CLASSIC ? gw`${handed} Bead Board itself won’t alert you.` : gw`${handed} Calendar holds the alert${repeats ? ' and repeats it by itself' : ''}; Bead Board itself won’t alert you.`) + whereNow(saved);
   ui.remindDraft = null;
-  ui.rowMsg[row.id] = { text };
+  if (!CLASSIC) ui.remindFor = null;
+  if (CLASSIC) ui.rowMsg[row.id] = { text }; else todoNote(row.id, text, made ? 20000 : 8000);
   announce(text);
   await reload();
 }
 
 async function clearReminder(row) {
   if (!(await guarded(row.id, () => store.setTodo(row.id, { due: null })))) return;
-  ui.remindFor = null; ui.remindDraft = null;
-  ui.rowMsg[row.id] = { text: 'Date removed. If you added it to Calendar, delete it there too.' };
+  ui.remindFor = null; ui.remindDraft = null; ui.calOffer = null;
+  todoNote(row.id, 'Date removed. If you added it to Calendar, delete it there too.', 8000);
   await reload();
 }
 
@@ -718,7 +1134,7 @@ async function tonight(row) {
   if (!(await guarded(row.id, () => store.setTodo(row.id, { due: { date: todayKey(), time } }, { keepRepeatDate: true })))) return;
   const text = `${row.name}: tonight at ${clockLabel(time)}. Tap the time to change it.` + (row.due && row.due.time ? ' A Calendar reminder you added keeps its old time.' : '');
   ui.todoMore = null; ui.remindFor = null; ui.remindDraft = null; ui.moved = null;
-  ui.rowMsg[row.id] = { text };
+  if (CLASSIC) ui.rowMsg[row.id] = { text }; else todoNote(row.id, text, 8000);
   announce(text);
   await reload();
 }
@@ -738,6 +1154,7 @@ async function undoTomorrow() {
   const m = ui.moved;
   ui.moved = null;
   if (!m) return;
+  if (m.kind === 'remove') { const row = rowById(m.rowId); if (row && row.archived) await archive(row, false); else render(); return; }
   const back = await guarded(null, () => store.undoMove(m.rowId, m.moveId).then(r => r || false));
   if (back === undefined) return;
   ui.notice = back ? `${back.name} is back in today’s to-dos.` : 'That move can no longer be undone.';
@@ -758,7 +1175,7 @@ async function sendTask(row) {
     try { await navigator.clipboard.writeText(text); msg = 'Copied. Paste it into a message. Your to-do stays as it is; later changes aren’t shared.'; }
     catch { prompt('Copy this and send it:', text); }
   }
-  if (msg) { ui.rowMsg[row.id] = { text: msg }; announce(msg); render(); }
+  if (msg) { if (CLASSIC) ui.rowMsg[row.id] = { text: msg }; else todoNote(row.id, msg, 8000); announce(msg); render(); }
 }
 
 // A task someone sent arrives in the link after "#". It is shown as plain text and added
@@ -809,18 +1226,36 @@ async function addIncoming() {
   render();
 }
 
-async function renameTodo(row) {
-  const name = prompt('Rename this to-do', row.name);
-  if (name === null || name.trim() === row.name) return;
+async function renameTodo(row, typed) {
+  // Deep demo fix 8: the current look renames in a field on the card, not a browser pop-up.
+  ui.renameDraft = null;
+  if (!CLASSIC && typed === undefined) { ui.todoMore = null; ui.renameFor = row.id; ui.rowMsg[row.id] = null; render(); const f = $('rename-input'); if (f) { f.focus(); f.select(); } return; }
+  const name = typed !== undefined ? typed : prompt('Rename this to-do', row.name);
+  if (name === null || name.trim() === row.name) { ui.renameFor = null; render(); return; }
   if (!name.trim() || name.trim().length > MAX_TODO_TITLE) {
     ui.rowMsg[row.id] = { text: `Give it a title of ${MAX_TODO_TITLE} characters or fewer.`, error: true };
     render();
     return;
   }
   if (!(await guarded(row.id, () => store.setTodo(row.id, { name })))) return;
-  ui.todoMore = null;
-  ui.rowMsg[row.id] = { text: 'Renamed.' + (row.due ? ' A Calendar reminder you already added keeps its old name.' : '') };
+  ui.todoMore = null; ui.renameFor = null;
+  const text = 'Renamed.' + (row.due ? ' A Calendar reminder you already added keeps its old name.' : '');
+  if (CLASSIC) ui.rowMsg[row.id] = { text }; else todoNote(row.id, text, row.due ? 8000 : TODO_NOTE_MS);
   await reload();
+}
+/** The rename field on a task card. */
+function renameBox(row) {
+  const input = h('input', { type: 'text', id: 'rename-input', maxlength: String(MAX_TODO_TITLE), value: ui.renameDraft !== undefined && ui.renameDraft !== null ? ui.renameDraft : row.name, autocomplete: 'off', 'aria-label': `New name for ${row.name}` });
+  // A redraw while typing keeps what was typed, and the place in it.
+  input.addEventListener('input', () => { ui.renameDraft = input.value; });
+  if (ui.renameDraft !== undefined && ui.renameDraft !== null) setTimeout(() => { if (document.activeElement === document.body) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); } }, 0);
+  const form = h('form', { class: 'todo-panel rename-box', 'data-panel': 'rename', novalidate: true },
+    input,
+    h('div', { class: 'row-actions' },
+      h('button', { class: 'btn', type: 'submit', 'data-action': 'rename-save', text: 'Save name' }),
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'rename-cancel', text: 'Cancel', onclick: () => { ui.renameFor = null; ui.rowMsg[row.id] = null; render(); } })));
+  form.addEventListener('submit', e => { e.preventDefault(); renameTodo(row, input.value); });
+  return form;
 }
 
 let addingTodo = false;
@@ -854,7 +1289,8 @@ const BEADS_STAY = gw('Your beads and history stay. Only this list gets shorter.
  */
 function doneSection(done = doneTodos(states, state.events)) {
   if (!done.length) return [];
-  const shown = done.slice(0, 30);
+  // Deep demo fix 9: the newest 10, then "Show more" (10 at a time).
+  const shown = done.slice(0, CLASSIC ? 30 : ui.doneShown || DONE_SHOWN);
   const hide = async (ids, question, said) => {
     if (!confirm(`${question}\n\n${BEADS_STAY}`)) return;
     if ((await guarded(null, () => store.hideDone(ids))) === undefined) return;
@@ -871,7 +1307,7 @@ function doneSection(done = doneTodos(states, state.events)) {
   };
   return [
     h('button', { class: 'group-toggle', type: 'button', id: 'todos-done-toggle', 'aria-expanded': String(!!ui.todosDoneOpen), 'aria-controls': 'todos-done-list',
-      onclick: () => { ui.todosDoneOpen = !ui.todosDoneOpen; render(); } }, h('span', { text: `Done to-dos (${done.length})` })),
+      onclick: () => { ui.todosDoneOpen = !ui.todosDoneOpen; render(); } }, h('span', { text: CLASSIC ? `Done to-dos (${done.length})` : `Done (${done.length})` })),
     h('div', { id: 'todos-done-list', hidden: !ui.todosDoneOpen }, shown.map(({ state: s, log }) =>
       h('article', { class: 'row-card todo-done-row', 'data-todo-done': s.row.id, 'data-name': s.row.name },
         h('p', { class: 'row-name', text: s.row.name }),
@@ -882,7 +1318,8 @@ function doneSection(done = doneTodos(states, state.events)) {
           h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'history', text: 'History', onclick: () => openHistory(s.row) }),
           h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'done-remove', 'aria-label': `Remove ${s.row.name} from the Done list`, text: 'Remove',
             onclick: () => hide([s.row.id], `Remove “${s.row.name}” from the Done list?`, gw`${s.row.name} removed from the Done list. Your beads stay.`) })))),
-      done.length > shown.length ? h('p', { class: 'muted small', text: `Showing the newest ${shown.length} of ${done.length}.` }) : null,
+      done.length > shown.length ? (CLASSIC ? h('p', { class: 'muted small', text: `Showing the newest ${shown.length} of ${done.length}.` })
+        : h('button', { class: 'link-btn show-more', type: 'button', id: 'todos-done-more', text: `Show more (${shown.length} of ${done.length} shown)`, onclick: () => { ui.doneShown = shown.length + DONE_SHOWN; render(); } })) : null,
       h('div', { class: 'row-actions' }, h('button', { class: 'btn btn-light', type: 'button', id: 'todos-done-clear', text: 'Clear all done',
         onclick: () => hide(done.map(d => d.state.row.id), `Clear all ${done.length} done ${done.length === 1 ? 'to-do' : 'to-dos'} from this list?`, gw('Done list cleared. Your beads stay.')) }))),
   ];
@@ -1098,10 +1535,13 @@ async function addOneAppointment(v) {
   $('packs').close();
   packView = null;
   ui.view = 'focus'; ui.pane = 'tasks'; saveTab();
-  // With a time, the to-do opens on its Calendar button: adding it there is what sets an alert.
-  if (row.due && row.due.time) ui.remindFor = row.id;
-  ui.rowMsg[row.id] = { text: `Added ${row.name} for ${dueLabel(row.due, state.zone)}.` + whereNow(row) + (row.due.time ? ' For an alert, tap “Add to Calendar”.' : '') };
-  announce(ui.rowMsg[row.id].text);
+  // With a time, the to-do is offered its Calendar file in the same step (deep demo fix 1): adding it there is what sets an alert.
+  const timed = row.due && row.due.time && zonedTime(row.due.date, row.due.time, state.zone) > now();
+  if (timed) { if (CLASSIC) ui.remindFor = row.id; else ui.calOffer = row.id; }
+  const added = `Added ${row.name} for ${dueLabel(row.due, state.zone)}.` + whereNow(row);
+  if (CLASSIC) ui.rowMsg[row.id] = { text: added + (row.due.time ? ' For an alert, tap “Add to Calendar”.' : '') };
+  else todoNote(row.id, added, 8000);
+  announce(added + (timed ? ' Calendar holds the alert: tap “Add to Calendar” to add it.' : ''));
   await reload();
   const card = document.querySelector(`[data-todo="${row.id}"]`);
   if (card) card.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
@@ -1315,9 +1755,17 @@ function renderNav(showSetup) {
   if ($('tabs').offsetHeight) document.documentElement.style.setProperty('--tabs-h', $('tabs').offsetHeight + 'px');
   $('habits-row').hidden = showSetup || !habits;
   $('habits-row').dataset.view = ui.view === 'board' ? 'all' : 'today';
-  // Filter sits on the same line as Today / All.
-  if ($('f-bar').parentElement !== $('habits-row')) $('habits-row').append($('f-bar'));
+  // John (2026-12-03): no Today / All switch and no Filter. Habits is one list in sections; the full
+  // grouped list (for editing, reordering and own groups) opens from one "Edit habits" button.
+  $('f-bar').hidden = true;
+  $('f-controls').hidden = true;
   $('totals-pointer').hidden = showSetup || ui.view !== 'review';
+  $('habits-switch').classList.add('edit-switch');
+  $('habits-today').hidden = today;
+  $('habits-today').textContent = '‹ Done editing';
+  $('habits-today').setAttribute('aria-label', 'Done editing: back to Habits');
+  $('habits-all').hidden = !today;
+  $('habits-all').textContent = 'Edit habits';
   $('habits-today').setAttribute('aria-pressed', String(today));
   $('habits-all').setAttribute('aria-pressed', String(ui.view === 'board'));
   const day = todayKey();
@@ -1381,7 +1829,8 @@ function renderHead(showSetup) {
   $('head-sub').textContent = sub;
   // The moon shows today's three at a glance.
   const th = rewards && rewards.three;
-  const moon = cozy && ui.view === 'focus' && (CLASSIC || ui.pane === 'habits') && fun('three') && th && th.ids.length;
+  // John (2026-12-03): no header widgets in the current look; just the title and "+ Add".
+  const moon = CLASSIC && cozy && ui.view === 'focus' && fun('three') && th && th.ids.length;
   $('moon').hidden = !moon;
   if (moon) {
     // It counts the day's bonus picks that have been logged (not chores finished); a tap goes to them.
@@ -1392,7 +1841,8 @@ function renderHead(showSetup) {
     $('moon').tabIndex = 0;
   }
   // Tidepool: the jar lives on Progress. The home tabs show one slim chip with its count; a tap opens Progress.
-  const chip = isTide() && !showSetup && ui.view !== 'review' && fun('jar') && !!rewards;
+  // John (2026-12-03): the gems and the jar live only on Progress; the gem flies to the Progress tab.
+  const chip = false;
   $('gem-chip').hidden = !chip;
   if (chip) {
     // Tidepool audit fix 3: while the full-jar card is up the chip says the jar is full, not 0.
@@ -1642,6 +2092,19 @@ function renderThree() {
   const names = th.ids.map(id => rowById(id)).filter(Boolean);
   if (!names.length) { box.hidden = true; return; }
   box.hidden = false;
+  // John (2026-12-03): no header circle. Today's three is one quiet line at the top of Habits, its
+  // picks named (a tick when logged today); the habits themselves are logged from the list.
+  if (!CLASSIC) {
+    box.classList.remove('three-slim');
+    box.classList.add('three-line');
+    box.dataset.place = 'top';
+    const list = $('focus-list');
+    if (box.nextElementSibling !== list) list.before(box);
+    box.replaceChildren(h('p', { class: 'three-quiet', id: 'three-status' },
+      h('span', { class: 'three-label', text: th.complete ? 'Today’s three done · bonus gem earned ✓' : `Today’s three for a bonus gem (${th.done.length} of ${names.length}): ` }),
+      ...(th.complete ? [] : names.flatMap((r, i) => [i ? ' · ' : '', h('span', { class: 'pick-name' + (th.done.includes(r.id) ? ' done' : ''), 'data-pick': r.id, 'data-done': String(th.done.includes(r.id)), text: (th.done.includes(r.id) ? '✓ ' : '') + r.name })]))));
+    return;
+  }
   // Pre-wife audit: on a long board (more than 6 habits) the picks sit above the list until they
   // are all logged, so they are not lost below "Done today"; the gold badge also jumps to them.
   // Tidepool audit fix 5: always, not only on a long board; in Tidepool it is a slim line.
@@ -1949,7 +2412,7 @@ function renderRewards() {
   if (fun('weeks') && weeks) {
     const tw = weeks.thisWeek;
     box.append(h('section', { class: 'reward-block', id: 'weeks', 'data-total': String(weeks.total) },
-      h('h3', { text: `Weeks on track: ${weeks.total}` }),
+      h('h3', { text: `Weeks on track: ${weeks.total}` + (cameBackThisWeek(weeks) ? ' · welcome back' : '') }),
       isCozy() ? lanternRow(weeks) : null,
       tw && tw.n ? h('p', { id: 'weeks-now', text: `This week so far: ${tw.hits} of ${tw.n} weekly goals on track.` }) : null,
       h('p', { class: 'muted small', text: 'A week counts when about half of its goals are met (1 of 3, 6 of 12). A daily habit counts with any effort on 3 days, so rest days are fine. Rest weeks and missed weeks never reset the count.' })));
@@ -2161,6 +2624,34 @@ function flash(kind, text) {
   return true;
 }
 
+/**
+ * Deep demo fix 4: one full goal card a day. Whether today's was shown is kept on this phone (per
+ * channel), so later goals the same day get the small flash, also after a reload.
+ */
+const GOAL_CARD_KEY = DB_NAME + '-goalcard';
+function firstGoalCardToday() {
+  if (CLASSIC || !isTide() || !loud() || !$('moment').hidden || document.querySelector('dialog[open]')) return false;
+  const day = todayKey();
+  let last = null;
+  try { last = localStorage.getItem(GOAL_CARD_KEY); } catch { /* private mode: in memory only */ }
+  if ((last || ui.goalCardDay) === day) return false;
+  ui.goalCardDay = day;
+  try { localStorage.setItem(GOAL_CARD_KEY, day); } catch { /* kept in memory */ }
+  return true;
+}
+const MINI_FLASH_MS = 1400;
+/** A small "Goal reached" pill at the top that never covers a button or takes a tap. */
+function miniFlash(text) {
+  if (CLASSIC || !loud()) return false;
+  let el = $('mini-flash');
+  if (!el) { el = h('p', { id: 'mini-flash', class: 'mini-flash', 'aria-hidden': 'true' }); document.body.append(el); }
+  el.textContent = '✓ ' + text;
+  el.hidden = false;
+  clearTimeout(miniFlash.t);
+  miniFlash.t = setTimeout(() => { el.hidden = true; }, MINI_FLASH_MS);
+  return true;
+}
+
 function burst(container, count = 14) {
   if (!loud() || reducedMotion() || !container) return;
   const colors = ['var(--bead-color)', '#e0a100', '#d4622a', '#127a88', '#6a46b8', '#2f6e2d'];
@@ -2215,15 +2706,35 @@ function renderReview() {
       s.activeDays ? null : h('p', { class: 'muted small', id: 'ws-quiet', text: week === thisWeek ? 'Nothing logged yet this week. One small thing counts.' : 'A quiet week. Rest weeks are fine.' })));
     list.append(h('h3', { class: 'ws-by', text: 'Habit by habit' }));
   }
-  for (const it of items) {
-    list.append(h('article', { class: 'review-card', 'data-row': it.row.id, 'data-name': it.row.name, 'data-state': it.state },
+  // Deep demo fix 7: what she did comes first; habits with nothing at all this week fold into one
+  // "Rested this week" line, so a bad week is never a wall of zeros.
+  const rested = CLASSIC ? [] : items.filter(it => !it.row.todo && !it.archived && it.strip.every(c => !(c.amount > 0)));
+  const shown = CLASSIC ? items : items.filter(it => !rested.includes(it));
+  const reviewCard = it => h('article', { class: 'review-card', 'data-row': it.row.id, 'data-name': it.row.name, 'data-state': it.state },
       h('p', { class: 'row-name' }, h('span', { text: it.row.name }), it.archived ? h('span', { class: 'row-sched', text: 'Archived' }) : it.row.todo ? h('span', { class: 'row-sched', text: 'To-do' }) : it.paused ? h('span', { class: 'row-sched', text: 'Paused' }) : null),
       h('p', { class: 'review-head', 'data-headline': it.headline, text: effortFirst(it.headline) }),
       h('div', { class: 'strip' }, it.strip.map((c, i) => h('span', {
         class: 'day' + (c.reached || (c.reached === null && c.amount > 0) ? ' hit' : '') + (c.future || c.before || c.paused ? ' off' : ''), 'data-paused': c.paused ? 'true' : null,
         'data-date': c.date, 'data-amount': String(c.amount), title: dateLabel(c.date, state.zone) + (c.paused ? ' (paused)' : ''),
-      }, h('b', { text: letters[i] }), c.future || c.before || c.paused ? '–' : c.reached ? '✓' : String(c.amount))))));
+      }, h('b', { text: letters[i] }), c.future || c.before || c.paused ? '–' : c.reached ? '✓' : String(c.amount)))));
+  for (const it of shown) list.append(reviewCard(it));
+  if (rested.length) {
+    const words = week === thisWeek ? 'Not yet this week' : 'Rested this week';
+    const d = h('details', { class: 'week-rested', id: 'week-rested', 'data-count': String(rested.length), open: !!ui.restedOpen },
+      h('summary', { text: `${words}: ${rested.length} ${rested.length === 1 ? 'habit' : 'habits'}` }),
+      ...rested.map(reviewCard));
+    d.addEventListener('toggle', () => { ui.restedOpen = d.open; });
+    list.append(d);
   }
+}
+
+/** Deep demo fix 7: she came back this week after a break (a welcome-back day, or a rest week before it). */
+function cameBackThisWeek(weeks) {
+  if (CLASSIC || !weeks || !weeks.thisWeek || weeks.thisWeek.rest) return false;
+  const start = weekStartOf(todayKey());
+  if ((rewards && rewards.welcomeDates || []).some(d => d >= start)) return true;
+  const last = weeks.weeks[weeks.weeks.length - 1];
+  return !!(last && last.week === addDays(start, -7) && last.rest);
 }
 
 function whenLabel(t) {
@@ -2258,7 +2769,11 @@ function renderBoard() {
     const body = h('div', { id: listId, hidden: !isOpen, class: compact ? 'line-list' : null });
     for (const sg of g.subgroups) {
       if (!g.custom && g.category === 'Workouts') body.append(h('h3', { text: sg.subgroup || 'Other' }));
-      for (const row of sg.rows) body.append(compact ? rowLine(stateOf(row.id), sg.rows) : rowCard(stateOf(row.id), sg.rows));
+      for (const row of sg.rows) {
+        body.append(compact ? rowLine(stateOf(row.id), sg.rows) : rowCard(stateOf(row.id), sg.rows));
+        const long = pausedLong(row);
+        if (long) body.append(long);
+      }
     }
     board.append(h('section', { class: 'category', 'data-category': g.custom ? null : g.category, 'data-group': g.custom ? g.category : null }, toggle, body));
   });
@@ -2289,9 +2804,25 @@ function rowLine(st, peers) {
       h('span', { class: 'line-title', text: row.name }),
       // Small gems only for short goals (up to 5): a long row of them would crowd out the name; the count says the rest.
       st.fills.length <= 5 ? h('span', { class: 'beads beads-small', 'aria-hidden': 'true' }, st.fills.map(f => h('span', { class: 'bead', style: `--fill:${f.toFixed(4)}`, 'data-fill': f.toFixed(4) }))) : null,
-      h('span', { class: 'line-count' + (done ? ' done' : ''), text: `${total}/${goal}` })),
+      h('span', { class: 'line-count' + (done ? ' done' : ''), text: st.status === 'paused' ? 'Paused' : `${total}/${goal}` })),
     h('button', { class: 'btn line-log' + (done ? ' done' : ''), type: 'button', 'data-action': 'preset', disabled: !st.ready, 'aria-label': label, text: sign,
       onclick: () => (st.items ? logAmount(st, 1, st.nextItem.id) : logAmount(st, st.preset)) }));
+}
+
+/** Deep demo fix 6: a habit paused more than 2 weeks gets a gentle line in All, with Resume. */
+const PAUSED_LONG_DAYS = 14;
+function pausedSince(row) {
+  if (!row.paused || !Array.isArray(row.pauses)) return null;
+  const open = row.pauses[row.pauses.length - 1];
+  return open && open.to === null && Number.isFinite(open.from) ? localDate(open.from, state.zone) : null;
+}
+function pausedLong(row) {
+  if (CLASSIC || row.archived || row.todo) return null;
+  const since = pausedSince(row);
+  if (!since || daysBetween(since, todayKey()) <= PAUSED_LONG_DAYS) return null;
+  return h('p', { class: 'paused-long small', 'data-paused-long': row.id },
+    h('span', { text: `${row.name}: paused since ${dateLabel(since, state.zone)} · ` }),
+    h('button', { class: 'link-btn', type: 'button', 'data-action': 'resume', 'aria-label': `Resume ${row.name}`, text: 'Resume', onclick: () => pause(row, false) }));
 }
 
 async function saveCompactAll(on) {
@@ -2379,6 +2910,7 @@ function rowCard(st, peers) {
     // A build-up plan says where it stands: the target and what the next step needs.
     (() => { const ps = row.plan && st.started ? planStatus(row, state.events, now(), state.zone) : null;
       return ps ? h('p', { class: 'row-plan', 'data-plan': ps.state, text: ps.line }) : null; })(),
+    comebackOffer(st),
     st.pending ? h('p', { class: 'row-pending', text: `New goal from ${dateLabel(localDate(st.pending.effectiveFrom, state.zone), state.zone)}: ${ruleSummary(st.pending.rule)}` }) : null,
     row.category === 'Workouts' ? (() => {
       const n = setsToday(state.events, row.id, localDate(now(), state.zone));
@@ -2431,7 +2963,8 @@ function rowCard(st, peers) {
 }
 
 function renderArchived() {
-  const archived = state.rows.filter(r => r.archived).sort((a, b) => a.order - b.order);
+  // Deep demo fix 10: in the current look removed tasks have their own list on Tasks.
+  const archived = state.rows.filter(r => r.archived && (CLASSIC || !r.todo)).sort((a, b) => a.order - b.order);
   $('archived').hidden = archived.length === 0;
   $('archived-toggle').textContent = hw`Archived rows (${archived.length})`;
   $('archived-toggle').setAttribute('aria-expanded', String(ui.archivedOpen));
@@ -2600,7 +3133,7 @@ async function logAmount(st, amount, itemId) {
       // A finished to-do leaves the list by itself; its log and bead stay.
       const due = dueInstant(row, state.zone);
       notes.push(`Done: ${row.name}.` + (fun('jar') ? gw(' Its bead is in your jar.') : '')
-        + (due !== null && due > now() ? ' If you added its reminder to Calendar, delete it there.' : '')
+        + (due !== null && due > now() && !(row.repeat && !CLASSIC) ? ' If you added its reminder to Calendar, delete it there.' : '')
         + (result.next ? ` The next one is in Coming up for ${dateLabel(result.next.due.date, state.zone)}.` : ''));
       ui.todoMore = null; ui.remindFor = null; ui.remindDraft = null; ui.moved = null;
     } else if (goalNow) {
@@ -2618,12 +3151,14 @@ async function logAmount(st, amount, itemId) {
     const newBest = !!bestNote;
     if (bestNote) { notes.push(bestNote); short.push([7, bestNote]); }
     if (before.rewards && rewards) {
-      const newBadges = rewards.badges.filter(b => b.earned && !before.rewards.badges.find(x => x.key === b.key && x.earned));
-      const newStyles = rewards.styles.filter(s => s.unlocked && !before.rewards.styles.find(x => x.key === s.key && x.unlocked));
+      // Deep demo fix 10: a finished task has its own small moment (its gem, and a full jar or picture
+      // it completes), never a habit badge, a gem style or "Your first goal reached!".
+      const quietTask = row.todo && !CLASSIC;
+      const newBadges = quietTask ? [] : rewards.badges.filter(b => b.earned && !before.rewards.badges.find(x => x.key === b.key && x.earned));
+      const newStyles = quietTask ? [] : rewards.styles.filter(s => s.unlocked && !before.rewards.styles.find(x => x.key === s.key && x.unlocked));
       firsts = newBadges.map(b => b.key);
       badgeNow = newBadges.length ? newBadges[newBadges.length - 1] : null;
       jarNow = fun('jar') && rewards.jars > before.rewards.jars;
-      if (jarNow && !CLASSIC && isTide() && loud()) { ui.jarHold = true; releaseJarChip(); }
       if (fun('three') && rewards.three.complete && !before.rewards.three.complete) { notes.push(bonusNote(rewards.three.ids.length)); short.push([5, 'Today’s three done: bonus gem!']); }
       if (jarNow) { notes.push(gw(`Your bead jar is full! It moved to the ${isTide() ? 'beach' : 'shelf'} and a new jar started.`)); short.push([2, 'Jar full! A new jar started.']); }
       // A finished picture: said in the message, and shown large a moment later (when celebrations are on).
@@ -2653,7 +3188,7 @@ async function logAmount(st, amount, itemId) {
       }
       const waiting = Array.isArray(state.kv.notesDue) ? state.kv.notesDue.filter(t => typeof t === 'string') : [];
       if (firstTap) { if (later.length) await saveNotesDue([...waiting, ...later]); }
-      else if (waiting.length) { notes.push(...waiting); short.push([9, waiting.length === 1 ? waiting[0] : 'New things to see on Progress.']); await saveNotesDue([]); }
+      else if (waiting.length && !quietTask) { notes.push(...waiting); short.push([9, waiting.length === 1 ? waiting[0] : 'New things to see on Progress.']); await saveNotesDue([]); }
     }
     if (result.extra) { const x = `+${result.extra} ${unitWord(st.rule.unit, result.extra)} extra, past the goal.`; notes.push(x); short.push([10, x]); }
     ui.notice = notes.join(' ');
@@ -2669,7 +3204,7 @@ async function logAmount(st, amount, itemId) {
     feedback(allDone ? 'all' : goalNow ? 'goal' : 'drop');
     // A big first is shown with its badge art instead of the text box.
     const moment = !CLASSIC && loud() && !ui.momentShown && firsts.some(k => MOMENTS[k] && !(state.kv.moments || {})[k]);
-    milestone(firsts);
+    if (!(row.todo && !CLASSIC)) milestone(firsts);
     if (moment) { /* the moment is the celebration */ }
     else if (allDone) bigCelebration('Everything ready is done for now!');
     else {
@@ -2677,8 +3212,9 @@ async function logAmount(st, amount, itemId) {
       // Tidepool: the biggest thing this tap did shows for a moment (a finished picture opens by itself).
       if (!pictureNow) {
         if (jarNow) flash('jar', 'Jar full! It’s on the beach now.');
-        else if (badgeNow && fun('badges')) flash(badgeNow.key === 'goal-1' ? 'goal' : 'badge', badgeNow.key === 'goal-1' ? 'Your first goal reached!' : `New badge: ${badgeNow.name}`);
-        else if (goalNow && !row.todo) flash('goal', `Goal reached: ${row.name}!`);
+        else if (badgeNow && fun('badges')) (badgeNow.key === 'goal-1' && goalNow ? firstGoalCardToday() : true) && flash(badgeNow.key === 'goal-1' ? 'goal' : 'badge', badgeNow.key === 'goal-1' ? 'Your first goal reached!' : `New badge: ${badgeNow.name}`);
+        // Deep demo fix 4: the full goal card is for the day's first goal; later goals get a small flash.
+        else if (goalNow && !row.todo) { if (firstGoalCardToday()) flash('goal', `Goal reached: ${row.name}!`); else miniFlash(`Goal reached: ${row.name}!`); }
       }
     }
     if (row.category === 'Workouts') startRest();
@@ -2798,9 +3334,79 @@ function openSettings() {
   $('share-backup').hidden = !(navigator.canShare && navigator.canShare({ files: [new File(['{}'], 'x.json', { type: 'application/json' })] }));
   renderPutBack();
   renderZoneSetting();
+  renderBreak();
   $('zone-msg').textContent = '';
   $('settings-zone').textContent = `Weeks start Monday. ${APP_VERSION}.`;
   $('settings').showModal();
+}
+
+/**
+ * Deep demo fix 6: Settings › Taking a break pauses every habit at once, with an optional return
+ * date, and resumes them all with one tap (or by itself on the return date). The break is kept in the
+ * board's settings (and backups): {since, until|null, rows: the habits it paused}. Habits already
+ * paused before the break stay paused when it ends.
+ */
+const breakOf = () => { const b = settingsOf().takingBreak; return b && typeof b === 'object' && Array.isArray(b.rows) ? b : null; };
+function renderBreak() {
+  const box = $('break-box');
+  if (CLASSIC) { box.hidden = true; box.replaceChildren(); return; }
+  box.hidden = false;
+  const b = breakOf();
+  const habits = state.rows.filter(r => !r.archived && !r.todo);
+  if (b) {
+    box.replaceChildren(h('h3', { text: 'Taking a break' }),
+      h('p', { id: 'break-now', text: `On a break since ${dateLabel(b.since, state.zone)}` + (b.until ? `, back ${dateLabel(b.until, state.zone)}.` : '.') + ' Your habits, goals and history are kept.' }),
+      h('div', { class: 'row-actions' }, h('button', { class: 'btn', type: 'button', id: 'break-end', text: 'I’m back: resume all habits', onclick: () => endBreak(false) })));
+    return;
+  }
+  const until = h('input', { type: 'date', id: 'break-until', min: addDays(todayKey(), 1), value: ui.breakUntil || '' });
+  until.addEventListener('input', () => { ui.breakUntil = until.value; });
+  until.addEventListener('change', () => { ui.breakUntil = until.value; });
+  box.replaceChildren(h('h3', { text: 'Taking a break' }),
+    h('p', { class: 'muted small', text: 'Ill, away or just need a rest? Pause every habit at once. Nothing is lost, and missed days don’t count against you.' }),
+    h('label', { for: 'break-until', text: 'Back on (optional)' }), until,
+    h('p', { class: 'muted small', id: 'break-msg', role: 'status' }),
+    h('div', { class: 'row-actions' }, h('button', { class: 'btn btn-light', type: 'button', id: 'break-start', disabled: !habits.some(r => !r.paused), text: 'Pause all habits', onclick: () => startBreak(until.value) })));
+}
+async function startBreak(until) {
+  const today = todayKey();
+  if (until && (!isDateKey(until) || until <= today)) { $('break-msg').textContent = 'Pick a date after today, or leave it empty.'; return; }
+  const rows = state.rows.filter(r => !r.archived && !r.todo && !r.paused).map(r => r.id);
+  const ok = await guarded(null, async () => {
+    for (const id of rows) await store.setPaused(id, true);
+    await store.setKv('settings', { ...(state.kv.settings || {}), takingBreak: { since: today, until: until || null, rows } });
+    return true;
+  });
+  if (!ok) return;
+  ui.breakUntil = '';
+  ui.notice = `Enjoy your break. ${rows.length} ${rows.length === 1 ? 'habit is' : 'habits are'} paused` + (until ? ` until ${dateLabel(until, state.zone)}.` : '. Resume them all from Settings when you’re back.');
+  announce(ui.notice);
+  await reload();
+  if ($('settings').open) renderBreak();
+}
+async function endBreak(byDate) {
+  const b = breakOf();
+  if (!b) return;
+  const back = b.rows.filter(id => { const r = rowById(id); return r && r.paused && !r.archived; });
+  const ok = await guarded(null, async () => {
+    for (const id of back) await store.setPaused(id, false);
+    const s = { ...(state.kv.settings || {}) }; delete s.takingBreak;
+    await store.setKv('settings', s);
+    return true;
+  });
+  if (!ok) return;
+  ui.notice = `Welcome back! ${back.length} ${back.length === 1 ? 'habit is' : 'habits are'} on again` + (byDate ? ', as planned.' : '.') + ' Start with one small thing.';
+  announce(ui.notice);
+  await reload();
+  if ($('settings').open) renderBreak();
+}
+/** On the return date the break ends by itself, once (called after each load). */
+let breakEnding = false;
+async function breakDue() {
+  const b = !CLASSIC && breakOf();
+  if (!b || !b.until || b.until > todayKey() || breakEnding) return;
+  breakEnding = true;
+  try { await endBreak(true); } finally { breakEnding = false; }
 }
 
 function renderZoneSetting() {
@@ -3123,6 +3729,14 @@ async function archive(row, archived) {
   if (!(await guarded(row.id, () => store.setArchived(row.id, archived)))) return;
   ui.moreFor = null;
   const text = archived ? `${row.name} archived. Its history is kept.` : `${row.name} restored.`;
+  if (row.todo && !CLASSIC) {
+    // Deep demo fix 10: Remove has an Undo, like Done and Tomorrow, and says where it went in task words.
+    ui.todoMore = null; ui.remindFor = null; ui.remindDraft = null; ui.calOffer = null; ui.renameFor = null; ui.rowMsg[row.id] = null;
+    if (archived) { ui.moved = { rowId: row.id, kind: 'remove', text: `${row.name} removed. It’s under Removed tasks at the bottom of Tasks.` }; ui.notice = ''; announce(ui.moved.text + ' Undo is next to it.'); }
+    else { if (ui.moved && ui.moved.rowId === row.id) ui.moved = null; ui.notice = `${row.name} is back on your to-dos.`; announce(ui.notice); }
+    await reload();
+    return;
+  }
   if (row.todo) ui.notice = archived ? hw`${row.name} removed. You can restore it from “Archived rows” on the Board.` : `${row.name} is back on your to-dos.`;
   announce(row.todo ? ui.notice : text);
   await reload();
@@ -3365,7 +3979,8 @@ function openPlan(row) {
     const act = (key, text, fn, off) => h('button', { class: 'btn btn-light', type: 'button', 'data-action': key, text, disabled: !!off, onclick: fn });
     kids.push(h('div', { class: 'row-actions plan-actions' },
       act('plan-pause', plan.paused ? 'Resume plan' : 'Pause plan', () => planChange(row, () => store.setPlan(row.id, { ...row.plan, paused: !plan.paused }), plan.paused ? 'Plan resumed.' : 'Plan paused. Your goal stays where it is.')),
-      act('plan-ease', 'Ease off (one step down)', () => { if (confirm(`Ease off?\n\n${row.name}: the goal goes down by ${plan.step}, to ${Math.max(1, goal - plan.step)}. Your target stays ${plan.target}, and the plan carries on from there.`)) planNudge(row, 'down'); }, goal <= 1),
+      // Deep demo fix 5: Ease off and Step up move by the habit's own tap size, so the button can always finish the goal.
+      act('plan-ease', 'Ease off (one step down)', () => { if (confirm(`Ease off?\n\n${row.name}: the goal goes down by ${tapStep(st, plan)}, to ${Math.max(1, goal - tapStep(st, plan))}. Your target stays ${plan.target}, and the plan carries on from there.`)) planNudge(row, 'down'); }, goal <= 1),
       // Offered when more than the goal was logged in this period.
       st.extra > 0 && !plan.reached ? act('plan-up', 'Step up now', () => planNudge(row, 'up')) : null,
       act('plan-remove', 'Remove plan', () => { if (confirm(`Remove the build-up plan from ${row.name}?\n\nThe goal stays at ${goal}. Nothing logged changes.`)) planChange(row, () => store.setPlan(row.id, null), 'Plan removed. The goal stays as it is.'); })));
@@ -3397,9 +4012,55 @@ async function savePlan() {
   await planChange(row, () => store.setPlan(row.id, plan), row.plan ? 'Plan saved.' : `Plan started: ${row.name} builds up to ${target}. The goal steps up only when you’ve earned it.`);
 }
 
+/**
+ * Deep demo fix 5: after 5 or more quiet days, a build-up plan offers "Start back at a lighter goal?"
+ * once, with one tap: down to the goal it had before the gap if it rose since, otherwise to about 70%
+ * of today's goal (in whole taps). "Not now" is kept on this phone for that gap.
+ */
+const COMEBACK_QUIET_DAYS = 5;
+const COMEBACK_KEY = DB_NAME + '-comeback';
+const comebackSaid = () => { try { const m = JSON.parse(localStorage.getItem(COMEBACK_KEY) || '{}'); return m && typeof m === 'object' && !Array.isArray(m) ? m : {}; } catch { return {}; } };
+function comebackGoal(st) {
+  const row = st && st.row;
+  if (CLASSIC || !row || !row.plan || row.paused || row.plan.paused || row.archived || row.todo || !st.started || st.total > 0 || st.pending) return null;
+  const undone = undoneIds(state.events);
+  const logs = state.events.filter(e => e.type === 'log' && e.rowId === row.id && !undone.has(e.id));
+  if (!logs.length) return null;
+  const last = logs.reduce((a, b) => ((b.atMs ?? 0) > (a.atMs ?? 0) ? b : a));
+  const today = todayKey();
+  if (daysBetween(last.boardDate, today) - 1 < COMEBACK_QUIET_DAYS) return null;
+  if (comebackSaid()[row.id] === last.boardDate) return null;
+  const goal = st.goal, tap = tapStep(st, row.plan);
+  const rev = revisionAt(row, last.atMs ?? Date.parse(last.at));
+  const before = rev ? goalOf(normalizeRule(rev.rule)) : goal;
+  let to = before < goal ? before : Math.round((goal * 0.7) / tap) * tap;
+  to = Math.max(tap, Math.min(to, goal - tap));
+  if (!(to >= 1 && to < goal)) return null;
+  return { to, before, last: last.boardDate, quiet: daysBetween(last.boardDate, today) - 1 };
+}
+function comebackOffer(st) {
+  const c = comebackGoal(st);
+  if (!c) return null;
+  const row = st.row, unit = unitWord(st.rule.unit, c.to);
+  const no = () => { try { localStorage.setItem(COMEBACK_KEY, JSON.stringify({ ...comebackSaid(), [row.id]: c.last })); } catch { /* the offer then shows again next time */ } render(); };
+  return h('div', { class: 'comeback', 'data-comeback': String(c.to) },
+    h('p', { class: 'small', text: `Start back at a lighter goal? ${c.to} ${unit} instead of ${st.goal}, and build up again from there.` }),
+    h('div', { class: 'row-actions' },
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'comeback-yes', text: `Yes, ${c.to} ${unit}`, onclick: async () => {
+        let res;
+        try { res = await store.planNudge(row.id, 'to', { to: c.to }); } catch (err) { ui.rowMsg[row.id] = { text: err.code === 'invalid' ? err.message : 'Not saved. Try again.', error: true }; render(); return; }
+        const said = `Welcome back. ${row.name}: the goal is ${res.to} ${unitWord(st.rule.unit, res.to)} ${res.startsNow ? 'from now' : 'from the next reset'}. Your target stays ${row.plan.target}.`;
+        try { localStorage.setItem(COMEBACK_KEY, JSON.stringify({ ...comebackSaid(), [row.id]: c.last })); } catch { /* the lighter goal is saved anyway */ }
+        ui.rowMsg[row.id] = { text: said }; announce(said); await reload();
+      } }),
+      h('button', { class: 'link-btn', type: 'button', 'data-action': 'comeback-no', text: 'Not now', onclick: no })));
+}
+
+/** The step Ease off and Step up use: the habit's own tap size (the current look), else the plan's step. */
+const tapStep = (st, plan) => (!CLASSIC && st && st.rule && Number.isInteger(st.rule.perBead) && st.rule.perBead > 0 ? st.rule.perBead : plan.step);
 async function planNudge(row, dir) {
   let res;
-  try { res = await store.planNudge(row.id, dir); }
+  try { res = await store.planNudge(row.id, dir, { step: tapStep(stateOf(row.id), row.plan) }); }
   catch (err) { $('plan-error').textContent = store.closed ? 'A newer version is ready. Reloading…' : err.code === 'invalid' ? err.message : 'Not saved. Try again.'; return; }
   const when = res.startsNow ? 'from now' : 'from the next reset';
   await planChange(row, async () => {}, dir === 'up' ? `Stepped up: the goal is ${res.to} ${when}.` : `Eased off: the goal is ${res.to} ${when}. That’s fine.`);
