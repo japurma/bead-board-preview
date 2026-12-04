@@ -14,6 +14,7 @@ import { deviceZone, isValidZone, localDate, periodAt, dateLabel, WEEK_START, st
 import { planTakes, validatePlan, planDecision, ruleForGoal, newPlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { validateRoutines, MAX_NOTE } from './extras.js';
 import { NEW_KV, validateNewKey } from './boardkeys.js';
+import { ruleOf } from './dates.js';
 
 // The database name comes from the channel: the real app's name never changes; the preview
 // copy has one of its own (see channel.js).
@@ -573,6 +574,8 @@ class Store {
         else {
           delete row.repeatBase;
           if (row.repeat && row.repeat.day !== undefined) row.repeat = { ...row.repeat, day: Number(next.date.slice(8, 10)) };
+          // Build M (m4.17): a "second Sunday" repeat takes the new date's weekday and week of the month.
+          if (row.repeat && row.repeat.nth) { const r = ruleOf(next.date); row.repeat = { ...row.repeat, nth: { nth: r.nth, weekday: r.weekday } }; }
         }
       }
     }
@@ -584,7 +587,7 @@ class Store {
     if (repeat === null) delete row.repeat;
     else if (repeat !== undefined) {
       if (validateRepeat(repeat).length) return abort(fail('invalid', validateRepeat(repeat).join(' ')));
-      row.repeat = { every: repeat.every, unit: repeat.unit, ...(repeat.after === true ? { after: true } : {}) };
+      row.repeat = { every: repeat.every, unit: repeat.unit, ...(repeat.after === true ? { after: true } : {}), ...(repeat.nth ? { nth: { nth: repeat.nth.nth, weekday: repeat.nth.weekday } } : {}) };
       // Months and years remember their day of the month (review m4.6 M2).
       const anchor = row.repeatBase || (row.due && row.due.date);
       if ((repeat.unit === 'months' || repeat.unit === 'years') && anchor) row.repeat.day = Number(anchor.slice(8, 10));

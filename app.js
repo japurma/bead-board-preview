@@ -18,8 +18,13 @@ import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, whereOnBoar
 import {
   readyTodos, comingUp, todoReady, showDate, whenText, repeatText, repeatLine, validateRepeat, taskMessage, readTaskLink, tonightTime,
   DEFAULT_SHOW_DAYS, SHOW_CHOICES, REPEAT_UNITS, REPEAT_MAX, MAX_REPEAT, everyText, repeatFrom, cleanTitle,
-  farLabel, countsFromDone, MAX_NOTE as MAX_TASK_NOTE,
+  farLabel, countsFromDone, MAX_NOTE as MAX_TASK_NOTE, MONTH_UNITS, validNth,
 } from './todos.js';
+import { ruleOf, slimLine, datesToday, headsUpDue, datesBySoonest, prepTask, prunePast, daysWords, nextOccurrence as dateNext, DATE_CHIPS, ruleWords } from './dates.js';
+import { MAX_DATE_TITLE, MAX_DATES, freshWeekPlan } from './boardkeys.js';
+/** Build M: the date's weekday-of-month ("second Sunday"), as stored on a task's repeat and in words. */
+const nthOf = key => { const r = ruleOf(key); return { nth: { nth: r.nth, weekday: r.weekday }, words: ruleWords(r).replace(/ in \w+$/, '').replace(/^\w/, c => c.toLowerCase()) }; };
+const ordinalDay = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 import { STARTERS, FIRST_STARTER } from './templates.js';
 import { makeBackup, readBackup, backupFileName } from './backup.js';
 import { newItemCounts } from './boardkeys.js';
@@ -32,7 +37,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.16-2026-12-04.1';
+export const APP_VERSION = 'm4.17-2026-12-04.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -104,6 +109,14 @@ async function guarded(rowId, fn) {
 
 async function reload() {
   state = await store.loadAll();
+  // m4.17: one-time Dates that passed over 30 days ago, and past days' pencil marks, are cleared as the board loads.
+  if (!CLASSIC) {
+    const today = localDate(now(), state.zone);
+    try {
+      if (Array.isArray(state.kv.dates) && prunePast(state.kv.dates, today).length !== state.kv.dates.length) { await store.saveBoardKey('dates', prunePast(state.kv.dates, today)); state.kv.dates = prunePast(state.kv.dates, today); }
+      if (Array.isArray(state.kv.weekPlan) && freshWeekPlan(state.kv.weekPlan, today).length !== state.kv.weekPlan.length) { await store.saveBoardKey('weekPlan', freshWeekPlan(state.kv.weekPlan, today)); state.kv.weekPlan = freshWeekPlan(state.kv.weekPlan, today); }
+    } catch { /* tidy again next time */ }
+  }
   // Build-up plans: at the first look in a new day (or week), each plan decides once whether its
   // goal steps up or holds. The store makes the decision in one write; here it is only shown.
   if (state.rows.some(r => r.plan && planDecision(r, state.events, now(), state.zone).action !== 'none')) {
@@ -389,6 +402,7 @@ function renderHabitSections() {
   }
   for (const k of Object.keys(groups)) groups[k].sort(byOrder);
   box.dataset.count = String(groups.today.length);
+  box.append(...datesOnHabits());
   if (!habits.length) { box.append(h('p', { class: 'muted empty', text: 'No habits yet. Tap “+ Add” to add one.' })); return; }
   // Deep demo fix 3: a long Today uses the short rows (above 8 habits); the folded sections always do.
   const set = settingsOf().compactToday;
@@ -710,6 +724,8 @@ function renderTodos() {
             return el; }),
           shown.length < these.length ? h('button', { class: 'link-btn show-more', type: 'button', 'data-more': k, text: `Show ${these.length - shown.length} more`, onclick: () => { ui.secAll = { ...(ui.secAll || {}), [k]: true }; render(); } }) : null].filter(Boolean) : []))));
     }
+    const preps = datePrepCards(today);
+    if (preps.length && !q) parts.unshift(h('div', { class: 'date-prep-box', id: 'date-prep' }, ...preps));
     $('todo-list').replaceChildren(...parts);
     $('todo-list').dataset.count = String(items.length);
     $('todo-list').dataset.folded = folded ? 'true' : 'false';
@@ -1150,7 +1166,7 @@ function whenPanelNow(row, due) {
     date: due ? due.date : '', time: (due && due.time) || '',
     showDays: Number.isInteger(row.showDays) ? row.showDays : DEFAULT_SHOW_DAYS,
     every: row.repeat ? String(row.repeat.every) : '', unit: row.repeat ? row.repeat.unit : 'days', alert: alertFor(row.id),
-    after: countsFromDone(row.repeat), dayAlert: dayAlertFor(row.id), note: row.note || '',
+    after: countsFromDone(row.repeat), dayAlert: dayAlertFor(row.id), note: row.note || '', nth: !!(row.repeat && validNth(row.repeat.nth)),
   });
   if (draft.pick === undefined) draft.pick = repeatPickOf(draft);
   if (draft.dayAlert === undefined) draft.dayAlert = dayAlertFor(row.id);
@@ -1167,6 +1183,11 @@ function whenPanelNow(row, due) {
   const afterBox = h('input', { type: 'checkbox', id: 'repeat-after', checked: !!draft.after });
   afterBox.addEventListener('change', () => { draft.after = afterBox.checked; });
   const afterRow = h('label', { class: 'check-row small', for: 'repeat-after', id: 'repeat-after-row' }, afterBox, h('span', { text: ' Count from when I finish it (a haircut, a filter)' }));
+  // Build M (m4.17): months and years may keep the weekday ("the second Sunday") instead of the day number.
+  const nthBox = h('input', { type: 'checkbox', id: 'repeat-nth', checked: !!draft.nth });
+  nthBox.addEventListener('change', () => { draft.nth = nthBox.checked; });
+  const nthText = h('span');
+  const nthRow = h('label', { class: 'check-row small', for: 'repeat-nth', id: 'repeat-nth-row' }, nthBox, nthText);
   const alert = bind(h('select', { id: 'remind-alert' }, ALERTS.map(([n, t]) => h('option', { value: String(n), selected: n === draft.alert, text: t }))), 'alert', true);
   alert.addEventListener('change', () => rememberAlert(row.id, Number(alert.value)));
   const dayAlert = bind(h('select', { id: 'remind-day-alert' }, DAY_ALERTS.map(([n, t]) => h('option', { value: String(n), selected: n === draft.dayAlert, text: t }))), 'dayAlert', true);
@@ -1182,6 +1203,9 @@ function whenPanelNow(row, due) {
     afterRow.hidden = !dayWeek;
     const after = dayWeek && !!draft.after;
     const dated = !!draft.date && isDateKey(draft.date);
+    const monthYear = ok && !!MONTH_UNITS[r.unit] && dated;
+    nthRow.hidden = !monthYear;
+    if (monthYear) { const w = nthOf(draft.date); nthText.textContent = ` On the ${w.words} each time, not the ${ordinalDay(Number(draft.date.slice(8)))}`; if (draft.nth) r.nth = w.nth; }
     const from = dated && (today <= draft.date || !after) ? draft.date : today;
     // Codex demo 3 (m4.11) and B2 (m4.12): a repeat keeps the task's own date, so the words say which day and the next date.
     preview.textContent = !ok ? '' : !after && dated
@@ -1199,6 +1223,7 @@ function whenPanelNow(row, due) {
       : 'give it a date to add it to Calendar.');
   };
   afterBox.addEventListener('change', refresh);
+  nthBox.addEventListener('change', refresh);
   const note = h('input', { type: 'text', id: 'todo-note', maxlength: String(MAX_TASK_NOTE), value: draft.note || '', placeholder: 'Account number, phone, address, code…', autocomplete: 'off' });
   note.addEventListener('input', () => { draft.note = note.value; });
   pick.addEventListener('change', () => {
@@ -1226,7 +1251,7 @@ function whenPanelNow(row, due) {
     h('div', { class: 'field-row' },
       h('div', {}, h('label', { for: 'remind-date', text: 'Date' }), date),
       h('div', {}, h('label', { for: 'remind-time', text: 'Time (optional)' }), time)),
-    h('label', { for: 'repeat-pick', text: 'Repeat' }), pick, custom, afterRow, preview,
+    h('label', { for: 'repeat-pick', text: 'Repeat' }), pick, custom, afterRow, nthRow, preview,
     alertLabel, alert, dayAlertLabel, dayAlert,
     honest,
     h('label', { for: 'todo-note', text: 'Note (optional)' }), note,
@@ -1308,7 +1333,8 @@ function readWhen() {
   if (d.time && !d.date) return { error: 'Pick a date to go with the time.' };
   let repeat = null;
   if (String(d.every || '').trim() !== '') {
-    repeat = { every: Number(d.every), unit: d.unit, ...(!CLASSIC && d.after && REPEAT_UNITS[d.unit] ? { after: true } : {}) };
+    repeat = { every: Number(d.every), unit: d.unit, ...(!CLASSIC && d.after && REPEAT_UNITS[d.unit] ? { after: true } : {}),
+      ...(!CLASSIC && d.nth && MONTH_UNITS[d.unit] && isDateKey(d.date) ? { nth: nthOf(d.date).nth } : {}) };
     if (validateRepeat(repeat).length) return { error: validateRepeat(repeat)[0] };
   }
   if (typeof d.note === 'string' && d.note.trim().length > MAX_TASK_NOTE) return { error: `Keep the note to ${MAX_TASK_NOTE} characters.` };
@@ -1441,7 +1467,7 @@ async function saveReminder(row, how, fromRow = false) {
   // Fix 1: a repeating task writes its repeat into the file, so Calendar repeats the event and its alert.
   // The day of the month comes from the task's own repeat when it has one.
   // B2 (m4.12): a repeat counted from when it is finished can't be followed by Calendar, so the file holds this date only.
-  const repeat = v.repeat && !countsFromDone(v.repeat) ? { every: v.repeat.every, unit: v.repeat.unit, ...(row.repeat && row.repeat.unit === v.repeat.unit && Number.isInteger(row.repeat.day) ? { day: row.repeat.day } : {}) } : null;
+  const repeat = v.repeat && !countsFromDone(v.repeat) ? { every: v.repeat.every, unit: v.repeat.unit, ...(row.repeat && row.repeat.unit === v.repeat.unit && Number.isInteger(row.repeat.day) ? { day: row.repeat.day } : {}), ...(validNth(v.repeat.nth) ? { nth: v.repeat.nth } : {}) } : null;
   // Every date of a repeating series is one Calendar event, so adding a later one updates it.
   const uid = `${CLASSIC || !repeat ? row.id : seriesRoot(row.id)}@bead-board`;
   const noteText = !CLASSIC ? (typeof v.note === 'string' ? v.note.trim() : row.note || '') : '';
@@ -1487,7 +1513,7 @@ async function saveAllDay(row, v, how) {
   const prev = row.due && !validateDue(row.due).length ? row.due : null;
   const sequence = prev ? (prev.seq || 0) + (prev.date === v.due.date && !prev.time ? 0 : 1) : 0;
   const days = Number((ui.remindDraft || {}).dayAlert) || 0;
-  const repeat = v.repeat && !countsFromDone(v.repeat) ? { every: v.repeat.every, unit: v.repeat.unit, ...(row.repeat && row.repeat.unit === v.repeat.unit && Number.isInteger(row.repeat.day) ? { day: row.repeat.day } : {}) } : null;
+  const repeat = v.repeat && !countsFromDone(v.repeat) ? { every: v.repeat.every, unit: v.repeat.unit, ...(row.repeat && row.repeat.unit === v.repeat.unit && Number.isInteger(row.repeat.day) ? { day: row.repeat.day } : {}), ...(validNth(v.repeat.nth) ? { nth: v.repeat.nth } : {}) } : null;
   const uid = `${!repeat ? row.id : seriesRoot(row.id)}@bead-board`;
   const noteText = typeof v.note === 'string' ? v.note.trim() : row.note || '';
   const ics = buildAllDayIcs({ uid, title: row.name, date: v.due.date, now: now(), sequence, alertDays: days, repeat, note: noteText });
@@ -2054,6 +2080,8 @@ async function addOneDate(v) {
   const say = text => { $('date-msg').textContent = text; announce(text); };
   if (!cleanTitle(a.name)) return say('Type whose birthday it is, or what the date is.');
   if (!isDateKey(a.date)) return say('Pick its date.');
+  // m4.17: the Birthdays and dates pack adds Dates, which count down and are never overdue.
+  if (!CLASSIC) return addPackDates([{ title: cleanTitle(a.name), date: a.date, headsUp: 7 }], say);
   // The next one from today: a birthday typed with its birth year moves on to this year's (or next year's) date.
   const today = todayKey();
   let date = a.date;
@@ -2112,6 +2140,10 @@ async function addPackNow() {
   const { sel } = packPlan();
   for (const t of sel.todos) if (t.due && !isDateKey(t.due.date)) { $('packs-error').textContent = `Pick a date for ${t.name}, or clear it.`; return; }
   if (!planWords(sel)) return;
+  if (!CLASSIC && v.pack.key === 'dates') {
+    const show = name => ((v.pack.items.find(it => it.kind === 'todo' && (it.name === name || namedTitle(it, v.who || '') === name)) || {}).show) === 14 ? 14 : 7;
+    return addPackDates(sel.todos.filter(t => t.due).map(t => ({ title: t.name, date: t.due.date, headsUp: show(t.name) })), text => { $('packs-error').textContent = text; });
+  }
   let res;
   packSaving = true;
   $('packs-add').disabled = true;
@@ -2147,6 +2179,250 @@ async function addPackNow() {
   saveTab();
   await reload();
   window.scrollTo(0, 0);
+}
+
+// ---------- Countdowns and Dates (m4.17) ----------
+/** The Birthdays and dates pack: each one becomes a yearly Date (a name already among the Dates is left alone). */
+const dateKindOf = title => (/anniversar/i.test(title) ? 'anniversary' : /birthday|bday/i.test(title) ? 'birthday' : 'other');
+async function addPackDates(want, say) {
+  const list = [...datesOf()];
+  const have = new Set(list.map(d => d.title.toLowerCase()));
+  const added = [], skipped = [];
+  for (const w of want) {
+    if (have.has(w.title.toLowerCase())) { skipped.push(w.title); continue; }
+    if (list.length >= MAX_DATES) break;
+    const d = { id: newId(), title: w.title.slice(0, MAX_DATE_TITLE), kind: dateKindOf(w.title), date: w.date, repeat: 'yearly', headsUp: w.headsUp, pinned: false, createdAt: now() };
+    d.date = dateNext(d, todayKey());
+    list.push(d); have.add(w.title.toLowerCase()); added.push(d);
+  }
+  if (!added.length) return say(skipped.length ? `Already in your Dates: ${skipped.join(', ')}.` : 'Give at least one of them its date.');
+  try { await store.saveBoardKey('dates', list); }
+  catch (e) { return say(store.closed ? 'A newer version is ready. Reloading…' : e.code === 'invalid' ? e.message : 'Not saved. Try again.'); }
+  $('packs').close();
+  packView = null;
+  ui.view = 'focus'; ui.pane = 'habits'; saveTab();
+  await reload();
+  ui.notice = `Added to your Dates: ${added.map(d => d.title).join(', ')}. Each comes back every year, counts down on Habits and shows “Prepare” on Tasks a week before.` + (skipped.length ? ` Already there: ${skipped.join(', ')}.` : '');
+  announce(ui.notice);
+  render();
+  if (added.length === 1) openDates({ mode: 'saved', id: added[0].id });
+}
+// A Date is a day worth remembering: a birthday, an anniversary, a trip. It counts down, shows on its
+// day, and a yearly one rolls on by itself. It is never done, never overdue, and earns nothing.
+const datesOf = () => (Array.isArray(state.kv.dates) ? state.kv.dates : []);
+let dateView = null;   // {mode: 'list'} or {mode: 'form', id, draft} or {mode: 'saved', id}
+const HEADS_UP_WORDS = [[0, 'None'], [7, '1 week before'], [14, '2 weeks before']];
+const dateKindWords = d => (d.repeat === 'yearly' ? (d.rule ? ruleWords(d.rule) : 'Every year') : 'Once');
+const dateYearlyRepeat = d => (d.repeat === 'yearly' ? { every: 1, unit: 'years', ...(d.rule ? { nth: { nth: d.rule.nth, weekday: d.rule.weekday } } : {}) } : null);
+
+function openDates(view = { mode: 'list' }) {
+  dateView = view;
+  $('dates-error').textContent = '';
+  renderDates();
+  if (!$('dates').open) $('dates').showModal();
+}
+function openDateForm(id = null, chip = null) {
+  const d = id ? datesOf().find(x => x.id === id) : null;
+  const c = DATE_CHIPS.find(x => x.kind === chip) || DATE_CHIPS[0];
+  const draft = d ? { kind: d.kind, title: d.title, date: dateNext(d, todayKey()), yearly: d.repeat === 'yearly', headsUp: d.headsUp, pinned: !!d.pinned }
+    : { kind: c.kind, title: '', date: '', yearly: c.repeat === 'yearly', headsUp: c.headsUp, pinned: false };
+  openDates({ mode: 'form', id, draft, back: dateView && $('dates').open ? dateView.mode : null });
+}
+
+function renderDates() {
+  const v = dateView;
+  const body = $('dates-body');
+  const today = todayKey();
+  $('dates-save').hidden = v.mode !== 'form';
+  $('dates-back').hidden = !(v.mode === 'form' && v.back === 'list');
+  if (v.mode === 'list') {
+    $('dates-title').textContent = 'Dates';
+    const { coming, past } = datesBySoonest(datesOf(), today);
+    const item = x => h('button', { class: 'date-item', type: 'button', 'data-date-id': x.d.id, onclick: () => openDateForm(x.d.id) },
+      h('span', { class: 'date-days', text: x.days === 0 ? 'Today' : x.days < 0 ? '' : String(x.days) }), h('span', { class: 'date-unit', text: x.days > 0 ? (x.days === 1 ? 'day' : 'days') : '' }),
+      h('span', { class: 'date-text' }, h('strong', { text: x.d.title }), h('small', { text: `${farLabel(x.on, today, state.zone)} · ${dateKindWords(x.d)}` })));
+    body.replaceChildren(
+      ui.dateUndo ? h('p', { class: 'note', id: 'dates-undo' }, `Removed ${ui.dateUndo.d.title}. `, h('button', { class: 'link-btn', type: 'button', 'data-action': 'date-undo', text: 'Undo', onclick: undoDateRemove })) : '',
+      coming.length ? h('div', { class: 'date-list', id: 'dates-list' }, coming.map(item)) : h('p', { class: 'muted', id: 'dates-empty', text: 'No dates yet. Add a birthday, an anniversary or a trip to count down to.' }),
+      past.length ? h('details', { id: 'dates-past' }, h('summary', { text: `Past (${past.length})` }), h('div', { class: 'date-list' }, past.map(item)),
+        h('p', { class: 'muted small', text: 'One-time dates go away 30 days after they pass.' })) : '',
+      h('div', { class: 'row-actions' }, h('button', { class: 'btn', type: 'button', id: 'dates-add', text: '+ Add a date', onclick: () => openDateForm() })),
+      h('p', { class: 'muted small', text: 'Dates stay on this phone. They count down on Habits and earn no gems.' }));
+    return;
+  }
+  if (v.mode === 'saved') {
+    const d = datesOf().find(x => x.id === v.id);
+    if (!d) { dateView = { mode: 'list' }; renderDates(); return; }
+    $('dates-title').textContent = 'Date saved';
+    const on = dateNext(d, today);
+    body.replaceChildren(
+      h('p', { id: 'dates-saved', text: `${d.title}: ${farLabel(on, today, state.zone)}${d.repeat === 'yearly' ? ', every year' : ''}. ${daysTo1(on, today)}` }),
+      h('p', { class: 'muted small', text: 'Add it to Calendar? It goes in all day, with an alert at 9 AM. Calendar holds the alert: Gemlet can’t alert you by itself.' }),
+      h('p', { class: 'muted small', id: 'dates-msg', role: 'status' }),
+      h('div', { class: 'row-actions' },
+        h('button', { class: 'btn', type: 'button', id: 'dates-cal', text: 'Add to Calendar (all day, alert 9 AM)', onclick: () => dateToCalendar(d) }),
+        h('button', { class: 'btn btn-light', type: 'button', id: 'dates-done', text: 'Not now', onclick: () => { $('dates').close(); dateView = null; } })));
+    return;
+  }
+  // The form: a kind, a name, a day, every year or once, a heads-up.
+  const dr = v.draft;
+  $('dates-title').textContent = v.id ? 'Change date' : 'A date to look forward to';
+  const name = h('input', { type: 'text', id: 'dt-name', maxlength: String(MAX_DATE_TITLE), autocomplete: 'off', value: dr.title, placeholder: (DATE_CHIPS.find(c => c.kind === dr.kind) || DATE_CHIPS[0]).placeholder });
+  name.addEventListener('input', () => { dr.title = name.value; });
+  const date = h('input', { type: 'date', id: 'dt-date', value: dr.date });
+  const setDate = () => { dr.date = date.value; };
+  date.addEventListener('input', setDate); date.addEventListener('change', setDate);
+  const yearly = h('input', { type: 'checkbox', id: 'dt-yearly', checked: dr.yearly });
+  yearly.addEventListener('change', () => { dr.yearly = yearly.checked; if (!dr.yearly) dr.pinned = dr.pinned || false; renderDates(); });
+  const heads = h('select', { id: 'dt-heads' }, HEADS_UP_WORDS.map(([n, t]) => h('option', { value: String(n), selected: n === dr.headsUp, text: t })));
+  heads.addEventListener('change', () => { dr.headsUp = Number(heads.value); });
+  const pin = h('input', { type: 'checkbox', id: 'dt-pin', checked: dr.pinned });
+  pin.addEventListener('change', () => { dr.pinned = pin.checked; });
+  const d = v.id ? datesOf().find(x => x.id === v.id) : null;
+  body.replaceChildren(
+    v.id ? '' : h('div', { class: 'chip-row', id: 'dt-chips' }, DATE_CHIPS.map(c => h('button', { class: 'chip', type: 'button', 'data-chip': c.kind, 'aria-pressed': String(dr.kind === c.kind),
+      text: c.label, onclick: () => { Object.assign(dr, { kind: c.kind, yearly: c.repeat === 'yearly', headsUp: c.headsUp }); renderDates(); } }))),
+    h('label', { for: 'dt-name', text: 'Name' }), name,
+    h('label', { for: 'dt-date', text: d && d.rule ? `Date (${ruleWords(d.rule)})` : 'Date' }), date,
+    h('label', { class: 'check-row small', for: 'dt-yearly' }, yearly, h('span', { text: ' Every year' })),
+    dr.kind === 'birthday' ? h('p', { class: 'muted small', text: 'No birth year needed, and no age is shown.' }) : '',
+    h('label', { for: 'dt-heads', text: 'Heads-up on Tasks' }), heads,
+    h('p', { class: 'muted small', text: 'On that day, Tasks shows “Prepare: …” so there is time for a gift or a plan.' }),
+    dr.yearly ? '' : h('label', { class: 'check-row small', for: 'dt-pin' }, pin, h('span', { text: ' Count down on Habits from today, even if it is months away' })),
+    v.id ? h('div', { class: 'row-actions' }, h('button', { class: 'btn btn-light', type: 'button', id: 'dt-remove', text: 'Remove this date', onclick: () => removeDate(v.id) })) : '');
+}
+const daysTo1 = (on, today) => { const n = daysBetween(today, on); return n === 0 ? 'It’s today.' : n === 1 ? 'It’s tomorrow.' : `${n} days to go.`; };
+
+async function saveDate() {
+  const v = dateView;
+  if (!v || v.mode !== 'form') return;
+  const dr = v.draft;
+  const err = t => { $('dates-error').textContent = t; announce(t); };
+  const title = cleanTitle(dr.title || '');
+  const today = todayKey();
+  if (!title) return err('Give it a name.');
+  if (title.length > MAX_DATE_TITLE) return err(`Keep the name to ${MAX_DATE_TITLE} characters.`);
+  if (!isDateKey(dr.date)) return err('Pick its date.');
+  if (!dr.yearly && dr.date < today) return err('Pick a date from today on.');
+  const list = [...datesOf()];
+  const was = v.id ? list.find(x => x.id === v.id) : null;
+  if (!was && list.length >= MAX_DATES) return err(`You can keep up to ${MAX_DATES} dates. Remove one first.`);
+  const d = { ...(was || { id: newId(), createdAt: now() }), title, kind: dr.kind, date: dr.date, repeat: dr.yearly ? 'yearly' : 'once', headsUp: dr.headsUp, pinned: !dr.yearly && !!dr.pinned };
+  // A rule ("second Sunday in May") stays only while the date still matches it; a changed day is handled again.
+  if (was && was.rule && dateNext(was, today) !== dr.date) delete d.rule;
+  if (was && dateNext(was, today) !== dr.date) delete d.headsUpYear;
+  if (was) list[list.indexOf(was)] = d; else list.push(d);
+  try { await store.saveBoardKey('dates', list); }
+  catch (e) { return err(store.closed ? 'A newer version is ready. Reloading…' : e.code === 'invalid' ? e.message : 'Not saved. Try again.'); }
+  await reload();
+  const text = `${was ? 'Saved' : 'Added'} ${d.title}.`;
+  announce(text);
+  if (was) { dateView = { mode: 'list' }; renderDates(); return; }
+  dateView = { mode: 'saved', id: d.id };
+  renderDates();
+}
+
+async function removeDate(id) {
+  const list = datesOf();
+  const d = list.find(x => x.id === id);
+  if (!d) return;
+  try { await store.saveBoardKey('dates', list.filter(x => x !== d)); } catch { $('dates-error').textContent = 'Not saved. Try again.'; return; }
+  ui.dateUndo = { d, at: list.indexOf(d) };
+  await reload();
+  dateView = { mode: 'list' };
+  renderDates();
+  announce(`Removed ${d.title}. Undo is offered.`);
+}
+async function undoDateRemove() {
+  const u = ui.dateUndo;
+  if (!u) return;
+  const list = [...datesOf()];
+  if (!list.some(x => x.id === u.d.id)) list.splice(Math.min(u.at, list.length), 0, u.d);
+  try { await store.saveBoardKey('dates', list); } catch { $('dates-error').textContent = 'Not saved. Try again.'; return; }
+  ui.dateUndo = null;
+  await reload();
+  renderDates();
+  announce(`${u.d.title} is back.`);
+}
+
+/** The Calendar file for a Date: all day, alert at 9 AM, and a yearly one repeats (with its exact rule). */
+function dateToCalendar(d) {
+  const on = dateNext(d, todayKey());
+  const ics = buildAllDayIcs({ uid: `${d.id}@bead-board`, title: d.title, date: on, now: now(), sequence: 0, alertDays: 0, repeat: dateYearlyRepeat(d), note: '' });
+  const name = icsFileName(d.title);
+  const blob = new Blob([ics.text], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = h('a', { href: url, download: name, hidden: true });
+  document.body.append(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 4000);
+  const text = `Calendar file created · ${d.title} · ${farLabel(on, todayKey(), state.zone)}, all day · alert 9 AM${d.repeat === 'yearly' ? ' · repeats every year' : ''}. Open it and tap “Add to Calendar”. Your phone may sync its Calendar to iCloud or Google.`;
+  const m = $('dates-msg'); if (m) m.textContent = text;
+  announce(text);
+}
+
+/** The slim countdown line and today's card at the top of Habits. */
+function datesOnHabits() {
+  if (CLASSIC) return [];
+  const today = todayKey();
+  const out = [];
+  for (const x of datesToday(datesOf(), today)) {
+    if ((ui.dateTodayClosed || []).includes(`${x.d.id}|${today}`)) continue;
+    out.push(h('div', { class: 'date-today', 'data-date-today': x.d.id, role: 'status' },
+      h('p', { text: `Today: ${x.d.title}` }),
+      h('button', { class: 'link-btn', type: 'button', 'data-action': 'date-today-close', 'aria-label': 'Close', text: '✕', onclick: () => { ui.dateTodayClosed = [...(ui.dateTodayClosed || []), `${x.d.id}|${today}`]; render(); } })));
+  }
+  // A board already in use hears about Dates once, in one line it can close; a new board doesn't.
+  const settled = state.events.some(e => e.type === 'log' && e.boardDate && daysBetween(e.boardDate, today) >= 7);
+  if (!datesOf().length && settled && !settingsOf().datesHello) {
+    out.push(h('div', { class: 'date-today date-new', id: 'dates-new' },
+      h('p', { class: 'small', text: 'New: count down to birthdays, trips and holidays. Tap “+ Add”, then “A date to look forward to”.' }),
+      h('button', { class: 'link-btn', type: 'button', 'data-action': 'dates-new-close', 'aria-label': 'Close', text: '✕', onclick: async () => { await guarded(null, () => store.setKv('settings', { ...(state.kv.settings || {}), datesHello: true }).then(() => true)); await reload(); } })));
+  }
+  const s = slimLine(datesOf(), today);
+  if (s && s.days > 0) {
+    out.push(h('button', { class: 'countdown-line', type: 'button', id: 'countdown-line', onclick: () => openDates() },
+      h('strong', { text: s.days === 1 ? 'Tomorrow' : `${s.days} days` }), ` ${s.days === 1 ? ':' : 'to'} ${s.d.title}${s.more ? ` · ${s.more} more` : ''} ›`));
+  } else if (datesOf().length) {
+    out.push(h('button', { class: 'link-btn countdown-line', type: 'button', id: 'countdown-line', onclick: () => openDates(), text: 'Dates ›' }));
+  }
+  return out;
+}
+
+/** Heads-up day: "Prepare: Mom’s birthday is Sun, Dec 13 (in 7 days)" on Tasks, with Make it a task and Got it. */
+function datePrepCards(today) {
+  if (CLASSIC) return [];
+  return headsUpDue(datesOf(), today).map(x => h('article', { class: 'todo-card date-prep', 'data-prep': x.d.id },
+    h('div', { class: 'todo-text' }, h('p', { class: 'todo-prepare', text: 'Prepare' }),
+      h('p', { class: 'todo-name', text: `${x.d.title} is ${dateLabel(x.on, state.zone)} (in ${x.days} ${x.days === 1 ? 'day' : 'days'})` })),
+    h('div', { class: 'row-actions' },
+      h('button', { class: 'btn', type: 'button', 'data-action': 'prep-task', text: 'Make it a task', onclick: () => prepToTask(x.d.id) }),
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'prep-ok', text: 'Got it', onclick: () => prepHandled(x.d.id) }))));
+}
+async function markHeadsUp(id) {
+  const today = todayKey();
+  const list = datesOf().map(d => (d.id === id ? { ...d, headsUpYear: Number(dateNext(d, today).slice(0, 4)) } : d));
+  await store.saveBoardKey('dates', list);
+}
+async function prepHandled(id) {
+  if ((await guarded(null, () => markHeadsUp(id).then(() => true))) === undefined) return;
+  await reload();
+}
+async function prepToTask(id) {
+  const d = datesOf().find(x => x.id === id);
+  if (!d) return;
+  const p = prepTask(d, todayKey());
+  const row = await guarded(null, async () => {
+    const t = await store.addTodo(p.name);
+    const r = await store.setTodo(t.id, { due: { date: p.due, time: null } });
+    await markHeadsUp(id);
+    return r;
+  });
+  if (!row) return;
+  const text = `Added ${row.name} for ${dateLabel(p.due, state.zone)}. Change its name or date whenever you like.`;
+  todoNote(row.id, text, 8000);
+  announce(text);
+  focusTask(row.id);
+  await reload();
 }
 
 // ---------- preview copy: a sample board ----------
@@ -4748,6 +5024,7 @@ function openTaskPicker() {
     // Build D (m4.13): only task packs here; habit packs live under Habits.
     $('picker-list').replaceChildren(task,
       pick('task-packs', 'Task packs', 'Bills, appointments, home upkeep and appliances', () => openPacks({ side: 'task' })),
+      pick('date', 'A date to look forward to', 'A birthday, an anniversary, a trip: it counts down', () => openDateForm()),
       h('h3', { text: 'Or start with a task pack' }), choiceGrid('task'));
     $('picker').showModal();
     return;
@@ -4782,7 +5059,11 @@ function openPicker() {
         h('span', { text: s.name + (used.has(s.name.toLowerCase()) ? ' (on your board)' : '') }), h('small', { text: ruleSummary(mine.get(s.name.toLowerCase()) || s.rule) })));
     }
   }
-  if (!CLASSIC) items.unshift(choiceGrid('habit'), h('h3', { text: 'Or add one habit' }));
+  if (!CLASSIC) {
+    items.splice(3, 0, h('button', { class: 'pick', type: 'button', 'data-starter': 'date', onclick: () => { $('picker').close(); openDateForm(); } },
+      h('span', { text: 'A date to look forward to' }), h('small', { text: 'A birthday, an anniversary, a trip: it counts down' })));
+    items.unshift(choiceGrid('habit'), h('h3', { text: 'Or add one habit' }));
+  }
   list.replaceChildren(...items);
   $('picker').showModal();
 }
@@ -4978,6 +5259,10 @@ async function main() {
   $('packs-add').addEventListener('click', addPackNow);
   $('packs-back').addEventListener('click', () => { packView = null; renderPacks(); });
   $('packs-cancel').addEventListener('click', () => { packView = null; $('packs').close(); });
+  $('dates-close').addEventListener('click', () => { dateView = null; ui.dateUndo = null; $('dates').close(); });
+  $('dates-back').addEventListener('click', () => openDates({ mode: 'list' }));
+  $('dates-save').addEventListener('click', saveDate);
+  $('dates').addEventListener('close', () => { dateView = null; ui.dateUndo = null; });
   $('coming-toggle').addEventListener('click', () => toggleCategory(COMING_LABEL));
   $('incoming-add').addEventListener('click', addIncoming);
   $('incoming-cancel').addEventListener('click', () => { incomingTask = null; $('incoming').close(); ui.notice = 'Not added.'; render(); });

@@ -13,6 +13,7 @@ import { validateDue, TODO_RULE, TODO_CATEGORY, MAX_TODO_TITLE } from './model.j
 import { addDays, daysBetween, dateLabel, isDateKey, isClockTime } from './calendar.js';
 import { APP_TITLE } from './words.js';
 import { IS_PREVIEW } from './channel.js';
+import { nthWeekday } from './dates.js';
 
 export const DEFAULT_SHOW_DAYS = 1;
 export const MAX_SHOW_DAYS = 30;
@@ -40,8 +41,15 @@ export function addMonths(date, n, day) {
 }
 /** The date one repeat after `date`. */
 export function repeatFrom(date, r) {
+  // Build M (m4.17): "the second Sunday" lands on that weekday of the later month, not on the same day number.
+  if (MONTH_UNITS[r.unit] && validNth(r.nth)) {
+    const m = addMonths(date, r.every * MONTH_UNITS[r.unit], 1);
+    return nthWeekday(Number(m.slice(0, 4)), Number(m.slice(5, 7)), r.nth.nth, r.nth.weekday);
+  }
   return MONTH_UNITS[r.unit] ? addMonths(date, r.every * MONTH_UNITS[r.unit], r.day) : addDays(date, r.every * REPEAT_UNITS[r.unit]);
 }
+/** Build M: {nth: 1–4 or -1 (the last), weekday: 0 (Sunday)–6}. An older app ignores it and repeats on the day number. */
+export const validNth = n => !!n && typeof n === 'object' && (n.nth === -1 || (Number.isInteger(n.nth) && n.nth >= 1 && n.nth <= 4)) && Number.isInteger(n.weekday) && n.weekday >= 0 && n.weekday <= 6;
 
 const hasDue = row => !!row.due && validateDue(row.due).length === 0;
 
@@ -54,6 +62,7 @@ export function validateRepeat(r) {
     && (r.day === undefined || (MONTH_UNITS[r.unit] && Number.isInteger(r.day) && r.day >= 1 && r.day <= 31))
     // Tasks deep dive B2 (m4.12): days and weeks may count from when it is finished ("after: true").
     && (r.after === undefined || (r.after === true && !!REPEAT_UNITS[r.unit]))
+    && (r.nth === undefined || (!!MONTH_UNITS[r.unit] && validNth(r.nth)))
     ? [] : [`Repeat every 1 to ${MAX_REPEAT} days, 104 weeks, 60 months or 10 years.`];
 }
 /** Days and weeks counted from when it is finished, not from its date (an opt-in; B2). */
@@ -122,6 +131,12 @@ export function repeatLine(row, zone, today) {
   const base = isDateKey(row.repeatBase) ? row.repeatBase : row.due.date;
   const day = Number.isInteger(r.day) ? r.day : Number(base.slice(8, 10));
   const next = repeatFrom(base, { ...r, day });
+  if (validNth(r.nth)) {
+    const which = `the ${['', 'first', 'second', 'third', 'fourth'][r.nth.nth] || 'last'} ${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][r.nth.weekday]}`;
+    const when = r.unit === 'years' ? `on ${which} of ${MONTH_NAMES[Number(base.slice(5, 7)) - 1]} ${r.every === 1 ? 'each year' : `every ${r.every} years`}`
+      : `on ${which} ${r.every === 1 ? 'of each month' : `every ${r.every} months`}`;
+    return `Again ${when} · after this one: ${farLabel(next, today || base, zone)}`;
+  }
   const on = r.unit === 'years'
     ? `Again on ${MONTH_NAMES[Number(base.slice(5, 7)) - 1]} ${day} ${r.every === 1 ? 'each year' : `every ${r.every} years`}`
     : `Again on the ${ordinal(day)} ${r.every === 1 ? 'of each month' : `every ${r.every} months`}`;
@@ -260,7 +275,7 @@ export function nextOccurrence(row, event, order) {
     id: nextOccurrenceId(event.id), name: row.name, category: row.category || TODO_CATEGORY, subgroup: null, todo: true, order, archived: false,
     revisions: [{ revision: 1, rule: { ...TODO_RULE }, startedAt: event.at, effectiveFrom: event.atMs }],
     due: { date, time: hasDue(row) ? row.due.time || null : null, seq: 0 },
-    repeat: monthly ? { every: row.repeat.every, unit: row.repeat.unit, day } : { every: row.repeat.every, unit: row.repeat.unit, ...(countsFromDone(row.repeat) ? { after: true } : {}) }, spawnedBy: event.id,
+    repeat: monthly ? { every: row.repeat.every, unit: row.repeat.unit, day, ...(validNth(row.repeat.nth) ? { nth: { ...row.repeat.nth } } : {}) } : { every: row.repeat.every, unit: row.repeat.unit, ...(countsFromDone(row.repeat) ? { after: true } : {}) }, spawnedBy: event.id,
     createdAt: event.at, updatedAt: event.at,
   };
   if (row.showDays !== undefined && !validateShowDays(row.showDays).length) next.showDays = row.showDays;

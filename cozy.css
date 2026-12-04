@@ -715,3 +715,20 @@ button.todo-due.link-btn { display: block; width: 100%; min-height: 44px; paddin
 .pack-goes { margin-top: 12px; }
 .task-guard { display: block; line-height: 1.5; }
 .task-guard .btn { margin-top: 6px; }
+/* m4.17 Countdowns and Dates: one slim line and a warm card on Habits; a list with big "days to go" numbers. */
+.countdown-line { display: block; width: 100%; margin: 4px 0 10px; padding: 10px 14px; text-align: left; font: inherit; color: var(--ink);
+  background: var(--accent-soft); border: 1px solid var(--line); border-radius: 14px; min-height: 44px; cursor: pointer; }
+.countdown-line strong { color: var(--accent); }
+.date-today { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 10px; padding: 12px 14px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--card-edge); }
+.date-today p { margin: 0; font-weight: 600; }
+.date-list { display: grid; gap: 8px; margin: 8px 0; }
+.date-item { display: grid; grid-template-columns: auto auto 1fr; align-items: baseline; gap: 6px; padding: 10px 12px; text-align: left; font: inherit;
+  color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 12px; min-height: 48px; cursor: pointer; }
+.date-days { font-size: 1.6rem; font-weight: 700; color: var(--accent); min-width: 2ch; text-align: right; }
+.date-unit { color: var(--muted); font-size: .85rem; }
+.date-text { display: grid; }
+.date-text small { color: var(--muted); }
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.chip-row .chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.date-prep-box { display: grid; gap: 8px; margin: 0 0 10px; }

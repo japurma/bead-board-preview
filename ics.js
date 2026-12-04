@@ -74,6 +74,12 @@ export function rruleFor(repeat, date) {
     const month = Number(date.slice(5, 7));
     const day = Number.isInteger(repeat.day) && repeat.day >= 1 && repeat.day <= 31 ? repeat.day : Number(date.slice(8, 10));
     if (freq === 'YEARLY') parts.push(`BYMONTH=${month}`);
+    // Build M (m4.17): "the second Sunday" repeats as exactly that (BYDAY=2SU; -1 is the last one).
+    const n = repeat.nth;
+    if (n && typeof n === 'object' && (n.nth === -1 || (Number.isInteger(n.nth) && n.nth >= 1 && n.nth <= 4)) && Number.isInteger(n.weekday) && n.weekday >= 0 && n.weekday <= 6) {
+      parts.push(`BYDAY=${n.nth}${['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][n.weekday]}`);
+      return 'RRULE:' + parts.join(';');
+    }
     // Only a day some months lack needs the clamp (29–31; for years, Feb 29 or a 31st).
     if (day > 28) { const days = []; for (let d = 28; d <= day; d++) days.push(d); parts.push(`BYMONTHDAY=${days.join(',')}`, 'BYSETPOS=-1'); }
     else parts.push(`BYMONTHDAY=${day}`);
