@@ -5,7 +5,7 @@ import {
   goalOf, normalizeRule, validateRule, validateRowMeta, rowMeta, sameRule, checkLogAmount, undoneIds, liveLogs, liveEntries, takesExtra, checkExtraAmount,
   rowState, revisionAt, ruleStart, unitWord, TODO_RULE, TODO_CATEGORY, MAX_TODO_TITLE, validateDue,
 } from './model.js';
-import { hw } from './words.js';
+import { hw, CLASSIC } from './words.js';
 import { stampFunOff } from './rewards.js';
 import { DB_NAME } from './channel.js';
 import { onBoard } from './packs.js';
@@ -267,13 +267,18 @@ class Store {
     const iso = new Date(now).toISOString();
     let order = all.reduce((m, r) => Math.max(m, r.order), 0);
     const key = n => String(n).trim().toLowerCase();
-    const out = { rows: [], todos: [], routines: [], skipped: [], noRows: [] };
+    const out = { rows: [], todos: [], routines: [], skipped: [], noRows: [], elsewhere: [] };
+    // Starter packs (m4.13, build B): every name a job has gone by (`aka`), on both sides. A job already
+    // kept as a habit is not added again as a task, and the other way round ("elsewhere").
+    const names = w => [w.name, ...(Array.isArray(w.aka) ? w.aka.filter(n => typeof n === 'string') : [])].map(key);
+    const other = (w, set) => !CLASSIC && names(w).some(n => set.has(n));
     for (const w of wantRows) {
       const rule = normalizeRule(w.rule);
       const meta = rowMeta(w);
       const problems = [...validateRowMeta(meta), ...validateRule(rule)];
       if (problems.length) return abort(fail('invalid', problems.join(' ')));
-      if (have.rows.has(key(meta.name))) { out.skipped.push(meta.name); continue; }
+      if (names(w).some(n => have.rows.has(n))) { out.skipped.push(meta.name); continue; }
+      if (other(w, have.todos)) { out.skipped.push(meta.name); out.elsewhere.push({ name: meta.name, as: 'task' }); continue; }
       const row = { id: newId(), ...meta, order: ++order, archived: false,
         revisions: [{ revision: 1, rule, startedAt: iso, effectiveFrom: ruleStart(rule, now, zone) }], createdAt: iso, updatedAt: iso };
       if (w.plan !== undefined && w.plan !== null) {
@@ -291,12 +296,14 @@ class Store {
     for (const w of wantTodos) {
       const name = (w.name || '').trim();
       const due = w.due ? { date: w.due.date, time: w.due.time || null, seq: 0 } : null;
-      if (!name || name.length > MAX_TODO_TITLE || validateDue(due).length || validateRepeat(w.repeat).length) return abort(fail('invalid', 'That pack has a to-do this app can’t save.'));
-      if (have.todos.has(key(name))) { out.skipped.push(name); continue; }
+      if (!name || name.length > MAX_TODO_TITLE || validateDue(due).length || validateRepeat(w.repeat).length || validateShowDays(w.showDays).length) return abort(fail('invalid', 'That pack has a to-do this app can’t save.'));
+      if (names(w).some(n => have.todos.has(n))) { out.skipped.push(name); continue; }
+      if (other(w, have.rows)) { out.skipped.push(name); out.elsewhere.push({ name, as: 'habit' }); continue; }
       const row = { id: newId(), name, category: TODO_CATEGORY, subgroup: null, todo: true, order: ++order, archived: false,
         revisions: [{ revision: 1, rule: { ...TODO_RULE }, startedAt: iso, effectiveFrom: now }], createdAt: iso, updatedAt: iso };
       if (due) row.due = due;
-      if (w.repeat) row.repeat = { every: w.repeat.every, unit: w.repeat.unit };
+      if (w.repeat) row.repeat = { every: w.repeat.every, unit: w.repeat.unit, ...(w.repeat.after === true ? { after: true } : {}) };
+      if (Number.isInteger(w.showDays)) row.showDays = w.showDays;
       rowsStore.put(row);
       have.todos.add(key(name));
       out.todos.push(row);

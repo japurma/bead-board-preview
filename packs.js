@@ -27,7 +27,7 @@ const ABOUT = { 8: 'about 2 months', 13: 'about 3 months', 26: 'about 6 months',
 export const LEVELS = [['starting', 'Just starting'], ['some', 'Some experience'], ['strong', 'Strong']];
 export const DEFAULT_LEVEL = 'starting';
 
-export const PACKS = [
+const OLD_PACKS = [
   { key: 'stronger', name: 'Get stronger', about: 'Five basic moves, a little each day. Pick a level; change any number later.', levels: true, items: [
     // `build` lists the targets a build-up plan can grow the goal to (offered, never ticked for you).
     { ...workout('Push-ups', 'Upper body', { starting: rule(2, 5, 'reps'), some: rule(5, 5, 'reps'), strong: rule(10, 5, 'reps') }), build: [{ target: 50 }, { target: 100 }] },
@@ -116,6 +116,135 @@ export const PACKS = [
   ] },
 ];
 
+// ---------- Starter packs, m4.13 (John's starter-pack plan, phase 1) ----------
+// Each pack holds one kind only: habits (things you do often) or tasks (things you must not forget).
+// Anything that comes back monthly or less often is a task. At most three items are ticked for you.
+// Keys of earlier packs are kept, so links and tests that open them still work; `aka` lists the older
+// names of the same job, so nothing is offered twice (on either side). `show` is how many days before
+// its date a task joins Today; `after` means the repeat counts from when it is done.
+const HEALTH_LINE = 'Common timings, not advice. Check with your doctor, dentist, vet or manual, and change any of them.';
+const NEW_PACKS = [
+  // Habits
+  { key: 'health', side: 'habit', name: 'Daily basics', good: 'A steadier day. The best first habit pack.', about: 'Small daily basics. Change any number to suit you.', items: [
+    { ...row('Water (glasses)', 'Habits', rule(6, 1, 'times'), { line: '6 glasses each day, to start' }), aka: ['Water'], build: [{ target: 8, label: '8 glasses a day' }] },
+    row('Vitamins or medicine', 'Habits', rule(1, 1, 'times'), { when: 'morning', aka: ['Vitamins or medication'], line: 'Once a day, morning. A check-off, not an alarm.' }),
+    checklist('Brush and floss', 'Habits', ['Brush', 'Floss'], 'day', { when: 'evening', on: false }),
+    row('Make the bed', 'Habits', rule(1, 1, 'times'), { when: 'morning', on: false }),
+  ] },
+  { key: 'sleep', side: 'habit', name: 'Sleep', good: 'Anyone running on too little sleep. Adults need at least 7 hours.', about: 'A steady bedtime and a calm wind-down.', items: [
+    row('In bed on time', 'Habits', rule(1, 1, 'times'), { when: 'evening' }),
+    checklist('Wind-down', 'Habits', ['Phone on charge', 'Lights down', 'Ready for tomorrow'], 'day', { when: 'evening', on: false }),
+    row('Up at the same time', 'Habits', rule(1, 1, 'times'), { when: 'morning', on: false }),
+  ] },
+  { key: 'movement', side: 'habit', name: 'Move more', good: 'Gentle movement, whatever your fitness level.', about: 'Gentle movement through the week.', items: [
+    row('Walking', 'Habits', days(2), { aka: ['Daily walk'] }),
+    checklist('Stretch', 'Habits', ['Touch toes', 'Shoulder rolls', 'Neck rolls', 'Quad stretch', 'Calf stretch'], 'day', { on: false, aka: ['Stretching'] }),
+    row('Yoga or Pilates', 'Habits', days(2), { on: false }),
+    { ...row('Active minutes', 'Habits', rule(6, 10, 'minutes', 'week'), { on: false }), build: [{ target: 150, label: '150 minutes a week' }] },
+    row('Dog walk', 'Habits', rule(1, 1, 'times'), { on: false }),
+  ] },
+  { key: 'stronger', side: 'habit', name: 'Get stronger', good: 'Strength with no gym.', about: 'Five basic moves, a little each day. Pick a level; change any number later.', levels: true,
+    // Three moves ticked to start (build E); pull-ups, lunges and the routine are a tick away.
+    items: OLD_PACKS[0].items.map(it => ({ ...it, on: ['Push-ups', 'Squats', 'Plank (30-second hold)'].includes(it.name) })) },
+  { key: 'skincare', side: 'habit', name: 'Skincare', good: 'A simple morning and evening routine.', about: 'A morning and an evening checklist, plus one weekly extra.', items: [
+    OLD_PACKS[1].items[0], OLD_PACKS[1].items[1],
+    row('Mask or exfoliate', 'Habits', rule(1, 1, 'times', 'week'), { on: false }),
+  ] },
+  { key: 'eat', side: 'habit', name: 'Eat better', good: 'Simpler home food. It is not a diet.', about: 'A little more home cooking. Check with your doctor before changing how you eat.', items: [
+    row('Cook at home', 'Habits', days(3)),
+    row('Fruit or vegetables', 'Habits', rule(3, 1, 'times'), { on: false }),
+    row('Pack tomorrow’s lunch', 'Habits', rule(1, 1, 'times'), { when: 'evening', on: false }),
+  ] },
+  { key: 'mind', side: 'habit', name: 'Mind and calm', good: 'A little time for yourself.', about: 'Time for yourself, a few minutes at a time.', items: [
+    row('Reading', 'Habits', rule(1, 10, 'minutes')),
+    row('Quiet minutes', 'Habits', rule(1, 5, 'minutes'), { on: false, line: '5 minutes a day: breathe, pray or meditate' }),
+    row('Journaling', 'Habits', days(3), { on: false }),
+    row('Time outside', 'Habits', days(3), { on: false }),
+    row('One good thing', 'Habits', rule(1, 1, 'times'), { when: 'evening', on: false, line: 'Once a day, evening: write down one thing that went well' }),
+  ] },
+  { key: 'people', side: 'habit', name: 'People', good: 'Busy adults and couples who want to stay close.', about: 'Small ways to stay close.', items: [
+    row('Call or text someone you love', 'Habits', rule(1, 1, 'times', 'week'), { aka: ['Call a friend or family member'] }),
+    row('Meal together', 'Habits', days(3), { when: 'evening', on: false }),
+    row('Time together, just us', 'Habits', rule(1, 1, 'times', 'week'), { on: false }),
+  ] },
+  { key: 'household', side: 'habit', name: 'Tidy home', good: 'Keeping the house under control a little at a time.', about: 'The everyday round. Untick what someone else does.', items: [
+    row('10-minute tidy', 'Household', rule(1, 1, 'times'), { when: 'evening' }),
+    row('Clean bathrooms', 'Household', rule(1, 1, 'times', 'week')),
+    row('Dishes done', 'Household', rule(1, 1, 'times'), { when: 'evening', on: false }),
+    row('Laundry', 'Household', rule(3, 1, 'times', 'week'), { on: false }),
+    row('Vacuum', 'Household', rule(1, 1, 'times', 'week'), { on: false }),
+    row('Change bed sheets', 'Household', rule(1, 1, 'times', 'week'), { on: false }),
+    row('Water houseplants', 'Household', rule(1, 1, 'times', 'week'), { on: false }),
+  ] },
+  { key: 'phone', side: 'habit', name: 'Less phone', good: 'Anyone who wants some screen time back.', about: 'This works on your word only: a web app can’t see screen time.', items: [
+    row('Phone-free first 30 minutes', 'Habits', rule(1, 1, 'times'), { when: 'morning' }),
+    row('Phones away at meals', 'Habits', rule(1, 1, 'times'), { on: false }),
+    row('Screens off 30 minutes before bed', 'Habits', rule(1, 1, 'times'), { when: 'evening', on: false }),
+  ] },
+  { key: 'plan', side: 'habit', name: 'Plan the week', good: 'Juggling a busy calendar. Works as a couple’s Sunday sit-down.', about: 'A short weekly look ahead.', items: [
+    checklist('Weekly review', 'Habits', ['Look at next week’s calendar', 'Clear old tasks', 'Pick 3 things that matter'], 'week'),
+    row('Plan meals', 'Habits', rule(1, 1, 'times', 'week'), { on: false }),
+    checklist('Money check-in', 'Habits', ['Check balances', 'Check bills due this week', 'Look at spending'], 'week', { on: false }),
+  ] },
+  // Tasks
+  { key: 'bills', side: 'task', name: 'Bills and money', good: 'Everyone who pays bills. The most important task pack.', about: 'Reminders only: no amounts. Don’t store account numbers or passwords in task notes. Nothing here is money advice.', items: [
+    todo('Rent or mortgage', 1, 'months', { askDate: true, show: 3 }),
+    todo('Credit card', 1, 'months', { askDate: true, show: 3 }),
+    todo('Utilities (power, water, gas)', 1, 'months', { askDate: true, show: 3, on: false }),
+    todo('Phone and internet', 1, 'months', { askDate: true, show: 0, on: false, line: 'Every month. On autopay? Check it went through.' }),
+    todo('Car or student loan', 1, 'months', { askDate: true, show: 3, on: false }),
+    todo('Review subscriptions', 3, 'months', { askDate: true, show: 0, on: false }),
+    todo('Gather tax papers', 1, 'years', { askDate: true, show: 7, on: false }),
+    todo('File taxes', 1, 'years', { askDate: true, show: 14, on: false, line: 'Every year. In the US, mid-April; check your country’s date.' }),
+  ] },
+  { key: 'appointments', side: 'task', name: 'Appointments and checkups', good: 'Keeping visits for you and your family from slipping.', about: `Each comes back after you mark it done. ${HEALTH_LINE}`, items: [
+    todo('Dentist', 6, 'months', { askDate: true, needDate: true, show: 7, line: 'Every 6 months. Your dentist may suggest a different gap.' }),
+    todo('Annual checkup', 1, 'years', { askDate: true, needDate: true, show: 7 }),
+    todo('Eye exam', 1, 'years', { askDate: true, needDate: true, show: 7, on: false }),
+    todo('Skin check', 1, 'years', { askDate: true, needDate: true, show: 7, on: false }),
+    todo('Refill prescription', 30, 'days', { askDate: true, show: 7, after: true, on: false }),
+    todo('Haircut', 6, 'weeks', { askDate: true, needDate: true, show: 2, after: true, on: false }),
+    // Moved to the Car and Pets packs later (phase 3); their names stay recognised.
+    todo('Oil change', 6, 'months', { askDate: true, needDate: true, show: 7, on: false }),
+    todo('Vet visit', 1, 'years', { askDate: true, needDate: true, show: 14, on: false, aka: ['Vet checkup'] }),
+  ] },
+  { key: 'home-house', side: 'task', group: 'home', name: 'Home upkeep: house', good: 'Homeowners. Each job comes back on its own.', about: 'The jobs a house needs that are easy to forget. Each comes back after you do it.', items: [
+    todo('Replace air filter', 3, 'months', { askDate: true, show: 3 }),
+    todo('Test smoke and CO alarms', 1, 'months', { askDate: true, show: 0, aka: ['Test smoke alarms'] }),
+    todo('Clean dryer vent', 1, 'years', { askDate: true, show: 3 }),
+    todo('HVAC service', 1, 'years', { askDate: true, show: 14, on: false }),
+    todo('Clean gutters', 6, 'months', { askDate: true, show: 7, on: false, line: 'Every 6 months: spring and fall' }),
+    todo('Flush water heater', 1, 'years', { askDate: true, show: 3, on: false, line: 'Every year. Check your manual.' }),
+    todo('Check roof and outside walls', 1, 'years', { askDate: true, show: 7, on: false }),
+    todo('Sweep chimney', 1, 'years', { askDate: true, show: 14, on: false, line: 'Every year, if you use it' }),
+  ] },
+  { key: 'home-apartment', side: 'task', group: 'home', name: 'Home upkeep: apartment', good: 'Renters. Untick what your landlord does.', about: 'The few jobs a rented place still needs. Untick what your landlord takes care of.', items: [
+    todo('Test smoke and CO alarms', 1, 'months', { askDate: true, show: 0, aka: ['Test smoke alarms'] }),
+    todo('Clean range-hood filter', 3, 'months', { askDate: true, show: 0 }),
+    todo('Deep clean', 6, 'months', { askDate: true, show: 7 }),
+    todo('Clean AC or window-unit filter', 1, 'months', { askDate: true, show: 0, on: false }),
+    todo('Replace air filter', 3, 'months', { askDate: true, show: 3, on: false }),
+    todo('Clean dryer vent', 1, 'years', { askDate: true, show: 3, on: false }),
+    todo('Renter’s insurance renewal', 1, 'years', { askDate: true, show: 14, on: false, aka: ['Check renter’s insurance'] }),
+  ] },
+  { key: 'filters', side: 'task', name: 'Appliances and filters', good: 'Anyone who wants their machines to last.', about: 'Filters and cleaning cycles. Typical timings. Check your manual and change any of them.', items: [
+    todo('Clean dishwasher filter', 1, 'months', { askDate: true, show: 0 }),
+    todo('Run washing-machine clean cycle', 1, 'months', { askDate: true, show: 0 }),
+    todo('Replace fridge water filter', 6, 'months', { askDate: true, show: 3 }),
+    todo('Clean range-hood filter', 3, 'months', { askDate: true, show: 0, on: false }),
+    todo('Replace fridge air filter', 6, 'months', { askDate: true, show: 3, on: false }),
+    todo('Clean vacuum filter', 3, 'months', { askDate: true, show: 0, on: false }),
+    todo('Replace water-pitcher filter', 2, 'months', { askDate: true, show: 3, on: false }),
+  ] },
+];
+/** The starter packs. The older test-only wording (CLASSIC) keeps the earlier packs. */
+export const PACKS = CLASSIC ? OLD_PACKS : NEW_PACKS;
+/** An older pack key that now lives in another pack ("checkups" joined "appointments"). */
+export const PACK_ALIASES = { checkups: 'appointments' };
+export const packByKey = k => PACKS.find(p => p.key === k) || PACKS.find(p => p.key === PACK_ALIASES[k]) || null;
+/** At most this many items are ticked for you in one pack (the starter-pack plan, E). */
+export const MAX_TICKED = 3;
+
 /** The build-up targets an item offers at a level: only those above its starting goal. Each has a plain label. */
 export function buildChoices(item, level = DEFAULT_LEVEL) {
   if (item.kind !== 'row' || !Array.isArray(item.build)) return [];
@@ -133,6 +262,7 @@ export function itemRule(item, level = DEFAULT_LEVEL) {
 export function itemLine(item, level = DEFAULT_LEVEL, rowCount = 0) {
   if (item.kind === 'routine') return `Routine · ${rowCount || item.rowNames.length} steps in order`;
   if (item.kind === 'todo') {
+    if (item.line && !CLASSIC) return `Task · ${item.line}`;
     const about = item.repeat.unit === 'weeks' && ABOUT[item.repeat.every] ? ` (${ABOUT[item.repeat.every]})` : '';
     return `To-do · ${repeatText(item.repeat).replace(/^A/, 'a').replace(' after', `${about} after`)}`;
   }
@@ -193,8 +323,22 @@ export function onBoard(rows, events, routines) {
     routines: new Set((Array.isArray(routines) ? routines : []).map(r => key(r.name))),
   };
 }
-export const isOnBoard = (item, have) => [item.name, ...(Array.isArray(item.aka) ? item.aka : [])].some(n =>
-  (item.kind === 'row' ? have.rows.has(key(n)) : item.kind === 'todo' ? have.todos.has(key(n)) : have.routines.has(key(n))));
+const allNames = item => [item.name, ...(Array.isArray(item.aka) ? item.aka : [])];
+/**
+ * Where an item already is on the board: 'same' (the same kind), 'habit' or 'task' (the other side),
+ * or null. Starter packs (m4.13, build B): a job is the same job whether it was added as a habit or
+ * a task, so "Replace air filter" kept as a habit is not offered again as a task. The older wording
+ * (CLASSIC) checks the same kind only.
+ */
+export function whereOnBoard(item, have) {
+  const names = allNames(item).map(key);
+  if (names.some(n => item.kind === 'row' ? have.rows.has(n) : item.kind === 'todo' ? have.todos.has(n) : have.routines.has(n))) return 'same';
+  if (CLASSIC) return null;
+  if (item.kind === 'todo' && names.some(n => have.rows.has(n))) return 'habit';
+  if (item.kind === 'row' && names.some(n => have.todos.has(n))) return 'task';
+  return null;
+}
+export const isOnBoard = (item, have) => whereOnBoard(item, have) !== null;
 /**
  * True when the board already has this item in an earlier form: the separate rows a previous
  * version of the pack added (`instead`). The item is then offered unticked, with a note, so
@@ -218,14 +362,16 @@ export function packSelection(pack, level, ticked, dates, have, builds = {}) {
   // A build-up target is added only when it is one the item offers at this level.
   const plan = it => (buildChoices(it, level).some(b => b.target === builds[it.name]) ? { plan: builds[it.name] } : {});
   return {
-    rows: pack.items.filter(it => it.kind === 'row' && want(it)).map(it => ({ name: it.name, category: it.category, subgroup: it.subgroup || null, rule: itemRule(it, level), ...(it.when ? { when: it.when } : {}), ...plan(it) })),
+    // `aka` goes to the store too, so it checks every name the job has gone by, on both sides.
+    rows: pack.items.filter(it => it.kind === 'row' && want(it)).map(it => ({ name: it.name, category: it.category, subgroup: it.subgroup || null, rule: itemRule(it, level), ...(it.when ? { when: it.when } : {}), ...plan(it), ...(it.aka ? { aka: [...it.aka] } : {}) })),
     // A visit (dentist, haircut) is added once its next date is picked: without one it would sit in
     // today's list and look due now. Home jobs may stay undated.
     // Codex demo 3 (m4.11): a visit ticked without a date is added as a one-off "Book …" task with no date
     // (under Anytime); once it is booked, its date goes on that task.
     todos: pack.items.filter(it => it.kind === 'todo' && want(it) && (!it.needDate || (dates && dates[it.name]) || !CLASSIC)).map(it => (it.needDate && !(dates && dates[it.name])
       ? { name: bookName(it.name), due: null }
-      : { name: it.name, repeat: { ...it.repeat }, due: dates && dates[it.name] ? { date: dates[it.name], time: null } : null })),
+      : { name: it.name, repeat: { ...it.repeat, ...(it.after ? { after: true } : {}) }, due: dates && dates[it.name] ? { date: dates[it.name], time: null } : null,
+        ...(Number.isInteger(it.show) ? { showDays: it.show } : {}), ...(it.aka ? { aka: [...it.aka] } : {}) })),
     routines: pack.items.filter(it => it.kind === 'routine' && want(it)).map(it => ({ name: it.name, rowNames: [...it.rowNames] })),
   };
 }

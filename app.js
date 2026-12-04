@@ -14,7 +14,7 @@ import { buildIcs, buildAllDayIcs, icsFileName } from './ics.js';
 import { IS_PREVIEW, CACHE_PREFIX, CHANNEL, DB_NAME } from './channel.js';
 import { APP_TITLE, W, gw, hw, CLASSIC } from './words.js';
 import { buildSample } from './sample.js';
-import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices, bookName } from './packs.js';
+import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, whereOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices, bookName, packByKey, MAX_TICKED } from './packs.js';
 import {
   readyTodos, comingUp, todoReady, showDate, whenText, repeatText, repeatLine, validateRepeat, taskMessage, readTaskLink, tonightTime,
   DEFAULT_SHOW_DAYS, SHOW_CHOICES, REPEAT_UNITS, REPEAT_MAX, MAX_REPEAT, everyText, repeatFrom, cleanTitle,
@@ -31,7 +31,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.12-2026-12-04.1';
+export const APP_VERSION = 'm4.13-2026-12-04.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -254,7 +254,7 @@ function render() {
 // The first screen in the compact look: what do you want help with? Each choice opens a
 // starter pack (nothing is added until Add is tapped there), a plain to-do list, or the
 // one-row form.
-const FIRST_CHOICES = [
+const OLD_FIRST_CHOICES = [
   { key: 'stronger', title: 'Get stronger', sub: 'Push-ups, squats and friends', art: 'strength' },
   { key: 'movement', title: 'Move more', sub: 'Walking, stretching, steps', art: 'moving' },
   { key: 'skincare', title: 'Skincare routine', sub: 'Morning and evening checklists', art: 'skincare' },
@@ -262,6 +262,27 @@ const FIRST_CHOICES = [
   { key: 'appointments', title: 'Appointments', sub: 'Haircut, oil change and other visits', art: 'appointments' },
   { key: 'todos', title: 'Just a to-do list', sub: 'Quick things to remember', art: 'todos' },
 ];
+// Starter packs (m4.13, build D): the first screen leads with what people most often forget, then
+// the daily basics. "Home upkeep" asks house or apartment first. Pictures are the AI-made spot art.
+const CHOICE = {
+  bills: { key: 'bills', title: 'Bills and money', sub: 'Rent, cards, utilities, taxes', art: 'blank', side: 'task' },
+  appointments: { key: 'appointments', title: 'Appointments and checkups', sub: 'Dentist, checkups, haircut', art: 'checkups', side: 'task' },
+  home: { key: 'home', title: 'Home upkeep', sub: 'Filters, alarms, the yearly jobs', art: 'home', side: 'task' },
+  filters: { key: 'filters', title: 'Appliances', sub: 'Filters and cleaning cycles', art: 'filters', side: 'task' },
+  health: { key: 'health', title: 'Daily basics', sub: 'Water, vitamins, brushing', art: 'healthbasics', side: 'habit' },
+  movement: { key: 'movement', title: 'Move more', sub: 'Walking, stretching, yoga', art: 'moving', side: 'habit' },
+  stronger: { key: 'stronger', title: 'Get stronger', sub: 'Push-ups, squats and friends', art: 'strength', side: 'habit' },
+  skincare: { key: 'skincare', title: 'Skincare', sub: 'Morning and evening checklists', art: 'skincare', side: 'habit' },
+  household: { key: 'household', title: 'Tidy home', sub: 'A little cleaning each day', art: 'household', side: 'habit' },
+  mind: { key: 'mind', title: 'Mind and calm', sub: 'Reading, quiet minutes', art: 'calm', side: 'habit' },
+  todos: { key: 'todos', title: 'Just a to-do list', sub: 'Quick things to remember', art: 'todos', side: 'task' },
+};
+const FIRST_CHOICES = CLASSIC ? OLD_FIRST_CHOICES : ['bills', 'appointments', 'home', 'health', 'movement', 'todos'].map(k => CHOICE[k]);
+/** The picture choices offered when adding on one side: habits, or tasks. */
+const SIDE_CHOICES = {
+  habit: ['health', 'movement', 'stronger', 'skincare', 'household', 'mind'].map(k => CHOICE[k]),
+  task: ['bills', 'appointments', 'home', 'filters'].map(k => CHOICE[k]),
+};
 
 function showOwnRow(show) {
   $('setup-own').hidden = !show;
@@ -280,8 +301,10 @@ async function chooseFirst(c) {
     $('todo-title')?.focus();
     return;
   }
+  // Home upkeep: house or apartment first (the two packs, side by side).
+  if (c.key === 'home') { openPacks({ group: 'home' }); return; }
   openPacks();
-  choosePack(PACKS.find(p => p.key === c.key));
+  choosePack(packByKey(c.key));
 }
 
 function renderSetup() {
@@ -1772,19 +1795,45 @@ function boardTodos() {
 // tick box; nothing is added until "Add" is tapped, and names already on the board are
 // flagged and left alone. What is added is ordinary rows, to-dos and routines.
 let packView = null; // null = the list of packs; else {pack, level, ticked:Set, dates:{}}
+// Which packs the list shows (m4.13, build D): all, one side ('habit' or 'task'), or one group ('home').
+let packFilter = {};
 const itemKey = it => `${it.kind}:${it.name}`;
 
-function openPacks() {
+function openPacks(filter = {}) {
   packView = null;
+  packFilter = CLASSIC ? {} : filter;
   renderPacks();
   if (!$('packs').open) $('packs').showModal();
 }
 
 function choosePack(pack) {
+  if (!pack) return;
   const have = onBoard(state.rows, state.events, state.kv.routines);
-  packView = { pack, level: DEFAULT_LEVEL, dates: {}, builds: {}, // A visit needs its date, so none is ticked ahead of time: you tick the one you mean and give its date.
-    ticked: new Set(pack.items.filter(it => it.on && (CLASSIC || !it.needDate) && !isOnBoard(it, have) && !hasSeparate(it, have)).map(itemKey)) };
+  // A visit needs its date, so none is ticked ahead of time: you tick the one you mean and give its date.
+  let on = pack.items.filter(it => it.on && (CLASSIC || !it.needDate) && !isOnBoard(it, have) && !hasSeparate(it, have));
+  // Build E (m4.13): at most three are ticked for you, so a new board starts small.
+  if (!CLASSIC) on = on.slice(0, MAX_TICKED);
+  packView = { pack, level: DEFAULT_LEVEL, dates: {}, builds: {}, ticked: new Set(on.map(itemKey)) };
   renderPacks();
+}
+
+const PACK_SIDES = [['habit', 'Habits: things you do often'], ['task', 'Tasks: things you must not forget']];
+const packButton = p => h('button', { class: 'pick', type: 'button', 'data-pack': p.key, onclick: () => choosePack(p) },
+  h('span', { text: p.name }), h('small', { text: CLASSIC ? p.about : p.good || p.about }));
+/** The list of packs: in the new look, habits and tasks in two groups (or the one side or group asked for). */
+function packList() {
+  if (CLASSIC) return PACKS.map(packButton);
+  const f = packFilter;
+  const shown = PACKS.filter(p => (!f.side || p.side === f.side) && (!f.group || p.group === f.group));
+  const kids = [];
+  for (const [side, title] of PACK_SIDES) {
+    const list = shown.filter(p => p.side === side);
+    if (!list.length) continue;
+    if (!f.side && !f.group) kids.push(h('h3', { class: 'pack-side', 'data-side': side, text: title }));
+    kids.push(...list.map(packButton));
+  }
+  if (f.side || f.group) kids.push(h('button', { class: 'link-btn', type: 'button', id: 'packs-all', text: 'See all starter packs', onclick: () => openPacks() }));
+  return kids;
 }
 
 /** What "Add" would add right now: {sel, counts, have}. */
@@ -1812,19 +1861,21 @@ function renderPacks() {
   const body = $('packs-body');
   $('packs-error').textContent = '';
   if (!packView) {
-    $('packs-title').textContent = 'Starter packs';
-    $('packs-about').textContent = 'Pick a pack to see what’s in it. Nothing is added until you choose and tap Add.';
+    $('packs-title').textContent = CLASSIC ? 'Starter packs' : packFilter.group === 'home' ? 'Home upkeep' : packFilter.side === 'habit' ? 'Habit packs' : packFilter.side === 'task' ? 'Task packs' : 'Starter packs';
+    $('packs-about').textContent = CLASSIC ? 'Pick a pack to see what’s in it. Nothing is added until you choose and tap Add.'
+      : packFilter.group === 'home' ? 'Do you live in a house or an apartment? Nothing is added until you choose and tap Add.'
+      : 'Pick a pack to see what’s in it. Start with two or three things; you can add more later. Nothing is added until you tap Add.';
     $('packs-back').hidden = true;
     $('packs-add').hidden = true;
-    body.replaceChildren(...PACKS.map(p => h('button', { class: 'pick', type: 'button', 'data-pack': p.key, onclick: () => choosePack(p) },
-      h('span', { text: p.name }), h('small', { text: p.about }))));
+    body.replaceChildren(...packList());
     return;
   }
   const v = packView;
   const { sel, have, steps } = packPlan();
   const today = todayKey();
   $('packs-title').textContent = v.pack.name;
-  $('packs-about').textContent = `${v.pack.about} Tick what you want. You can change or remove anything afterwards.`;
+  $('packs-about').textContent = CLASSIC ? `${v.pack.about} Tick what you want. You can change or remove anything afterwards.`
+    : `${v.pack.about} Start with two or three; you can add more later. Change or remove anything afterwards.`;
   $('packs-back').hidden = false;
   const kids = [];
   if (v.pack.levels) {
@@ -1840,14 +1891,17 @@ function renderPacks() {
     if (kinds.size > 1 && it.kind !== lastKind) kids.push(h('h3', { text: heading[it.kind] }));
     lastKind = it.kind;
     const k = itemKey(it);
-    const exists = isOnBoard(it, have);
+    const where = whereOnBoard(it, have);
+    const exists = where !== null;
     const nSteps = it.kind === 'routine' ? steps(it) : 0;
     const blocked = it.kind === 'routine' && !exists && nSteps === 0;
     const box = h('input', { type: 'checkbox', 'data-tick': k, checked: v.ticked.has(k) && !exists && !blocked, disabled: exists || blocked });
     box.addEventListener('change', () => { if (box.checked) v.ticked.add(k); else v.ticked.delete(k); renderPacks(); });
-    const line = exists ? 'Already on your board' : blocked ? hw('Tick at least one of its rows first')
+    // Build B (m4.13): a job kept on the other side says which, so nobody adds it twice.
+    const line = where === 'habit' ? 'Already on your board as a habit' : where === 'task' ? 'Already on your board as a task'
+      : exists ? 'Already on your board' : blocked ? hw('Tick at least one of its rows first')
       : itemLine(it, v.level, nSteps) + (hasSeparate(it, have) ? hw(' · You already have these as separate rows.') : '');
-    const item = h('div', { class: 'pack-item', 'data-item': k, 'data-have': exists ? 'true' : null },
+    const item = h('div', { class: 'pack-item', 'data-item': k, 'data-have': exists ? (where === 'same' ? 'true' : where) : null },
       h('label', { class: 'check' }, box, h('span', { class: 'pack-text' }, h('strong', { text: it.name }), h('small', { 'data-line': '', text: line }))));
     // Stable list: an item's extra fields keep their place whether it is ticked or not (greyed out
     // until ticked), so ticking or unticking one never moves the items below it.
@@ -1952,7 +2006,8 @@ async function addPackNow() {
   packView = null;
   const added = planWords({ rows: res.rows, todos: res.todos, routines: res.routines });
   ui.notice = (added ? `Added from ${v.pack.name}: ${added}.` : 'Nothing was added.')
-    + (res.skipped.length ? ` Left alone, already on your board: ${res.skipped.join(', ')}.` : '')
+    // Build B (m4.13): a job kept on the other side says which side.
+    + (res.skipped.length ? ` Left alone, already on your board: ${res.skipped.map(n => { const e = (res.elsewhere || []).find(x => x.name === n); return e ? `${n} (as a ${e.as})` : n; }).join(', ')}.` : '')
     // A routine whose rows aren't on the board, and routines added while the Routines
     // feature is switched off, each get their own plain line (review N1).
     + ((res.noRows || []).length ? hw` Not added, because none of its rows are on your board: ${res.noRows.join(', ')}.` : '')
@@ -4513,8 +4568,10 @@ async function planNudge(row, dir) {
 
 /** "+ Add" on the Tasks tab: a task, or a ready-made list of appointments or checkups. */
 /** The six picture choices of the first screen, offered again wherever something is added. */
-function choiceGrid() {
-  return h('div', { class: 'choice-grid choice-small', id: 'picker-choices' }, FIRST_CHOICES.map(c => h('button', { class: 'choice', type: 'button', 'data-choice': c.key,
+function choiceGrid(side = null) {
+  // Build D (m4.13): the habit picker offers habit packs, the task picker task packs.
+  const choices = side && !CLASSIC ? SIDE_CHOICES[side] : FIRST_CHOICES;
+  return h('div', { class: 'choice-grid choice-small', id: 'picker-choices' }, choices.map(c => h('button', { class: 'choice', type: 'button', 'data-choice': c.key,
     onclick: () => { $('picker').close(); if (c.key === 'todos') { go('focus', 'tasks'); $('todo-title').focus(); } else chooseFirst(c); } },
     h('img', { src: `art/spot-${c.art}.webp`, alt: '', width: '112', height: '112' }), h('strong', { text: c.key === 'todos' ? 'A to-do' : c.title }))));
 }
@@ -4522,10 +4579,18 @@ function choiceGrid() {
 function openTaskPicker() {
   $('picker-title').textContent = 'Add to Tasks';
   const pick = (key, title, sub, fn) => h('button', { class: 'pick', type: 'button', 'data-starter': key, onclick: () => { $('picker').close(); fn(); } }, h('span', { text: title }), h('small', { text: sub }));
-  $('picker-list').replaceChildren(
-    pick('task', 'A task', 'Something to do once, with or without a date', () => { window.scrollTo(0, 0); $('todo-title').focus(); }),
-    pick('appointments', 'Appointments', 'Haircut, oil change and other visits that come back', () => { openPacks(); choosePack(PACKS.find(p => p.key === 'appointments')); }),
-    pick('checkups', 'Health checkups', 'Dentist, annual checkup and others', () => { openPacks(); choosePack(PACKS.find(p => p.key === 'checkups')); }),
+  const task = pick('task', 'A task', 'Something to do once, with or without a date', () => { window.scrollTo(0, 0); $('todo-title').focus(); });
+  if (!CLASSIC) {
+    // Build D (m4.13): only task packs here; habit packs live under Habits.
+    $('picker-list').replaceChildren(task,
+      pick('task-packs', 'Task packs', 'Bills, appointments, home upkeep and appliances', () => openPacks({ side: 'task' })),
+      h('h3', { text: 'Or start with a task pack' }), choiceGrid('task'));
+    $('picker').showModal();
+    return;
+  }
+  $('picker-list').replaceChildren(task,
+    pick('appointments', 'Appointments', 'Haircut, oil change and other visits that come back', () => { openPacks(); choosePack(packByKey('appointments')); }),
+    pick('checkups', 'Health checkups', 'Dentist, annual checkup and others', () => { openPacks(); choosePack(packByKey('checkups')); }),
     h('h3', { text: 'Or start something else' }), choiceGrid());
   $('picker').showModal();
 }
@@ -4542,17 +4607,18 @@ function openPicker() {
       $('picker').close();
       openEditor(null, { name: '', category: 'Habits', subgroup: null, rule: { beads: 0, perBead: 1, unit: 'times', period: 'day', counting: 'any', items: [] } });
     } }, h('span', { text: CLASSIC ? hw('Checklist row') : 'A checklist' }), h('small', { text: hw(gw('One row where each bead has a name, like ten stretches')) })),
-    h('button', { class: 'pick', type: 'button', 'data-starter': 'packs', onclick: () => { $('picker').close(); openPacks(); } },
-      h('span', { text: 'Starter packs' }), h('small', { text: 'Ready-made sets: strength, skincare, home, appointments and more' }))];
+    h('button', { class: 'pick', type: 'button', 'data-starter': 'packs', onclick: () => { $('picker').close(); openPacks(CLASSIC ? {} : { side: 'habit' }); } },
+      h('span', { text: CLASSIC ? 'Starter packs' : 'Habit packs' }), h('small', { text: CLASSIC ? 'Ready-made sets: strength, skincare, home, appointments and more' : 'Ready-made sets: daily basics, sleep, moving, calm and more' }))];
   for (const cat of CATEGORIES) {
     items.push(h('h3', { text: cat }));
-    for (const s of STARTERS.filter(s => s.category === cat)) {
+    // Build A (m4.13): a job that comes back monthly or less often is a task now (the air filter is in Home upkeep).
+    for (const s of STARTERS.filter(s => s.category === cat && (CLASSIC || !['month', 'quarter'].includes(s.rule.period)))) {
       items.push(h('button', { class: 'pick', type: 'button', 'data-starter': s.key, onclick: () => { $('picker').close(); openEditor(null, s); } },
         // A starter already on the board shows the goal the user has now, not the starter's default.
         h('span', { text: s.name + (used.has(s.name.toLowerCase()) ? ' (on your board)' : '') }), h('small', { text: ruleSummary(mine.get(s.name.toLowerCase()) || s.rule) })));
     }
   }
-  if (!CLASSIC) items.unshift(choiceGrid(), h('h3', { text: 'Or add one habit' }));
+  if (!CLASSIC) items.unshift(choiceGrid('habit'), h('h3', { text: 'Or add one habit' }));
   list.replaceChildren(...items);
   $('picker').showModal();
 }
