@@ -14,7 +14,7 @@ import { buildIcs, buildAllDayIcs, icsFileName } from './ics.js';
 import { IS_PREVIEW, CACHE_PREFIX, CHANNEL, DB_NAME } from './channel.js';
 import { APP_TITLE, W, gw, hw, CLASSIC } from './words.js';
 import { buildSample } from './sample.js';
-import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, whereOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices, bookName, packByKey, MAX_TICKED, suggestedDate, goesWith, packNudge } from './packs.js';
+import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, whereOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices, bookName, packByKey, MAX_TICKED, suggestedDate, goesWith, packNudge, namedTitle, MAX_WHO } from './packs.js';
 import {
   readyTodos, comingUp, todoReady, showDate, whenText, repeatText, repeatLine, validateRepeat, taskMessage, readTaskLink, tonightTime,
   DEFAULT_SHOW_DAYS, SHOW_CHOICES, REPEAT_UNITS, REPEAT_MAX, MAX_REPEAT, everyText, repeatFrom, cleanTitle,
@@ -31,7 +31,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.14-2026-12-04.1';
+export const APP_VERSION = 'm4.15-2026-12-04.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -1889,7 +1889,7 @@ function packList() {
 function packPlan() {
   const v = packView;
   const have = onBoard(state.rows, state.events, state.kv.routines);
-  const sel = packSelection(v.pack, v.level, v.ticked, v.dates, have, CLASSIC ? {} : v.builds, CLASSIC ? {} : v.times || {});
+  const sel = packSelection(v.pack, v.level, v.ticked, v.dates, have, CLASSIC ? {} : v.builds, CLASSIC ? {} : v.times || {}, { today: todayKey(), who: v.who || '' });
   // A routine needs at least one of its rows on the board (already there, or ticked now).
   const coming = new Set([...have.rows.keys(), ...sel.rows.map(r => r.name.toLowerCase())]);
   const steps = it => it.rowNames.filter(n => coming.has(n.toLowerCase())).length;
@@ -1933,6 +1933,15 @@ function renderPacks() {
     kids.push(h('label', { for: 'pack-level', text: 'Level (sets the starting numbers)' }), level);
   }
   if (!CLASSIC && (v.pack.key === 'appointments' || v.pack.key === 'checkups')) kids.push(oneAppointment(v));
+  // m4.15 (K): Birthdays and dates starts with "Add one date".
+  if (!CLASSIC && v.pack.oneDate) kids.push(oneDate(v));
+  // m4.15 (I): a pet's or child's name goes into each title ("Vet checkup for Biscuit").
+  if (!CLASSIC && v.pack.askName) {
+    const who = h('input', { type: 'text', id: 'pack-who', maxlength: String(MAX_WHO), autocomplete: 'off', value: v.who || '', placeholder: v.pack.askName === 'pet' ? 'Biscuit' : 'Sam' });
+    who.addEventListener('input', () => { v.who = who.value; });
+    who.addEventListener('change', () => { v.who = who.value; renderPacks(); });
+    kids.push(h('div', { class: 'pack-who' }, h('label', { for: 'pack-who', text: v.pack.askName === 'pet' ? 'Your pet’s name (optional)' : 'Your child’s name (optional)' }), who));
+  }
   const kinds = new Set(v.pack.items.map(it => it.kind));
   const heading = { row: hw('Rows'), todo: 'To-dos (each comes back after it’s done)', routine: 'Routines' };
   let lastKind = null;
@@ -1967,12 +1976,14 @@ function renderPacks() {
     }
     if (it.kind === 'todo' && it.askDate && !exists && (on || !CLASSIC)) {
       const id = 'pack-date-' + v.pack.items.indexOf(it);
-      const date = h('input', { type: 'date', id, 'data-date': it.name, value: v.dates[it.name] || '', min: today });
+      // m4.15 (H): an expiry date is asked for as itself; an install date is in the past, so neither has a lower limit.
+      const date = h('input', { type: 'date', id, 'data-date': it.name, value: v.dates[it.name] || '', min: !CLASSIC && (it.expires || it.since || it.mustDate) ? null : today });
       // Picking a date ticks the item (a date means you want it).
       const set = () => { v.dates[it.name] = date.value; if (date.value && !CLASSIC) v.ticked.add(k); };
       // The Add button counts this to-do once it has a date, so the sheet is redrawn when one is picked.
       date.addEventListener('input', set); date.addEventListener('change', () => { set(); renderPacks(); });
-      item.append(h('div', { class: 'pack-date', 'data-off': on ? null : 'true' }, h('label', { for: id, text: !it.needDate ? (it.suggest && !CLASSIC ? 'Next date (suggested; change it)' : 'Next date (optional)') : CLASSIC ? (v.dates[it.name] ? 'Next date' : on ? 'Next date: pick one to add this' : 'Next date')
+      item.append(h('div', { class: 'pack-date', 'data-off': on ? null : 'true' }, h('label', { for: id, text: !CLASSIC && it.expires ? 'When does it expire?' : !CLASSIC && it.since ? 'When were they put in?' : !CLASSIC && it.mustDate ? 'Date (needed to add it)'
+        : !it.needDate ? (it.suggest && !CLASSIC ? 'Next date (suggested; change it)' : 'Next date (optional)') : CLASSIC ? (v.dates[it.name] ? 'Next date' : on ? 'Next date: pick one to add this' : 'Next date')
         : `Next date, or none for “${bookName(it.name)}”` }), date));   // the same words ticked or not, so nothing moves
       // m4.14 (C): a pickup day may have a time; with one, Calendar can alert.
       if (it.askTime && !CLASSIC) {
@@ -2021,6 +2032,49 @@ function oneAppointment(v) {
     h('h3', { class: 'one-appt-or', text: 'Or pick from the usual ones' }));
 }
 
+/** m4.15 (K): "Add one date": a name and a date; it comes back every year, shows a week early, and is offered to Calendar all day. */
+function oneDate(v) {
+  const a = v.oneDate || (v.oneDate = { name: '', date: '' });
+  const keep = (el, key) => { el.addEventListener('input', () => { a[key] = el.value; }); el.addEventListener('change', () => { a[key] = el.value; }); return el; };
+  const name = keep(h('input', { type: 'text', id: 'date-name', maxlength: String(MAX_TODO_TITLE), placeholder: 'Mom’s birthday, our anniversary…', value: a.name, autocomplete: 'off' }), 'name');
+  const date = keep(h('input', { type: 'date', id: 'date-date', value: a.date }), 'date');
+  return h('section', { class: 'one-appt', id: 'one-date' },
+    h('h3', { text: 'Add one date' }),
+    h('label', { for: 'date-name', text: 'Whose birthday, or what date?' }), name,
+    h('label', { for: 'date-date', text: 'Date' }), date,
+    h('p', { class: 'muted small', text: 'Every year. It shows a week before.' }),
+    h('p', { class: 'muted small', id: 'date-msg', role: 'status' }),
+    h('div', { class: 'row-actions' }, h('button', { class: 'btn', type: 'button', id: 'date-add', text: 'Add this date', onclick: () => addOneDate(v) })),
+    h('h3', { class: 'one-appt-or', text: 'Or fill in the usual ones' }));
+}
+
+async function addOneDate(v) {
+  const a = v.oneDate;
+  const say = text => { $('date-msg').textContent = text; announce(text); };
+  if (!cleanTitle(a.name)) return say('Type whose birthday it is, or what the date is.');
+  if (!isDateKey(a.date)) return say('Pick its date.');
+  // The next one from today: a birthday typed with its birth year moves on to this year's (or next year's) date.
+  const today = todayKey();
+  let date = a.date;
+  if (date < today) { date = `${today.slice(0, 4)}${a.date.slice(4)}`; if (date < today) date = `${Number(today.slice(0, 4)) + 1}${a.date.slice(4)}`; }
+  if (!isDateKey(date)) date = `${date.slice(0, 8)}28`;   // Feb 29 in a year without one
+  const row = await guarded(null, async () => {
+    const t = await store.addTodo(cleanTitle(a.name));
+    return store.setTodo(t.id, { due: { date, time: null }, repeat: { every: 1, unit: 'years' }, showDays: 7 });
+  });
+  if (!row) return;
+  $('packs').close();
+  packView = null;
+  ui.view = 'focus'; ui.pane = 'tasks'; saveTab();
+  ui.calOffer = row.id;
+  const added = `Added ${row.name} for ${farLabel(row.due.date, today, state.zone)}, every year.` + whereNow(row);
+  todoNote(row.id, added, 8000);
+  announce(added + ' For a reminder, tap “Add to Calendar”.');
+  await reload();
+  const card = document.querySelector(`[data-todo="${row.id}"]`);
+  if (card) card.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
+}
+
 async function addOneAppointment(v) {
   const a = v.appt;
   const say = text => { $('appt-msg').textContent = text; announce(text); };
@@ -2067,7 +2121,7 @@ async function addPackNow() {
   packView = null;
   // m4.14 (C): a dated bill (all-day) or a booked visit or pickup with a time is offered its Calendar file on its card.
   if (!CLASSIC) {
-    const calOf = name => (v.pack.items.find(it => it.kind === 'todo' && it.name === name) || {}).cal;
+    const calOf = name => (v.pack.items.find(it => it.kind === 'todo' && (it.name === name || namedTitle(it, v.who || '') === name)) || {}).cal;
     ui.calOffers = res.todos.filter(r => r.due && (calOf(r.name) === 'allday' ? !r.due.time : calOf(r.name) === 'booked' && !!r.due.time)).map(r => r.id);
     const have = onBoard([...state.rows, ...res.rows, ...res.todos], state.events, state.kv.routines);
     const n = packNudge(v.pack, res.rows.map(r => r.name), have);
