@@ -708,3 +708,10 @@ button.todo-due.link-btn { display: block; width: 100%; min-height: 44px; paddin
 @media (prefers-reduced-motion: no-preference) { .todo-card[data-flash="true"] { transition: outline-color .6s; } }
 .todo-found { display: grid; gap: 8px; margin: 6px 0 10px; }
 #todo-nomatch, #todo-oldmatch { margin: 6px 0; }#remind-alert[hidden], #remind-day-alert[hidden], #remind-alert-label[hidden], #remind-day-alert-label[hidden] { display: none; }
+
+/* m4.14: the one follow-up after a pack is added, and the "Goes well with" line */
+.pack-nudge { margin: 8px 16px; padding: 10px 12px; border-radius: 14px; background: var(--card, rgba(255,255,255,.08)); border: 1px solid var(--line, rgba(127,127,127,.25)); }
+.pack-nudge p { margin: 0 0 6px; }
+.pack-goes { margin-top: 12px; }
+.task-guard { display: block; line-height: 1.5; }
+.task-guard .btn { margin-top: 6px; }

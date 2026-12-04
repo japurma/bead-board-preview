@@ -14,7 +14,7 @@ import { buildIcs, buildAllDayIcs, icsFileName } from './ics.js';
 import { IS_PREVIEW, CACHE_PREFIX, CHANNEL, DB_NAME } from './channel.js';
 import { APP_TITLE, W, gw, hw, CLASSIC } from './words.js';
 import { buildSample } from './sample.js';
-import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, whereOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices, bookName, packByKey, MAX_TICKED } from './packs.js';
+import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, whereOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices, bookName, packByKey, MAX_TICKED, suggestedDate, goesWith, packNudge } from './packs.js';
 import {
   readyTodos, comingUp, todoReady, showDate, whenText, repeatText, repeatLine, validateRepeat, taskMessage, readTaskLink, tonightTime,
   DEFAULT_SHOW_DAYS, SHOW_CHOICES, REPEAT_UNITS, REPEAT_MAX, MAX_REPEAT, everyText, repeatFrom, cleanTitle,
@@ -31,7 +31,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.13-2026-12-04.1';
+export const APP_VERSION = 'm4.14-2026-12-04.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -239,6 +239,7 @@ function render() {
   $('notice').hidden = !ui.notice;
   $('notice').textContent = ui.notice;
   noticeToast();
+  renderPackNudge(showSetup);
   if (!$('focus').hidden) renderFocus();
   else for (const id of ['focus-list', 'todo-list', 'coming-list', 'done-box']) $(id).replaceChildren(); // nothing stale (or doubled) while another tab shows
   if (!$('board-view').hidden) { renderBoard(); renderArchived(); } else { $('board').replaceChildren(); $('archived-list').replaceChildren(); }
@@ -1027,12 +1028,20 @@ function todoCard(st, coming) {
   const msg = ui.rowMsg[row.id] && !(ui.rowMsg[row.id].until && performance.now() >= ui.rowMsg[row.id].until) ? ui.rowMsg[row.id] : null;
   if (msg) card.append(h('p', { class: 'row-msg' + (msg.error ? ' error' : ' note'), role: msg.error ? 'alert' : null, text: msg.text }));
   // Fix 1: after Save, a task with a time is offered its Calendar file in the same step.
-  if (!CLASSIC && ui.calOffer === row.id && due && ui.remindFor !== row.id) {
+  // m4.14 (C): tasks just added from a pack with a Calendar choice each keep their offer until used or dismissed.
+  if (!CLASSIC && (ui.calOffer === row.id || (ui.calOffers || []).includes(row.id)) && due && ui.remindFor !== row.id && !(row.cal && !calStale(row))) {
     card.append(h('div', { class: 'cal-offer', 'data-offer': 'calendar' },
       h('p', { class: 'small', text: gw('Calendar holds the alert (Bead Board can’t alert you by itself).') + (calRepeatOf(row.repeat) ? ' It repeats there by itself.' : '') }),
       h('div', { class: 'row-actions' },
         h('button', { class: 'btn', type: 'button', 'data-action': 'cal-offer', text: due.time ? `Add to Calendar (alert: ${alertWords(alertFor(row.id))})` : `Add to Calendar (${dayAlertWords(dayAlertFor(row.id))})`, onclick: () => saveReminder(rowById(row.id) || row, 'save', true) }),
-        h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'cal-offer-no', text: 'Not now', onclick: () => { ui.calOffer = null; render(); } }))));
+        h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'cal-offer-no', text: 'Not now', onclick: () => { ui.calOffer = null; ui.calOffers = (ui.calOffers || []).filter(x => x !== row.id); render(); } }))));
+  }
+  if (!CLASSIC && ui.habitOffer === row.id && row.repeat && row.repeat.unit === 'days' && row.repeat.every <= 3) {
+    card.append(h('div', { class: 'cal-offer habit-offer', 'data-offer': 'habit' },
+      h('p', { class: 'small', text: gw('This comes back every day or two. As a habit it earns gems and counts your good weeks. Make it a habit?') }),
+      h('div', { class: 'row-actions' },
+        h('button', { class: 'btn', type: 'button', 'data-action': 'habit-offer', text: 'Make it a habit', onclick: () => makeItAHabit(rowById(row.id) || row) }),
+        h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'habit-offer-no', text: 'Keep as a task', onclick: () => { ui.habitOffer = null; render(); } }))));
   }
   if (!CLASSIC && ui.renameFor === row.id) card.append(renameBox(row));
   if (ui.remindFor === row.id) card.append(whenPanel(row, due));
@@ -1349,9 +1358,29 @@ async function saveWhen(row) {
   const before = rowById(row.id);
   if (before && JSON.stringify([before.due, before.repeat, before.showDays, before.note]) !== JSON.stringify([saved.due, saved.repeat, saved.showDays, saved.note]))
     setTaskUndo({ rowId: row.id, kind: 'put-back', before, after: saved.updatedAt, text, pill: `changed ${row.name}` });
-  announce(text + (ui.calOffer === row.id ? ' Calendar holds the alert: tap “Add to Calendar” to add it.' : ''));
+  // m4.14 (F): a task newly set to come back every day or two, with no time, is offered as a habit.
+  // A time (a daily pill alarm in Calendar) is a good reason to keep a task, so then nothing is asked.
+  if (before && !before.repeat && saved.repeat && saved.repeat.unit === 'days' && saved.repeat.every <= 3 && !(saved.due && saved.due.time)) { ui.habitOffer = row.id; ui.calOffer = null; }
+  announce(text + (ui.calOffer === row.id ? ' Calendar holds the alert: tap “Add to Calendar” to add it.' : '') + (ui.habitOffer === row.id ? ' This comes back every day or two: it can be a habit instead.' : ''));
   await reload();
 }
+/**
+ * m4.14 (F): the task becomes an ordinary habit of the same name (once a day, or 3 separate days a week
+ * for every 2–3 days); the task is removed, so it waits under Removed tasks and can be brought back.
+ */
+async function makeItAHabit(row) {
+  const every = row.repeat ? row.repeat.every : 1;
+  const rule = every === 1 ? { beads: 1, perBead: 1, unit: 'times', period: 'day', counting: 'any' } : { beads: 3, perBead: 1, unit: 'days', period: 'week', counting: 'distinct-day' };
+  const ok = await guarded(row.id, async () => { const r = await store.addRow({ name: row.name, category: 'Habits', subgroup: null, rule }); await store.setArchived(row.id, true); return r; });
+  if (!ok) return;
+  ui.habitOffer = null; ui.calOffer = null;
+  ui.view = 'focus'; ui.pane = 'habits'; saveTab();
+  ui.notice = `${row.name} is a habit now: ${explainRule(rule)} The task waits under Removed tasks.`;
+  announce(ui.notice);
+  await reload();
+  window.scrollTo(0, 0);
+}
+
 /** B3 (m4.12): keeps one task open, past "Show more", and scrolls it into view with a short highlight. */
 function focusTask(rowId) {
   ui.focusTask = { rowId, until: performance.now() + 6000, scrolled: false };
@@ -1393,6 +1422,7 @@ function seriesRoot(rowId) {
  */
 async function saveReminder(row, how, fromRow = false) {
   ui.calOffer = null;
+  ui.calOffers = (ui.calOffers || []).filter(x => x !== row.id);
   // The offer after Save makes the file from the saved task itself (fix 1).
   const v = fromRow ? { due: row.due && !validateDue(row.due).length ? { date: row.due.date, time: row.due.time || null } : null, showDays: Number.isInteger(row.showDays) ? row.showDays : DEFAULT_SHOW_DAYS, repeat: row.repeat || null } : readWhen();
   if (fromRow) ui.remindDraft = { alert: alertFor(row.id), dayAlert: dayAlertFor(row.id) };
@@ -1806,15 +1836,34 @@ function openPacks(filter = {}) {
   if (!$('packs').open) $('packs').showModal();
 }
 
-function choosePack(pack) {
+function choosePack(pack, only = null) {
   if (!pack) return;
   const have = onBoard(state.rows, state.events, state.kv.routines);
   // A visit needs its date, so none is ticked ahead of time: you tick the one you mean and give its date.
   let on = pack.items.filter(it => it.on && (CLASSIC || !it.needDate) && !isOnBoard(it, have) && !hasSeparate(it, have));
   // Build E (m4.13): at most three are ticked for you, so a new board starts small.
   if (!CLASSIC) on = on.slice(0, MAX_TICKED);
-  packView = { pack, level: DEFAULT_LEVEL, dates: {}, builds: {}, ticked: new Set(on.map(itemKey)) };
+  // m4.14 (G): from a nudge, only the item it named is ticked.
+  if (only) on = pack.items.filter(it => it.name === only && !isOnBoard(it, have));
+  // m4.14 (J): a seasonal job (or the tax papers) starts with its suggested date in the box; change or clear it.
+  const dates = {};
+  if (!CLASSIC) for (const it of pack.items) { const d = suggestedDate(it, todayKey()); if (d && !isOnBoard(it, have)) dates[it.name] = d; }
+  packView = { pack, level: DEFAULT_LEVEL, dates, times: {}, builds: {}, ticked: new Set(on.map(itemKey)) };
   renderPacks();
+}
+
+/** m4.14 (G): the one follow-up after a pack is added, such as "Also keep track of refills?". */
+function renderPackNudge(showSetup) {
+  let box = $('pack-nudge');
+  if (!box) { box = h('div', { id: 'pack-nudge', class: 'pack-nudge', role: 'status', hidden: true }); $('notice').after(box); }
+  const n = ui.packNudge;
+  box.hidden = CLASSIC || showSetup || !n || ui.view !== 'focus';
+  if (box.hidden) { box.replaceChildren(); return; }
+  const pack = packByKey(n.pack);
+  box.replaceChildren(h('p', { class: 'small', text: n.ask }),
+    h('div', { class: 'row-actions' },
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'nudge-add', text: `Add “${n.item}” as a task`, onclick: () => { ui.packNudge = null; render(); openPacks(); choosePack(pack, n.item); } }),
+      h('button', { class: 'link-btn', type: 'button', 'data-action': 'nudge-no', text: 'No thanks', onclick: () => { ui.packNudge = null; render(); } })));
 }
 
 const PACK_SIDES = [['habit', 'Habits: things you do often'], ['task', 'Tasks: things you must not forget']];
@@ -1840,7 +1889,7 @@ function packList() {
 function packPlan() {
   const v = packView;
   const have = onBoard(state.rows, state.events, state.kv.routines);
-  const sel = packSelection(v.pack, v.level, v.ticked, v.dates, have, CLASSIC ? {} : v.builds);
+  const sel = packSelection(v.pack, v.level, v.ticked, v.dates, have, CLASSIC ? {} : v.builds, CLASSIC ? {} : v.times || {});
   // A routine needs at least one of its rows on the board (already there, or ticked now).
   const coming = new Set([...have.rows.keys(), ...sel.rows.map(r => r.name.toLowerCase())]);
   const steps = it => it.rowNames.filter(n => coming.has(n.toLowerCase())).length;
@@ -1923,13 +1972,25 @@ function renderPacks() {
       const set = () => { v.dates[it.name] = date.value; if (date.value && !CLASSIC) v.ticked.add(k); };
       // The Add button counts this to-do once it has a date, so the sheet is redrawn when one is picked.
       date.addEventListener('input', set); date.addEventListener('change', () => { set(); renderPacks(); });
-      item.append(h('div', { class: 'pack-date', 'data-off': on ? null : 'true' }, h('label', { for: id, text: !it.needDate ? 'Next date (optional)' : CLASSIC ? (v.dates[it.name] ? 'Next date' : on ? 'Next date: pick one to add this' : 'Next date')
+      item.append(h('div', { class: 'pack-date', 'data-off': on ? null : 'true' }, h('label', { for: id, text: !it.needDate ? (it.suggest && !CLASSIC ? 'Next date (suggested; change it)' : 'Next date (optional)') : CLASSIC ? (v.dates[it.name] ? 'Next date' : on ? 'Next date: pick one to add this' : 'Next date')
         : `Next date, or none for “${bookName(it.name)}”` }), date));   // the same words ticked or not, so nothing moves
+      // m4.14 (C): a pickup day may have a time; with one, Calendar can alert.
+      if (it.askTime && !CLASSIC) {
+        const tid = 'pack-time-' + v.pack.items.indexOf(it);
+        const time = h('input', { type: 'time', id: tid, 'data-time': it.name, value: (v.times || {})[it.name] || '' });
+        const setT = () => { (v.times || (v.times = {}))[it.name] = time.value; };
+        time.addEventListener('input', setT); time.addEventListener('change', setT);
+        item.append(h('div', { class: 'pack-date', 'data-off': on ? null : 'true' }, h('label', { for: tid, text: 'Time (optional, for a Calendar alert)' }), time));
+      }
     }
     kids.push(item);
   }
   if (kinds.has('todo')) kids.push(h('p', { class: 'muted small', text: CLASSIC ? 'With a date, a to-do waits in Coming up. Without one, it goes straight into To-dos.'
     : 'With a date, it goes under that date in Tasks and comes back after you mark it done. Without one, a visit is added as “Book …” under Anytime: give it its date once it’s booked.' }));
+  // m4.14 (G): one quiet line naming the partner pack on the other side; tapping it opens that pack.
+  const partners = goesWith(v.pack, have);
+  if (partners.length) kids.push(h('p', { class: 'muted small pack-goes', id: 'pack-goes' }, 'Goes well with: ',
+    ...partners.flatMap((p, i) => [i ? ', ' : '', h('button', { class: 'link-btn', type: 'button', 'data-goes': p.key, text: p.name, onclick: () => choosePack(p) }), ` (${p.side === 'task' ? 'tasks' : 'habits'})`])));
   body.replaceChildren(...kids);
   const words = planWords(sel);
   $('packs-add').hidden = false;
@@ -2004,6 +2065,14 @@ async function addPackNow() {
   finally { packSaving = false; }
   $('packs').close();
   packView = null;
+  // m4.14 (C): a dated bill (all-day) or a booked visit or pickup with a time is offered its Calendar file on its card.
+  if (!CLASSIC) {
+    const calOf = name => (v.pack.items.find(it => it.kind === 'todo' && it.name === name) || {}).cal;
+    ui.calOffers = res.todos.filter(r => r.due && (calOf(r.name) === 'allday' ? !r.due.time : calOf(r.name) === 'booked' && !!r.due.time)).map(r => r.id);
+    const have = onBoard([...state.rows, ...res.rows, ...res.todos], state.events, state.kv.routines);
+    const n = packNudge(v.pack, res.rows.map(r => r.name), have);
+    ui.packNudge = n ? { ask: n.ask, pack: n.pack.key, item: n.item.name } : null;
+  }
   const added = planWords({ rows: res.rows, todos: res.todos, routines: res.routines });
   ui.notice = (added ? `Added from ${v.pack.name}: ${added}.` : 'Nothing was added.')
     // Build B (m4.13): a job kept on the other side says which side.
@@ -2013,8 +2082,9 @@ async function addPackNow() {
     + ((res.noRows || []).length ? hw` Not added, because none of its rows are on your board: ${res.noRows.join(', ')}.` : '')
     + (fun('routines') ? '' : routinesOffNote(res.routines.length))
     + (res.rows.some(r => r.plan) ? ` Building up: ${res.rows.filter(r => r.plan).map(r => `${r.name} to ${r.plan.target}`).join(', ')}, one small step at a time.` : '')
+    + (!CLASSIC && (ui.calOffers || []).length ? ` For an alert, tap “Add to Calendar” on ${ui.calOffers.length === 1 ? 'its card' : 'each card'}.` : '')
     + (added ? ' Change or remove any of them whenever you like.' : '');
-  setShort(added && !res.skipped.length && !(res.noRows || []).length && fun('routines') && !res.rows.some(r => r.plan) ? `Added from ${v.pack.name}: ${added}.` : null);
+  setShort(added && !res.skipped.length && !(res.noRows || []).length && fun('routines') && !res.rows.some(r => r.plan) && !(ui.calOffers || []).length ?`Added from ${v.pack.name}: ${added}.` : null);
   announce(ui.notice);
   // Land at the top of the tab that holds what was added: habits and routines, or tasks.
   ui.view = 'focus';
@@ -2110,7 +2180,7 @@ function loadTab() {
 function go(view, pane) {
   if (ui.view !== view || ui.pane !== pane) putUndoAway();
   ui.view = view; ui.pane = pane;
-  ui.moved = null; ui.moreFor = null; ui.exactFor = null; ui.notice = ''; ui.reviewWeek = null;
+  ui.moved = null; ui.moreFor = null; ui.exactFor = null; ui.notice = ''; ui.reviewWeek = null; ui.packNudge = null;
   saveTab();
   render();
   window.scrollTo(0, 0);
@@ -4413,11 +4483,50 @@ function openEditor(row, starter) {
   $('editor').showModal();
 }
 
+const TASK_WORDS = /\b(pay|bills?|renew\w*|dentist|doctor|vet|appointments?|registration|tax(es)?)\b/i;
+/** m4.14 (F): does a new habit read like a task? Monthly or quarterly with a goal of 1, or a bill-or-visit name. */
+function taskLike(data) {
+  const r = normalizeRule(data.rule);
+  if (isChecklist(r)) return false;
+  const rare = (r.period === 'month' || r.period === 'quarter') && goalOf(r) === 1;
+  return rare || TASK_WORDS.test(data.name || '');
+}
+function showTaskGuard(data) {
+  const r = normalizeRule(data.rule);
+  const every = r.period === 'quarter' ? 3 : r.period === 'month' ? 1 : null;
+  const box = $('editor-error');
+  box.replaceChildren(h('span', { class: 'task-guard', id: 'task-guard' },
+    every ? 'Once a month or less? This works better as a task. A task gets a date, shows up before it’s due and comes back on schedule. '
+      : 'This sounds like a task: a task gets a date and shows up before it’s due. ',
+    h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'guard-task', text: 'Make it a task', onclick: () => makeItATask(data, every) }), ' ',
+    h('button', { class: 'link-btn', type: 'button', 'data-action': 'guard-keep', text: 'Keep as a habit', onclick: () => { editorTarget.guardSeen = true; box.textContent = ''; $('editor-form').requestSubmit(); } })));
+}
+/** Saves an ordinary task in place of the habit (keeps the name; repeats every 1 or 3 months) and asks for its next date. */
+async function makeItATask(data, every) {
+  const name = cleanTitle(data.name);
+  const row = await guarded(null, async () => {
+    const t = await store.addTodo(name);
+    return every ? store.setTodo(t.id, { repeat: { every, unit: 'months' } }) : t;
+  });
+  if (!row) return;
+  $('editor').close();
+  ui.moreFor = null;
+  ui.view = 'focus'; ui.pane = 'tasks'; saveTab();
+  ui.remindFor = row.id; ui.remindDraft = null;
+  ui.notice = `${row.name} is a task now${every ? `, every ${every === 1 ? 'month' : '3 months'}` : ''}. Pick its next date.`;
+  announce(ui.notice);
+  await reload();
+  document.querySelector(`[data-todo="${row.id}"]`)?.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
+}
+
 async function saveEditor(e) {
   e.preventDefault();
   const data = readForm($('editor-fields'));
   const problems = [...validateRowMeta(rowMeta(data)), ...groupClash(data), ...validateRule(data.rule)];
   if (problems.length) { $('editor-error').textContent = problems.join(' '); return; }
+  // m4.14 (F): a new habit that comes back once a month or less (or is named like a bill or a visit)
+  // is offered as a task first. Never when editing, and never for goals of 2 or more a month.
+  if (!CLASSIC && editorTarget.mode === 'add' && !editorTarget.guardSeen && taskLike(data)) { showTaskGuard(data); return; }
   try {
     if (editorTarget.mode === 'add') {
       const row = await store.addRow(data);

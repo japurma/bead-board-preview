@@ -304,6 +304,11 @@ class Store {
       if (due) row.due = due;
       if (w.repeat) row.repeat = { every: w.repeat.every, unit: w.repeat.unit, ...(w.repeat.after === true ? { after: true } : {}) };
       if (Number.isInteger(w.showDays)) row.showDays = w.showDays;
+      // m4.14: a pack task may come with a short note (the steps of a seasonal job, "write your filter size here").
+      if (typeof w.note === 'string' && w.note.trim()) {
+        if (validateNote(w.note.trim()).length) return abort(fail('invalid', 'That pack has a to-do this app can’t save.'));
+        row.note = w.note.trim();
+      }
       rowsStore.put(row);
       have.todos.add(key(name));
       out.todos.push(row);
