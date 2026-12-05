@@ -44,7 +44,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.27-2026-12-05.1';
+export const APP_VERSION = 'm4.28-2026-12-05.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -106,7 +106,9 @@ const dateIcon = d => (d && d.kind === 'holiday' && HOLIDAY_ICONS.includes(d.hol
 const PACK_ART = { health: 'spot-healthbasics', sleep: 'spot-sleep', movement: 'spot-moving', stronger: 'spot-strength', skincare: 'spot-skincare', eat: 'spot-eat',
   mind: 'spot-calm', people: 'spot-people', household: 'spot-household', phone: 'spot-lessphone', plan: 'spot-planweek', bills: 'spot-bills', appointments: 'spot-checkups',
   'home-house': 'spot-house', 'home-apartment': 'spot-apartment', weekly: 'spot-weekly', seasonal: 'spot-seasonal', car: 'spot-car', pets: 'spot-pets', kids: 'spot-kids',
-  paperwork: 'spot-paperwork', dates: 'spot-dates', filters: 'spot-filters' };
+  paperwork: 'spot-paperwork', dates: 'spot-dates', filters: 'spot-filters',
+  // m4.28: the new packs reuse the closest AI-made spot (no new art): the pill bottle, the coin jar, the book, the cup, the leaf.
+  medication: 'spot-healthbasics', money: 'spot-bills', study: 'spot-paperwork', cutback: 'spot-calm', yard: 'spot-seasonal' };
 
 function announce(text) {
   const s = $('status');
@@ -2720,10 +2722,11 @@ function dateToCalendar(d) {
 // from the logs every time (it follows Undo); goals add no gems; finishing one gives one celebration.
 const goalsOf = () => (Array.isArray(state.kv.goals) ? state.kv.goals : []);
 const goalCtx = () => ({ rows: state.rows, events: state.events, today: todayKey(), zone: state.zone });
-const GOAL_ICONS = { '5k': '🏃', winter: '🏠', vacation: '🧳', own: '⭐' };
+const GOAL_ICONS = { '5k': '🏃', winter: '🏠', vacation: '🧳', save: '💰', card: '💳', books: '📚', own: '⭐' };
 const goalIcon = g => GOAL_ICONS[g.template] || '⭐';
 // m4.24: Run a 5K and Winter-ready house reuse their spots, Plan the vacation the trip icon, My own the flag.
-const GOAL_ART = { '5k': 'spot-moving', winter: 'spot-house', vacation: 'icon-trip', own: 'spot-goals' };
+// m4.28: Save for something the coin jar, Read 12 books the book; Pay off a card keeps the flag.
+const GOAL_ART = { '5k': 'spot-moving', winter: 'spot-house', vacation: 'icon-trip', save: 'spot-bills', books: 'spot-paperwork', own: 'spot-goals' };
 const goalPic = (key, cls = 'goal-pic') => artPic(GOAL_ART[key] || 'spot-goals', GOAL_ART[key] && GOAL_ART[key].startsWith('icon-') ? 96 : 112, GOAL_ICONS[key] || '⭐', cls);
 const goalBoard = () => ({ tasks: openTasks().map(r => ({ id: r.id, name: r.name })), habits: state.rows.filter(r => !r.archived && !r.todo).map(r => ({ id: r.id, name: r.name })) });
 let goalView = null;   // {mode: 'pick'} | {mode: 'setup', key, answers, off: Set} | {mode: 'goal', id, adding}
@@ -2772,7 +2775,7 @@ function renderGoals() {
     $('goals-title').textContent = 'Start a goal';
     body.replaceChildren(
       h('div', { class: 'goal-templates', id: 'goal-templates' }, GOAL_TEMPLATES.map(t => h('button', { class: 'goal-card', type: 'button', 'data-goal-template': t.key,
-        onclick: () => { goalView = { mode: 'setup', key: t.key, answers: { aim: suggestedAim(t, today), abroad: false, trip: '', name: '' }, off: new Set() }; renderGoals(); } },
+        onclick: () => { goalView = { mode: 'setup', key: t.key, answers: { aim: suggestedAim(t, today), abroad: false, trip: '', name: t.nameStart || '' }, off: new Set() }; renderGoals(); } },
         h('span', { class: 'goal-icon', 'aria-hidden': 'true' }, goalPic(t.key)), h('span', { class: 'goal-text' }, h('strong', { text: t.title }), h('small', { text: t.about }))))),
       h('p', { class: 'muted small', text: `Up to ${MAX_ACTIVE_GOALS} goals at a time. Goals add no gems: each step already earns its own.` }));
     return;
@@ -2795,14 +2798,16 @@ function renderGoals() {
       tname.addEventListener('change', () => { a.tripName = tname.value; renderGoals(); });
       q.push(h('label', { for: 'goal-trip-name', text: 'What is the trip called?' }), tname,
         h('label', { for: 'goal-trip', text: 'When is the trip?' }), trip, h('label', { class: 'check-row small', for: 'goal-abroad' }, abroad, h('span', { text: ' Travelling abroad (adds “Check passports and IDs”, 3 months before)' })));
-    } else if (t.ask === 'aim') {
+    } else if (t.ask === 'name') {
+      // m4.28: Save for something starts its name for her ("Save for "), so the goal reads "Save for a new couch".
+      const name = h('input', { type: 'text', id: 'goal-name', maxlength: String(MAX_GOAL_TITLE), autocomplete: 'off', value: a.name, placeholder: t.namePlaceholder || 'Learn to bake bread' });
+      name.addEventListener('input', () => { a.name = name.value; });
+      q.push(h('label', { for: 'goal-name', text: t.nameLabel || 'What is it?' }), name);
+    }
+    if (t.ask === 'aim' || t.aimToo) {
       const aim = h('input', { type: 'date', id: 'goal-aim-new', value: a.aim || '', min: today });
       aim.addEventListener('change', () => { a.aim = aim.value || null; });
       q.push(h('label', { for: 'goal-aim-new', text: 'Aim for (optional)' }), aim);
-    } else if (t.ask === 'name') {
-      const name = h('input', { type: 'text', id: 'goal-name', maxlength: String(MAX_GOAL_TITLE), autocomplete: 'off', value: a.name, placeholder: 'Learn to bake bread' });
-      name.addEventListener('input', () => { a.name = name.value; });
-      q.push(h('label', { for: 'goal-name', text: 'What is it?' }), name);
     }
     const plan = goalPlan(t, a, goalBoard(), today);
     const item = it => {

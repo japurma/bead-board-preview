@@ -191,6 +191,31 @@ const NEW_PACKS = [
     row('Plan meals', 'Habits', rule(1, 1, 'times', 'week'), { on: false, nudge: { pack: 'weekly', item: 'Grocery order or shop', ask: 'Also a weekly grocery task?' } }),
     checklist('Money check-in', 'Habits', ['Check balances', 'Check bills due this week', 'Look at spending'], 'week', { on: false }),
   ], goes: ['bills'] },
+  // m4.28 (fresh-eyes 8): four new habit packs. New adds only; every name is checked board-wide like the rest.
+  // Medication: check-offs, not alarms or advice. A pack is one side only (m4.13), so the refill task is
+  // linked the way Daily basics does it: adding a dose offers "Refill prescription" from Appointments.
+  { key: 'medication', side: 'habit', name: 'Medication', good: 'Anyone taking a medicine every day.', about: 'Check-offs to help you remember, not alarms. Reminders only, not medical advice: follow your prescription or the label.', items: [
+    row('Morning medicine', 'Habits', rule(1, 1, 'times'), { when: 'morning', line: 'Once a day, morning', nudge: { pack: 'appointments', item: 'Refill prescription', ask: 'Also keep track of refills?' } }),
+    row('Evening medicine', 'Habits', rule(1, 1, 'times'), { when: 'evening', line: 'Once a day, evening', nudge: { pack: 'appointments', item: 'Refill prescription', ask: 'Also keep track of refills?' } }),
+  ], goes: ['appointments'] },
+  { key: 'study', side: 'habit', name: 'Study and practice', good: 'Learning something: a class, a language, an instrument.', about: 'A little practice most days adds up. Change any number to suit you.', items: [
+    row('Study time', 'Habits', rule(1, 15, 'minutes')),
+    row('Practice an instrument', 'Habits', rule(1, 15, 'minutes'), { on: false }),
+    row('Language practice', 'Habits', rule(1, 10, 'minutes'), { on: false }),
+    row('Homework time', 'Habits', days(5), { when: 'evening', on: false }),
+  ] },
+  // Cutting back: nothing ticked for you (it's personal); each one counts the days that went your way.
+  { key: 'cutback', side: 'habit', name: 'Cutting back', good: 'Doing a little less of something, at your own pace.', about: 'Tick each day that went the way you wanted. Start small; change any number later.', items: [
+    row('Alcohol-free day', 'Habits', days(3), { on: false }),
+    row('No-spend day', 'Habits', days(2), { on: false }),
+    row('Low-sugar day', 'Habits', days(3), { on: false }),
+    row('Smoke-free day', 'Habits', days(3), { on: false }),
+  ] },
+  { key: 'money', side: 'habit', name: 'Money habits', good: 'Anyone who wants a little more say over spending.', about: 'Small money habits. No amounts are stored. Nothing here is money advice.', items: [
+    row('No-spend day', 'Habits', days(2)),
+    row('Move money to savings', 'Habits', rule(1, 1, 'times', 'week')),
+    row('Weekly spending check', 'Habits', rule(1, 1, 'times', 'week')),
+  ], goes: ['bills'] },
   // Tasks
   { key: 'bills', side: 'task', name: 'Bills and money', good: 'Everyone who pays bills. The most important task pack.', about: 'Reminders only: no amounts. Don’t store account numbers or passwords in task notes. Nothing here is money advice.', items: [
     // m4.27 (fresh-eyes 1, PM decision 1): a bill is added on its due day. "Not sure yet" is a plain choice
@@ -213,6 +238,9 @@ const NEW_PACKS = [
     todo('Annual checkup', 1, 'years', { askDate: true, needDate: true, show: 7, cal: 'booked' }),
     todo('Eye exam', 1, 'years', { askDate: true, needDate: true, show: 7, cal: 'booked', on: false }),
     todo('Skin check', 1, 'years', { askDate: true, needDate: true, show: 7, cal: 'booked', on: false }),
+    // m4.28 (fresh-eyes 8): two more visits, unticked. The pack's one note covers the timing.
+    todo('Mammogram', 1, 'years', { askDate: true, needDate: true, show: 7, cal: 'booked', on: false }),
+    todo('Women’s health visit', 1, 'years', { askDate: true, needDate: true, show: 7, cal: 'booked', on: false, aka: ['Well-woman visit'] }),
     todo('Refill prescription', 30, 'days', { askDate: true, show: 7, after: true, on: false }),
     todo('Haircut', 6, 'weeks', { askDate: true, needDate: true, show: 2, after: true, cal: 'booked', on: false }),
     todo('Flu shot', 1, 'years', { askDate: true, show: 7, suggest: '09-15', until: '12-31', on: false }),
@@ -252,6 +280,16 @@ const NEW_PACKS = [
     todo('Spring check', 1, 'years', { askDate: true, show: 7, suggest: '05-01', until: '05-31', on: false, note: 'AC, screens, outdoor gear' }),
     todo('Holiday cards', 1, 'years', { askDate: true, show: 7, suggest: '12-01', until: '12-15', on: false, note: 'Address list, cards, stamps', line: 'Every year, if you celebrate' }),
   ] },
+  // m4.28 (fresh-eyes 8): the yard. Gutters stay in the house pack. Season jobs carry a suggested date.
+  { key: 'yard', side: 'task', name: 'Yard and garden', good: 'Anyone with a yard or garden to look after.', about: 'Common yard jobs. Untick anything you don’t need.', items: [
+    todo('Mow the lawn', 1, 'weeks', { askDate: true, show: 0, after: true, line: 'Every week in mowing season, from when you mow' }),
+    todo('Weed the garden', 2, 'weeks', { askDate: true, show: 0, after: true, on: false }),
+    todo('Rake leaves', 1, 'years', { askDate: true, show: 7, suggest: '10-15', until: '11-30', on: false, line: 'Every year, in the fall' }),
+    todo('Turn on sprinklers', 1, 'years', { askDate: true, show: 7, suggest: '04-15', until: '05-31', on: false, line: 'Every year, in spring' }),
+    todo('Turn off sprinklers', 1, 'years', { askDate: true, show: 7, suggest: '10-01', until: '10-31', on: false, line: 'Every year, before the first freeze' }),
+    todo('Snow gear ready', 1, 'years', { askDate: true, show: 7, suggest: '11-01', until: '11-30', on: false, note: 'Shovel, salt, snow blower check', line: 'Every year, if you get snow' }),
+    todo('Pest control', 3, 'months', { askDate: true, show: 3, cal: 'booked', on: false }),
+  ], goes: ['home-house', 'seasonal'] },
   { key: 'car', side: 'task', name: 'Car', good: 'Anyone who drives.', askName: 'car', about: 'Gemlet can’t count miles, so these go by date. Common timings, not advice: check your car manual.', items: [
     todo('Oil change', 6, 'months', { askDate: true, show: 7, cal: 'booked', line: 'Every 6 months, or when the oil-life light says. Skip it for an electric car.' }),
     todo('Check tire pressure', 1, 'months', { askDate: true, show: 0 }),

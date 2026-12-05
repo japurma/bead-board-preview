@@ -839,3 +839,6 @@ button.todo-due.link-btn { display: block; width: 100%; min-height: 44px; paddin
    inside a full-width row at least 44px tall (tapping anywhere on the row ticks it). */
 label.check-row[for="goal-abroad"], .pack-unsure label.check-row { display: flex; width: 100%; min-height: 44px; box-sizing: border-box; cursor: pointer; }
 #goal-abroad, .pack-unsure input[type="checkbox"] { width: 26px; height: 26px; min-width: 26px; flex: none; margin: 0 4px 0 0; box-sizing: border-box; }
+/* m4.28 (Reviewer m4.26 note): a field scrolled into view (or focused) stops above the pinned
+   Back/Close/Add row instead of sliding under it. */
+:root[data-look="cozy"] dialog { scroll-padding-bottom: 170px; }

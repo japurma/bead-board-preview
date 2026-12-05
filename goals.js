@@ -8,6 +8,7 @@ import { weeksOnTrack } from './rewards.js';
 import { MAX_GOALS, MAX_ACTIVE_GOALS, MAX_GOAL_STEPS, MAX_GOAL_TITLE, MAX_DATE_TITLE, goalActive } from './boardkeys.js';
 
 const RUN_RULE = { beads: 3, perBead: 1, unit: 'times', period: 'week', counting: 'distinct-day' };
+const WEEKLY_RULE = { beads: 1, perBead: 1, unit: 'times', period: 'week', counting: 'any' };
 
 /**
  * The templates. `ask` is the one question a template has: 'aim' (an "Aim for" date, suggested),
@@ -25,6 +26,15 @@ export const GOAL_TEMPLATES = [
   { key: 'vacation', title: 'Plan the vacation', about: 'A countdown to the trip, a packing list and the jobs before you go.', ask: 'trip', date: { title: 'Trip', kind: 'countdown' }, list: 'packing',
     steps: [{ kind: 'task', name: 'Book travel' }, { kind: 'task', name: 'Book a place to stay' }, { kind: 'task', name: 'Check passports and IDs', before: 90, abroadOnly: true },
       { kind: 'task', name: 'Arrange pet or house care' }, { kind: 'task', name: 'Hold the mail', before: 7 }, { kind: 'task', name: 'Pack', before: 1 }] },
+  // m4.28 (fresh-eyes 8): three more. The habits use the Money habits pack's names, so one already there is reused.
+  // No amounts are asked for or stored. A step's `inDays` dates a task that many days after the start.
+  { key: 'save', title: 'Save for something', about: 'Say what it’s for. A weekly habit of putting a little aside; no amounts are stored. Nothing here is money advice.', ask: 'name', aimToo: true,
+    nameStart: 'Save for ', nameLabel: 'What are you saving for?', namePlaceholder: 'Save for a new couch',
+    steps: [{ kind: 'task', name: 'Decide how much to put aside each week' }, { kind: 'habit', name: 'Move money to savings', rule: WEEKLY_RULE, weeks: 8 }] },
+  { key: 'card', title: 'Pay off a card', about: 'A weekly look at spending until the last payment. No amounts or card numbers are stored. Nothing here is money advice.', ask: 'aim',
+    steps: [{ kind: 'task', name: 'Look up the balance and due day' }, { kind: 'habit', name: 'Weekly spending check', rule: WEEKLY_RULE, weeks: 8 }, { kind: 'task', name: 'Make the last payment' }] },
+  { key: 'books', title: 'Read 12 books', about: 'About a book a month: one step for each book you finish, spread over the year. Finish one early and it still counts.', ask: null,
+    steps: Array.from({ length: 12 }, (_, i) => ({ kind: 'task', name: `Finish book ${i + 1}`, inDays: 30 * (i + 1) })) },
   { key: 'own', title: 'My own', about: 'Name it, then add the tasks and habits that get you there.', ask: 'name', steps: [] },
 ];
 export const templateByKey = key => GOAL_TEMPLATES.find(t => t.key === key) || null;
@@ -56,12 +66,12 @@ export function goalPlan(template, answers, board, today) {
   // The key keeps the template's own order, so a tick stays with its step when "abroad" changes.
   const items = template.steps.map((s, i) => [s, i]).filter(([s]) => !s.abroadOnly || a.abroad).map(([s, i]) => {
     const have = found(s);
-    const due = a.trip && s.before ? (addDays(a.trip, -s.before) < today ? today : addDays(a.trip, -s.before)) : null;
+    const due = a.trip && s.before ? (addDays(a.trip, -s.before) < today ? today : addDays(a.trip, -s.before)) : s.inDays ? addDays(today, s.inDays) : null;
     return { key: `${i}:${s.name}`, kind: have ? have.kind : s.kind, name: have ? have.name : s.name, existing: have ? have.id : null,
       rule: s.rule || null, weeks: s.kind === 'habit' ? s.weeks || 1 : undefined, due, note: s.note || null };
   });
-  const title = template.key === 'own' ? String(a.name || '').trim() : template.title;
-  return { template: template.key, title, aim: template.ask === 'aim' ? a.aim || null : template.ask === 'trip' ? a.trip || null : null,
+  const title = template.ask === 'name' ? String(a.name || '').trim() : template.title;
+  return { template: template.key, title, aim: template.ask === 'aim' || template.aimToo ? a.aim || null : template.ask === 'trip' ? a.trip || null : null,
     // m4.23: the countdown carries the trip's own name ("Beach trip") when one is given.
     date: template.date && a.trip ? { title: String(a.tripName || '').trim().slice(0, MAX_DATE_TITLE) || template.date.title, kind: template.date.kind, date: a.trip } : null, list: template.list || null, items };
 }
@@ -72,6 +82,9 @@ export function cantStart(goals, plan, today) {
   if (list.filter(goalActive).length >= MAX_ACTIVE_GOALS) return `You can work on ${MAX_ACTIVE_GOALS} goals at a time. Finish or remove one first.`;
   if (list.length >= MAX_GOALS) return `You can keep up to ${MAX_GOALS} goals. Remove an old one first.`;
   if (!plan.title) return 'Give it a name.';
+  // m4.28: "Save for" alone says nothing yet.
+  const t = templateByKey(plan.template);
+  if (t && t.nameStart && nameKey(plan.title) === nameKey(t.nameStart)) return 'Say what it’s for.';
   if (plan.title.length > MAX_GOAL_TITLE) return `Keep the name to ${MAX_GOAL_TITLE} characters.`;
   if (plan.aim && plan.aim < today) return 'Pick a date from today on.';
   if (plan.items.length > MAX_GOAL_STEPS) return `A goal can hold up to ${MAX_GOAL_STEPS} steps.`;
