@@ -44,7 +44,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.23-2026-12-05.1';
+export const APP_VERSION = 'm4.24-2026-12-05.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -89,6 +89,24 @@ function h(tag, attrs = {}, ...children) {
   for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) el.append(c);
   return el;
 }
+
+// m4.24: the painted spots and date icons (AI-made, Tidepool batch 2). Each keeps its old stand-in as the
+// fallback: if a picture can't load, the blank spot, the emoji, the ★ or nothing shows, as before.
+function artPic(name, px, fallback, cls) {
+  const img = h('img', { class: 'art-pic' + (cls ? ' ' + cls : ''), src: `art/${name}.webp`, alt: '', width: String(px), height: String(px), 'aria-hidden': 'true', 'data-art': name });
+  img.addEventListener('error', () => {
+    if (fallback && fallback.startsWith('art/')) { if (img.dataset.fell) return; img.dataset.fell = '1'; img.src = fallback; }
+    else img.replaceWith(h('span', { class: 'art-fallback' + (cls ? ' ' + cls : ''), 'aria-hidden': 'true', text: fallback || '' }));
+  });
+  return img;
+}
+const DATE_ICONS = { birthday: 'icon-birthday', anniversary: 'icon-anniversary', countdown: 'icon-trip', other: 'icon-event' };
+const HOLIDAY_ICONS = ['newyear', 'valentines', 'mothers', 'fathers', 'july4', 'halloween', 'thanksgiving', 'christmas'];
+const dateIcon = d => (d && d.kind === 'holiday' && HOLIDAY_ICONS.includes(d.holiday) ? `icon-${d.holiday}` : DATE_ICONS[d && d.kind] || 'icon-event');
+const PACK_ART = { health: 'spot-healthbasics', sleep: 'spot-sleep', movement: 'spot-moving', stronger: 'spot-strength', skincare: 'spot-skincare', eat: 'spot-eat',
+  mind: 'spot-calm', people: 'spot-people', household: 'spot-household', phone: 'spot-lessphone', plan: 'spot-planweek', bills: 'spot-bills', appointments: 'spot-checkups',
+  'home-house': 'spot-house', 'home-apartment': 'spot-apartment', weekly: 'spot-weekly', seasonal: 'spot-seasonal', car: 'spot-car', pets: 'spot-pets', kids: 'spot-kids',
+  paperwork: 'spot-paperwork', dates: 'spot-dates', filters: 'spot-filters' };
 
 function announce(text) {
   const s = $('status');
@@ -290,7 +308,7 @@ const OLD_FIRST_CHOICES = [
 // Starter packs (m4.13, build D): the first screen leads with what people most often forget, then
 // the daily basics. "Home upkeep" asks house or apartment first. Pictures are the AI-made spot art.
 const CHOICE = {
-  bills: { key: 'bills', title: 'Bills and money', sub: 'Rent, cards, utilities, taxes', art: 'blank', side: 'task' },
+  bills: { key: 'bills', title: 'Bills and money', sub: 'Rent, cards, utilities, taxes', art: 'bills', side: 'task' },
   appointments: { key: 'appointments', title: 'Appointments and checkups', sub: 'Dentist, checkups, haircut', art: 'checkups', side: 'task' },
   home: { key: 'home', title: 'Home upkeep', sub: 'Filters, alarms, the yearly jobs', art: 'home', side: 'task' },
   filters: { key: 'filters', title: 'Appliances', sub: 'Filters and cleaning cycles', art: 'filters', side: 'task' },
@@ -352,7 +370,7 @@ function renderSetup() {
   const choices = h('div', { id: 'setup-choices', class: 'choices' },
     h('img', { class: 'choices-hero', src: 'art/empty-board.webp', alt: '', width: '360', height: '270' }),
     h('div', { class: 'choice-grid' }, FIRST_CHOICES.map(c => h('button', { class: 'choice', type: 'button', 'data-choice': c.key, onclick: () => chooseFirst(c) },
-      h('img', { src: `art/spot-${c.art}.webp`, alt: '', width: '112', height: '112' }),
+      h('img', { src: `art/spot-${c.art}.webp`, alt: '', width: '112', height: '112', onerror: blankSpot }),
       h('strong', { text: c.title }), h('small', { text: c.sub })))),
     h('div', { class: 'choice-more' },
       h('button', { class: 'btn btn-light', type: 'button', id: 'setup-all', text: 'See all starter packs', onclick: () => openPacks() }),
@@ -1945,8 +1963,10 @@ function renderPackNudge(showSetup) {
 }
 
 const PACK_SIDES = [['habit', 'Habits: things you do often'], ['task', 'Tasks: things you must not forget']];
-const packButton = p => h('button', { class: 'pick', type: 'button', 'data-pack': p.key, onclick: () => choosePack(p) },
-  h('span', { text: p.name }), h('small', { text: CLASSIC ? p.about : p.good || p.about }));
+const packButton = p => (CLASSIC ? h('button', { class: 'pick', type: 'button', 'data-pack': p.key, onclick: () => choosePack(p) },
+  h('span', { text: p.name }), h('small', { text: p.about }))
+  : h('button', { class: 'pick pick-art', type: 'button', 'data-pack': p.key, onclick: () => choosePack(p) },
+    h('span', { text: p.name }), h('small', { text: p.good || p.about }), PACK_ART[p.key] ? artPic(PACK_ART[p.key], 112, '', 'pack-pic') : null));
 /** The list of packs: in the new look, habits and tasks in two groups (or the one side or group asked for). */
 function packList() {
   if (CLASSIC) return PACKS.map(packButton);
@@ -2254,14 +2274,14 @@ function renderLists() {
   const msg = ui.listMsg ? h('p', { class: 'error small', id: 'list-msg', role: 'alert', text: ui.listMsg }) : '';
   if (!open) {
     ui.listOpen = null;
-    const starters = ui.listNew ? h('div', { class: 'list-starters', id: 'list-starters' }, h('h3', { text: 'Start from' }),
+    const starters = ui.listNew ? h('div', { class: 'list-starters', id: 'list-starters' }, h('h3', { class: 'art-head' }, lists.length ? artPic('spot-lists', 112, '', 'head-pic') : null, 'Start from'),
       ...LIST_STARTERS.map(s => h('button', { class: 'pick', type: 'button', 'data-list-starter': s.key, onclick: () => newListNow(s.key) },
         h('span', { text: s.key === 'blank' ? 'Blank' : s.name }), h('small', { text: s.items.length ? s.items.join(', ') : s.key === 'gifts' ? 'For birthdays and holidays' : s.key === 'doctor' ? 'Write them down before the visit' : 'Name it yourself' }))),
       h('button', { class: 'btn btn-light', type: 'button', text: 'Cancel', onclick: () => { ui.listNew = false; render(); } })) : '';
     box.replaceChildren(undo, msg,
       lists.length ? h('div', { class: 'list-cards', id: 'list-cards' }, listsByUse(lists).map(l => h('button', { class: 'list-card', type: 'button', 'data-list-id': l.id, onclick: () => { ui.listOpen = l.id; ui.listMore = null; ui.listMsg = null; render(); } },
         h('strong', { text: l.name }), h('small', { text: leftCount(l) ? `${leftCount(l)} left` : l.items.length ? 'All got' : 'Empty' }))))
-        : h('p', { class: 'muted', id: 'lists-empty', text: 'Lists are for things with no date: groceries, packing, gift ideas, questions for the doctor.' }),
+        : h('div', { class: 'art-row' }, artPic('spot-lists', 112, '', 'spot-pic'), h('p', { class: 'muted', id: 'lists-empty', text: 'Lists are for things with no date: groceries, packing, gift ideas, questions for the doctor.' })),
       ui.listNew ? starters : canAddList(lists) ? h('div', { class: 'row-actions' }, h('button', { class: 'btn', type: 'button', id: 'list-new', text: '+ New list', onclick: () => { ui.listNew = true; render(); } }))
         : h('p', { class: 'muted small', text: `You can keep up to ${MAX_LISTS} lists. Remove one to start another.` }));
     return;
@@ -2401,7 +2421,8 @@ function renderDates() {
   if (v.mode === 'list') {
     $('dates-title').textContent = 'Dates';
     const { coming, past } = datesBySoonest(datesOf(), today);
-    const item = x => h('button', { class: 'date-item', type: 'button', 'data-date-id': x.d.id, onclick: () => openDateForm(x.d.id) },
+    const item = x => h('button', { class: CLASSIC ? 'date-item' : 'date-item has-pic', type: 'button', 'data-date-id': x.d.id, onclick: () => openDateForm(x.d.id) },
+      CLASSIC ? null : artPic(dateIcon(x.d), 96, '', 'date-pic'),
       h('span', { class: 'date-days', text: x.days === 0 ? 'Today' : x.days < 0 ? '' : String(x.days) }), h('span', { class: 'date-unit', text: x.days > 0 ? (x.days === 1 ? 'day' : 'days') : '' }),
       h('span', { class: 'date-text' }, h('strong', { text: x.d.title }), h('small', { text: `${farLabel(x.on, today, state.zone)} · ${dateKindWords(x.d)}` })));
     body.replaceChildren(
@@ -2529,6 +2550,9 @@ const goalsOf = () => (Array.isArray(state.kv.goals) ? state.kv.goals : []);
 const goalCtx = () => ({ rows: state.rows, events: state.events, today: todayKey(), zone: state.zone });
 const GOAL_ICONS = { '5k': '🏃', winter: '🏠', vacation: '🧳', own: '⭐' };
 const goalIcon = g => GOAL_ICONS[g.template] || '⭐';
+// m4.24: Run a 5K and Winter-ready house reuse their spots, Plan the vacation the trip icon, My own the flag.
+const GOAL_ART = { '5k': 'spot-moving', winter: 'spot-house', vacation: 'icon-trip', own: 'spot-goals' };
+const goalPic = (key, cls = 'goal-pic') => artPic(GOAL_ART[key] || 'spot-goals', GOAL_ART[key] && GOAL_ART[key].startsWith('icon-') ? 96 : 112, GOAL_ICONS[key] || '⭐', cls);
 const goalBoard = () => ({ tasks: openTasks().map(r => ({ id: r.id, name: r.name })), habits: state.rows.filter(r => !r.archived && !r.todo).map(r => ({ id: r.id, name: r.name })) });
 let goalView = null;   // {mode: 'pick'} | {mode: 'setup', key, answers, off: Set} | {mode: 'goal', id, adding}
 
@@ -2543,7 +2567,7 @@ function goalsBlock() {
   const card = g => {
     const p = goalProgress(g, ctx);
     return h('button', { class: 'goal-card', type: 'button', 'data-goal-id': g.id, 'data-reached': String(p.reached), onclick: () => openGoals({ mode: 'goal', id: g.id }) },
-      h('span', { class: 'goal-icon', 'aria-hidden': 'true', text: goalIcon(g) }),
+      h('span', { class: 'goal-icon', 'aria-hidden': 'true' }, goalPic(g.template)),
       h('span', { class: 'goal-text' }, h('strong', { text: g.title }),
         h('span', { class: 'goal-bar', role: 'img', 'aria-label': barWords(p) }, h('span', { class: 'goal-fill', style: `width:${p.total ? Math.round(100 * p.done / p.total) : p.reached ? 100 : 0}%` })),
         h('small', { class: 'goal-words', text: p.reached ? 'Goal reached ✓' : `${barWords(p)}${p.next ? ` · Next: ${p.next.name}` : ''}` })));
@@ -2553,7 +2577,7 @@ function goalsBlock() {
     active.length ? h('div', { class: 'goal-cards', id: 'goal-cards' }, active.map(card)) : null,
     active.length < MAX_ACTIVE_GOALS ? h('button', { class: 'link-btn', type: 'button', id: 'goal-start', text: '+ Start a goal', onclick: () => openGoals({ mode: 'pick' }) }) : null,
     away.length ? h('details', { id: 'goals-away' }, h('summary', { text: `Reached and put away (${away.length})` }),
-      h('div', { class: 'goal-cards' }, away.map(g => h('button', { class: 'link-btn', type: 'button', 'data-goal-id': g.id, text: `${goalIcon(g)} ${g.title}`, onclick: () => openGoals({ mode: 'goal', id: g.id }) })))) : null);
+      h('div', { class: 'goal-cards' }, away.map(g => h('button', { class: 'link-btn', type: 'button', 'data-goal-id': g.id, onclick: () => openGoals({ mode: 'goal', id: g.id }) }, goalPic(g.template, 'goal-pic-sm'), g.title)))) : null);
 }
 /** Before any goal: one quiet line, right after the jar on Progress (m4.23). */
 const goalsLine = () => (CLASSIC || goalsOf().length ? null : h('p', { class: 'muted small goals-line', id: 'goals-line' }, 'Working toward something? ',
@@ -2577,7 +2601,7 @@ function renderGoals() {
     body.replaceChildren(
       h('div', { class: 'goal-templates', id: 'goal-templates' }, GOAL_TEMPLATES.map(t => h('button', { class: 'goal-card', type: 'button', 'data-goal-template': t.key,
         onclick: () => { goalView = { mode: 'setup', key: t.key, answers: { aim: suggestedAim(t, today), abroad: false, trip: '', name: '' }, off: new Set() }; renderGoals(); } },
-        h('span', { class: 'goal-icon', 'aria-hidden': 'true', text: GOAL_ICONS[t.key] }), h('span', { class: 'goal-text' }, h('strong', { text: t.title }), h('small', { text: t.about }))))),
+        h('span', { class: 'goal-icon', 'aria-hidden': 'true' }, goalPic(t.key)), h('span', { class: 'goal-text' }, h('strong', { text: t.title }), h('small', { text: t.about }))))),
       h('p', { class: 'muted small', text: `Up to ${MAX_ACTIVE_GOALS} goals at a time. Goals add no gems: each step already earns its own.` }));
     return;
   }
@@ -2626,7 +2650,7 @@ function renderGoals() {
   const g = goalsOf().find(x => x.id === v.id);
   if (!g) { $('goals').close(); return; }
   const p = goalProgress(g, goalCtx());
-  $('goals-title').textContent = `${goalIcon(g)} ${g.title}`;
+  $('goals-title').replaceChildren(goalPic(g.template, 'goal-pic-sm'), g.title);
   const stepEl = s => h('div', { class: 'goal-step', 'data-step-id': s.id, 'data-step-kind': s.kind, 'data-done': String(s.done), 'data-removed': String(s.removed) },
     h('span', { class: 'goal-mark', 'aria-hidden': 'true', text: s.removed ? '–' : s.done ? '✓' : '○' }),
     h('span', { class: 'goal-text' }, h('span', { text: s.name || 'A step' }),
@@ -2764,7 +2788,7 @@ async function goalCheer() {
   if (states.some(st => st.items && st.total > 0 && !st.reached && st.status !== 'paused')) return;
   const g = fresh[0];
   try { await store.setKv('settings', { ...(state.kv.settings || {}), goalsCheered: { ...cheered, [g.id]: todayKey() } }); state.kv.settings = { ...(state.kv.settings || {}), goalsCheered: { ...cheered, [g.id]: todayKey() } }; } catch { return; }
-  ui.goalCheer = { id: g.id, title: g.title, icon: goalIcon(g) };
+  ui.goalCheer = { id: g.id, title: g.title, icon: goalIcon(g), template: g.template };
   ui.notice = `Goal reached: ${g.title}! Every step is done.`;
   announce(ui.notice);
   render();
@@ -2786,7 +2810,7 @@ function renderWeek() {
   if (!v) return;
   const today = todayKey();
   const days = weekDays(today, v.offset);
-  $('wa-title').textContent = `Week ahead · ${dateLabel(days[0], state.zone)} – ${dateLabel(days[6], state.zone)}`;
+  $('wa-title').replaceChildren(artPic('spot-weekahead', 112, '', 'title-pic'), `Week ahead · ${dateLabel(days[0], state.zone)} – ${dateLabel(days[6], state.zone)}`);
   const habitName = id => { const r = rowById(id); return r && !r.archived && !r.todo ? r.name : null; };
   const tasks = openTasks();
   const blocks = weekBlocks({ days, tasks, dates: datesOf(), marks: marksOf(), habitName });
@@ -2798,7 +2822,7 @@ function renderWeek() {
   const picking = v.pick;
   const pickName = picking ? (picking.kind === 'mark' ? habitName(picking.habitId) : (rowById(picking.id) || {}).name) : '';
   const itemEl = (it, day) => it.kind === 'date'
-    ? h('p', { class: 'wa-item wa-date', 'data-week-date': it.id, text: `★ ${it.title}` })
+    ? h('p', { class: 'wa-item wa-date', 'data-week-date': it.id }, artPic(dateIcon(datesOf().find(d => d.id === it.id) || { kind: it.holiday ? 'holiday' : 'other', holiday: it.holiday }), 96, '★ ', 'wa-pic'), it.title)
     : it.kind === 'task'
       ? h('button', { class: 'link-btn wa-item wa-task', type: 'button', 'data-week-task': it.id, onclick: () => weekOpenTask(it.id) }, `${it.time ? clockLabel(it.time) + ' · ' : ''}${it.title}`, tagOf(it.id))
       : h('button', { class: 'link-btn wa-item wa-mark', type: 'button', 'data-week-mark': it.id, 'aria-label': `Remove the pencil mark: ${it.title}`, onclick: () => weekMark(it.id, day, true) }, `${it.title} (planned) ✕`, tagOf(it.id));
@@ -2872,7 +2896,7 @@ function datesOnHabits() {
   for (const x of datesToday(datesOf(), today)) {
     if ((ui.dateTodayClosed || []).includes(`${x.d.id}|${today}`)) continue;
     out.push(h('div', { class: 'date-today', 'data-date-today': x.d.id, role: 'status' },
-      h('p', { text: `Today: ${x.d.title}` }),
+      h('p', { class: 'pic-line' }, artPic(dateIcon(x.d), 96, '', 'inline-pic'), `Today: ${x.d.title}`),
       h('button', { class: 'link-btn', type: 'button', 'data-action': 'date-today-close', 'aria-label': 'Close', text: '✕', onclick: () => { ui.dateTodayClosed = [...(ui.dateTodayClosed || []), `${x.d.id}|${today}`]; render(); } })));
   }
   // Final demo (m4.23): at most one card above the habits. The welcome back (with last week's recap)
@@ -2892,6 +2916,7 @@ function datesOnHabits() {
   const s = slimLine(datesOf(), today);
   if (s && s.days > 0) {
     out.push(h('button', { class: 'countdown-line', type: 'button', id: 'countdown-line', onclick: () => openDates() },
+      artPic(dateIcon(s.d), 96, '', 'line-pic'),
       h('strong', { text: s.days === 1 ? 'Tomorrow' : `${s.days} days` }), `${s.days === 1 ? ':' : ' to'} ${s.d.title}${s.more ? ` · ${s.more} more` : ''} ›`));
   } else if (datesOf().length) {
     out.push(h('button', { class: 'link-btn countdown-line', type: 'button', id: 'countdown-line', onclick: () => openDates(), text: 'Dates ›' }));
@@ -2899,7 +2924,7 @@ function datesOnHabits() {
   // m4.18: at most one holiday card a day, under the line.
   if (card) {
     out.push(h('div', { class: 'date-today holiday-card', id: 'holiday-card', 'data-holiday': card.hol.key },
-      h('p', { text: `${card.hol.title} is coming. Add a countdown?` }),
+      h('p', { class: 'pic-line' }, artPic(dateIcon({ kind: 'holiday', holiday: card.hol.key }), 96, '', 'inline-pic'), `${card.hol.title} is coming. Add a countdown?`),
       h('div', { class: 'row-actions' },
         h('button', { class: 'btn', type: 'button', 'data-action': 'holiday-add', text: 'Add', onclick: () => answerHoliday(card, true) }),
         h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'holiday-no', text: 'Not this year', onclick: () => answerHoliday(card, false) }))));
@@ -3802,7 +3827,7 @@ function renderRewards() {
   if (!CLASSIC && ui.goalCheer) {
     const c = ui.goalCheer;
     box.prepend(h('div', { class: 'goal-cheer', id: 'goal-cheer', role: 'status', 'data-goal-id': c.id },
-      h('span', { class: 'goal-icon', 'aria-hidden': 'true', text: c.icon }), h('p', { text: `Goal reached: ${c.title}! Every step is done.` }),
+      h('span', { class: 'goal-icon', 'aria-hidden': 'true' }, goalPic(c.template)), h('p', { text: `Goal reached: ${c.title}! Every step is done.` }),
       h('button', { class: 'link-btn', type: 'button', 'data-action': 'goal-cheer-close', 'aria-label': 'Close', text: '✕', onclick: () => { ui.goalCheer = null; render(); } })));
   }
   if (fun('recap')) {
@@ -4377,7 +4402,7 @@ function rowCard(st, peers) {
     row.pinned ? h('p', { class: 'pin-tag', 'data-pinned': 'true', text: 'Pinned' }) : null,
     // m4.20: a pencil mark for today from Week ahead. Only a plan: nothing is owed if it slips.
     !CLASSIC && plannedToday(marksOf(), todayKey()).has(row.id) ? h('p', { class: 'pin-tag planned-tag', 'data-planned': 'true', text: 'Planned for today' }) : null,
-    !CLASSIC && row.opensWeek && !row.archived ? h('button', { class: 'link-btn', type: 'button', 'data-action': 'open-week', text: 'Open Week ahead ›', onclick: () => openWeek(row.id) }) : null,
+    !CLASSIC && row.opensWeek && !row.archived ? h('button', { class: 'link-btn open-week', type: 'button', 'data-action': 'open-week', onclick: () => openWeek(row.id) }, artPic('spot-weekahead', 112, '', 'week-pic'), 'Open Week ahead ›') : null,
     // The count so far is the big number on the card; the sentence around it is unchanged.
     (() => { const shown = total + (st.extra || 0), txt = progressText(total, rule, st.extra || 0), lead = String(shown) + ' ';
       return h('p', { class: 'row-progress' + (st.reached ? ' done' : ''), 'data-progress': String(total), 'data-extra': st.extra ? String(st.extra) : null }, txt.startsWith(lead) ? [h('b', { class: 'big-num', text: String(shown) }), txt.slice(lead.length - 1)] : txt); })(),
@@ -5633,12 +5658,14 @@ async function planNudge(row, dir) {
 
 /** "+ Add" on the Tasks tab: a task, or a ready-made list of appointments or checkups. */
 /** The six picture choices of the first screen, offered again wherever something is added. */
+/** m4.24: a spot that can't load shows the blank spot, as before. */
+function blankSpot(e) { const i = e.target; if (i.dataset.fell) return; i.dataset.fell = '1'; i.src = 'art/spot-blank.webp'; }
 function choiceGrid(side = null) {
   // Build D (m4.13): the habit picker offers habit packs, the task picker task packs.
   const choices = side && !CLASSIC ? SIDE_CHOICES[side] : FIRST_CHOICES;
   return h('div', { class: 'choice-grid choice-small', id: 'picker-choices' }, choices.map(c => h('button', { class: 'choice', type: 'button', 'data-choice': c.key,
     onclick: () => { $('picker').close(); if (c.key === 'todos') { go('focus', 'tasks'); $('todo-title').focus(); } else chooseFirst(c); } },
-    h('img', { src: `art/spot-${c.art}.webp`, alt: '', width: '112', height: '112' }), h('strong', { text: c.key === 'todos' ? 'A to-do' : c.title }))));
+    h('img', { src: `art/spot-${c.art}.webp`, alt: '', width: '112', height: '112', onerror: blankSpot }), h('strong', { text: c.key === 'todos' ? 'A to-do' : c.title }))));
 }
 
 function openTaskPicker() {

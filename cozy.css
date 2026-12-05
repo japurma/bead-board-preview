@@ -798,4 +798,26 @@ button.todo-due.link-btn { display: block; width: 100%; min-height: 44px; paddin
 .hello-compact .hello-lines li { display: inline; margin: 0; }
 .hello-compact .hello-lines li + li::before { content: ' · '; }
 .hello-compact .hello-kind { display: none; }
+/* m4.24: the painted spots and date icons. Sizes keep every line slim and every card as tall as before. */
+.art-pic { object-fit: contain; flex: 0 0 auto; }
+.pick.pick-art, :root[data-look] dialog .pick.pick-art { display: grid; grid-template-columns: 52px 1fr; grid-template-rows: auto auto; column-gap: 12px; row-gap: 2px; align-items: center; }
+.pick.pick-art > span { grid-column: 2; grid-row: 1; }
+.pick.pick-art > small { grid-column: 2; grid-row: 2; }
+.pick.pick-art > .pack-pic { grid-column: 1; grid-row: 1 / span 2; width: 52px; height: 52px; }
+.goal-icon .art-pic { display: block; width: 44px; height: 44px; }
+.goal-pic-sm { width: 28px; height: 28px; vertical-align: middle; margin-right: 8px; }
+#goals-title .goal-pic-sm, #goals-title .art-fallback { margin-right: 8px; }
+.title-pic { width: 64px; height: 64px; vertical-align: middle; margin: -20px 8px -20px -4px; }
+.week-pic { width: 44px; height: 44px; vertical-align: middle; margin: -14px 6px -14px -2px; }
+.art-head { display: flex; align-items: center; gap: 10px; }
+.head-pic { width: 44px; height: 44px; }
+.art-row { display: flex; align-items: center; gap: 12px; }
+.art-row .spot-pic { width: 64px; height: 64px; }
+.art-row p { margin: 0; }
+.pic-line { display: flex; align-items: center; gap: 10px; }
+.inline-pic { width: 36px; height: 36px; }
+.countdown-line .line-pic { width: 28px; height: 28px; vertical-align: middle; margin: -6px 8px -6px 0; }
+.date-item.has-pic { grid-template-columns: 40px auto auto 1fr; align-items: center; }
+.date-item .date-pic { width: 40px; height: 40px; }
+.wa-date .wa-pic { width: 28px; height: 28px; vertical-align: middle; margin: -4px 6px -4px 0; }
 .wa-goal { color: var(--muted); }
