@@ -784,4 +784,18 @@ button.todo-due.link-btn { display: block; width: 100%; min-height: 44px; paddin
 .goal-cheer { display: flex; align-items: center; gap: 10px; margin: 4px 0 10px; padding: 12px 14px; background: var(--card); border: 1px solid var(--accent); border-radius: 14px; }
 .goal-cheer p { margin: 0; flex: 1; font-weight: 600; }
 .goals-line { margin-top: 16px; }
+/* Final demo (m4.23): Search sits on the To do · Lists row; Goals come right after the jar on Progress. */
+.seg-switch .search-link { flex: 0 0 auto; align-self: center; white-space: nowrap; min-height: 44px; font-size: .92rem; }
+.seg-switch .chip { min-width: 0; }
+:root[data-look="cozy"] #rewards > #goals-block, :root[data-look="cozy"] #rewards > #goals-line { order: 1; }
+#rewards > #goals-line { margin: 4px 0 12px; }
+/* With a welcome back, last week's recap is one line in the same card. */
+.hello-compact .hello-recap { font-size: .92rem; }
+.hello-compact .hello-title { display: inline; }
+.hello-compact .hello-title::after { content: ': '; }
+.hello-compact .hello-title, .hello-compact .hello-lines { margin: 0; }
+.hello-compact .hello-lines { display: inline; padding: 0; }
+.hello-compact .hello-lines li { display: inline; margin: 0; }
+.hello-compact .hello-lines li + li::before { content: ' · '; }
+.hello-compact .hello-kind { display: none; }
 .wa-goal { color: var(--muted); }

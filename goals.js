@@ -5,7 +5,7 @@
 import { addDays } from './calendar.js';
 import { undoneIds, weekStartOf } from './model.js';
 import { weeksOnTrack } from './rewards.js';
-import { MAX_GOALS, MAX_ACTIVE_GOALS, MAX_GOAL_STEPS, MAX_GOAL_TITLE, goalActive } from './boardkeys.js';
+import { MAX_GOALS, MAX_ACTIVE_GOALS, MAX_GOAL_STEPS, MAX_GOAL_TITLE, MAX_DATE_TITLE, goalActive } from './boardkeys.js';
 
 const RUN_RULE = { beads: 3, perBead: 1, unit: 'times', period: 'week', counting: 'distinct-day' };
 
@@ -57,7 +57,8 @@ export function goalPlan(template, answers, board, today) {
   });
   const title = template.key === 'own' ? String(a.name || '').trim() : template.title;
   return { template: template.key, title, aim: template.ask === 'aim' ? a.aim || null : template.ask === 'trip' ? a.trip || null : null,
-    date: template.date && a.trip ? { title: template.date.title, kind: template.date.kind, date: a.trip } : null, list: template.list || null, items };
+    // m4.23: the countdown carries the trip's own name ("Beach trip") when one is given.
+    date: template.date && a.trip ? { title: String(a.tripName || '').trim().slice(0, MAX_DATE_TITLE) || template.date.title, kind: template.date.kind, date: a.trip } : null, list: template.list || null, items };
 }
 
 /** Why a goal can't start now, or null. */

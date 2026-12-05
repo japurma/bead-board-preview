@@ -44,7 +44,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.22-2026-12-04.1';
+export const APP_VERSION = 'm4.23-2026-12-05.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -694,6 +694,7 @@ function todoSection(row, today) {
 const matches = (row, q) => !q || row.name.toLowerCase().includes(q);
 
 // m4.19: Tasks holds a two-way switch, To do · Lists. Lists earn nothing and show no count on the tab.
+const searchOffered = () => { const t = todayKey(); return readyTodos(states, t).length + comingUp(states, t).length >= SEARCH_FROM; };
 const TODO_PARTS = ['todo-add', 'todo-error', 'todo-moved', 'todo-tools', 'todos-title', 'todo-list', 'coming', 'done-box', 'todo-removed'];
 function renderTaskSwitch() {
   const sw = $('task-switch');
@@ -703,7 +704,10 @@ function renderTaskSwitch() {
   if (!CLASSIC) sw.replaceChildren(...[['todo', 'To do'], ['lists', 'Lists']].map(([k, t]) => h('button', { class: 'chip', type: 'button', 'data-mode': k, 'aria-pressed': String((ui.taskMode || 'todo') === k), text: t,
     onclick: () => { if (k === 'lists' && ui.taskMode !== 'lists') ui.listOpen = ui.listOpen || (listsByUse(listsOf())[0] || {}).id || null; ui.taskMode = k; ui.listMore = null; render(); window.scrollTo(0, 0); } })),
     // m4.20: Week ahead, the next 7 days on one page.
-    h('button', { class: 'link-btn wa-link', type: 'button', id: 'wa-open', text: 'Week ahead ›', onclick: () => openWeek() }));
+    h('button', { class: 'link-btn wa-link', type: 'button', id: 'wa-open', text: 'Week ahead ›', onclick: () => openWeek() }),
+    // Final demo (m4.23): Search is a small button on this row, not a row of its own; the box opens when tapped.
+    !lists && searchOffered() ? h('button', { class: 'link-btn search-link', type: 'button', id: 'todo-search-open', 'aria-expanded': String(!!(ui.searchOpen || ui.todoSearch)), 'aria-controls': 'todo-tools', text: ui.searchOpen || ui.todoSearch ? 'Close search' : 'Search',
+      onclick: () => { const opening = !(ui.searchOpen || ui.todoSearch); ui.searchOpen = opening; if (!opening) ui.todoSearch = ''; render(); if (opening) $('todo-search')?.focus(); } }) : null);
   $('lists-box').hidden = !lists;
   if (lists) { for (const id of TODO_PARTS) { const el = $(id); if (el) el.hidden = true; } renderLists(); }
   else { $('lists-box').replaceChildren(); for (const id of ['todo-add', 'todo-error', 'todo-list', 'done-box', 'todo-removed', 'todo-tools']) { const el = $(id); if (el) el.hidden = false; } }
@@ -752,8 +756,22 @@ function renderTodos() {
             return el; }),
           shown.length < these.length ? h('button', { class: 'link-btn show-more', type: 'button', 'data-more': k, text: `Show ${these.length - shown.length} more`, onclick: () => { ui.secAll = { ...(ui.secAll || {}), [k]: true }; render(); } }) : null].filter(Boolean) : []))));
     }
+    // Final demo (m4.23): Overdue and Today come first; the Prepare cards follow them. Two or more fold
+    // into one "Prepare (2)" line, closed until tapped, so a return day isn't a wall of cards.
     const preps = datePrepCards(today);
-    if (preps.length && !q) parts.unshift(h('div', { class: 'date-prep-box', id: 'date-prep' }, ...preps));
+    if (preps.length && !q) {
+      const after = parts.findIndex(p => p.dataset.sec === 'today') + 1 || parts.findIndex(p => p.dataset.sec === 'overdue') + 1;
+      let box;
+      if (preps.length === 1) box = h('div', { class: 'date-prep-box', id: 'date-prep' }, ...preps);
+      else {
+        const open = sectionOpen('task-prepare', false);
+        box = h('section', { class: 'task-sec date-prep-box', id: 'date-prep', 'data-sec': 'prepare', 'data-count': String(preps.length) },
+          h('button', { class: 'sec-toggle group-toggle', type: 'button', 'data-section': 'prepare', 'aria-expanded': String(open), 'aria-controls': 'tsec-prepare', onclick: () => toggleSection('task-prepare', false) },
+            h('span', { class: 'sec-name', text: 'Prepare' }), h('span', { class: 'sec-count', text: String(preps.length) }), h('span', { class: 'sec-chev', 'aria-hidden': 'true', text: open ? '▾' : '▸' })),
+          h('div', { class: 'sec-body', id: 'tsec-prepare', hidden: !open }, ...(open ? preps : [])));
+      }
+      parts.splice(after, 0, box);
+    }
     $('todo-list').replaceChildren(...parts);
     $('todo-list').dataset.count = String(items.length);
     $('todo-list').dataset.folded = folded ? 'true' : 'false';
@@ -805,14 +823,17 @@ function renderTodoTools(list, coming, q) {
     const clock = wallClock();
     const next = list.map(s => s.row).filter(r => r.due && !validateDue(r.due).length && r.due.date === today && r.due.time && r.due.time >= clock)
       .sort((a, b) => (a.due.time < b.due.time ? -1 : 1))[0];
-    if (nOver || nToday || next) {
+    // Final demo (m4.23): with every task in one section, the chip would only repeat that section's own heading.
+    const secs = new Set([...list, ...coming].map(s => taskSectionOf(s.row, today)));
+    const chips = secs.size > 1;
+    if ((chips && (nOver || nToday)) || next) {
       parts.push(h('div', { class: 'task-jumps', id: 'task-jumps' },
-        nOver ? h('button', { class: 'chip jump-chip', type: 'button', 'data-jump': 'overdue', text: `Overdue ${nOver}`, onclick: jump('overdue') }) : null,
-        nToday ? h('button', { class: 'chip jump-chip', type: 'button', 'data-jump': 'today', text: `Today ${nToday}`, onclick: jump('today') }) : null,
+        nOver && chips ? h('button', { class: 'chip jump-chip', type: 'button', 'data-jump': 'overdue', text: `Overdue ${nOver}`, onclick: jump('overdue') }) : null,
+        nToday && chips ? h('button', { class: 'chip jump-chip', type: 'button', 'data-jump': 'today', text: `Today ${nToday}`, onclick: jump('today') }) : null,
         next ? h('p', { class: 'task-next', id: 'task-next', text: `Next: ${next.name} at ${clockLabel(next.due.time)}` }) : null));
     }
   }
-  if (list.length + coming.length >= SEARCH_FROM || q) {
+  if ((list.length + coming.length >= SEARCH_FROM && ui.searchOpen) || q) {
     const input = h('input', { type: 'search', id: 'todo-search', placeholder: 'Search tasks', value: ui.todoSearch || '', autocomplete: 'off', 'aria-label': 'Search tasks' });
     input.addEventListener('input', () => { ui.todoSearch = input.value; render(); const f = $('todo-search'); if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); } });
     parts.push(h('div', { class: 'todo-search' }, input));
@@ -2278,7 +2299,7 @@ function renderLists() {
     !openItems(open).length && open.items.length ? h('p', { class: 'muted small', text: 'All got.' }) : '',
     got.length ? h('details', { class: 'list-got', id: 'list-got' }, h('summary', { text: `Got it (${got.length})` }), h('div', { class: 'list-items' }, got.map(item))) : '',
     h('div', { class: 'row-actions list-actions' },
-      got.length ? h('button', { class: 'btn btn-light', type: 'button', id: 'list-reset', text: 'Start over', onclick: () => saveLists(putList(startOver(open, now())), `${open.name}: everything unticked.`) }) : '',
+      got.length ? h('button', { class: 'btn btn-light', type: 'button', id: 'list-reset', text: 'Untick all', onclick: () => saveLists(putList(startOver(open, now())), `${open.name}: everything unticked.`) }) : '',
       got.length ? h('button', { class: 'btn btn-light', type: 'button', id: 'list-clear', text: 'Clear ticked', onclick: () => saveLists(putList(clearTicked(open)), `Cleared ${got.length} ticked ${got.length === 1 ? 'item' : 'items'}.`) }) : '',
       open.items.length ? h('button', { class: 'btn btn-light', type: 'button', id: 'list-copy', text: 'Copy list', onclick: () => copyList(open) }) : ''),
     listLinkBox(open),
@@ -2534,7 +2555,7 @@ function goalsBlock() {
     away.length ? h('details', { id: 'goals-away' }, h('summary', { text: `Reached and put away (${away.length})` }),
       h('div', { class: 'goal-cards' }, away.map(g => h('button', { class: 'link-btn', type: 'button', 'data-goal-id': g.id, text: `${goalIcon(g)} ${g.title}`, onclick: () => openGoals({ mode: 'goal', id: g.id }) })))) : null);
 }
-/** Before any goal: one quiet line at the bottom of Progress. */
+/** Before any goal: one quiet line, right after the jar on Progress (m4.23). */
 const goalsLine = () => (CLASSIC || goalsOf().length ? null : h('p', { class: 'muted small goals-line', id: 'goals-line' }, 'Working toward something? ',
   h('button', { class: 'link-btn', type: 'button', id: 'goal-start', text: 'Start a goal', onclick: () => openGoals({ mode: 'pick' }) })));
 
@@ -2572,7 +2593,12 @@ function renderGoals() {
       trip.addEventListener('change', set);
       const abroad = h('input', { type: 'checkbox', id: 'goal-abroad', checked: !!a.abroad });
       abroad.addEventListener('change', () => { a.abroad = abroad.checked; renderGoals(); });
-      q.push(h('label', { for: 'goal-trip', text: 'When is the trip?' }), trip, h('label', { class: 'check-row small', for: 'goal-abroad' }, abroad, h('span', { text: ' Travelling abroad (adds “Check passports and IDs”, 3 months before)' })));
+      // m4.23: the trip's own name goes on its countdown ("98 days to Beach trip"), not just "Trip".
+      const tname = h('input', { type: 'text', id: 'goal-trip-name', maxlength: String(MAX_DATE_TITLE), autocomplete: 'off', value: a.tripName || '', placeholder: 'Beach trip' });
+      tname.addEventListener('input', () => { a.tripName = tname.value; });
+      tname.addEventListener('change', () => { a.tripName = tname.value; renderGoals(); });
+      q.push(h('label', { for: 'goal-trip-name', text: 'What is the trip called?' }), tname,
+        h('label', { for: 'goal-trip', text: 'When is the trip?' }), trip, h('label', { class: 'check-row small', for: 'goal-abroad' }, abroad, h('span', { text: ' Travelling abroad (adds “Check passports and IDs”, 3 months before)' })));
     } else if (t.ask === 'aim') {
       const aim = h('input', { type: 'date', id: 'goal-aim-new', value: a.aim || '', min: today });
       aim.addEventListener('change', () => { a.aim = aim.value || null; });
@@ -2618,10 +2644,11 @@ function renderGoals() {
     dt || ls ? h('div', { class: 'row-actions' },
       dt ? h('button', { class: 'btn btn-light', type: 'button', id: 'goal-date', text: `${dt.title}: ${farLabel(dateNext(dt, today), today, state.zone)}`, onclick: () => { $('goals').close(); openDateForm(dt.id); } }) : null,
       ls ? h('button', { class: 'btn btn-light', type: 'button', id: 'goal-list', text: `Open ${ls.name}`, onclick: () => { $('goals').close(); openListById(ls.id); } }) : null) : '',
-    h('label', { for: 'goal-aim', text: 'Aim for (optional)' }), aim,
+    // m4.23: a goal with its own date (the trip) shows that date above, so no second "Aim for" date.
+    dt ? '' : h('label', { for: 'goal-aim', text: 'Aim for (optional)' }), dt ? '' : aim,
     h('div', { class: 'row-actions' },
       goalActive(g) && p.reached ? h('button', { class: 'btn', type: 'button', id: 'goal-away', text: 'Put it away', onclick: () => saveGoal({ ...g, archived: true }, true) }) : null,
-      goalActive(g) && !p.reached ? h('button', { class: 'btn btn-light', type: 'button', id: 'goal-finish', text: 'Finish now', onclick: () => { if (confirm(`Finish ${g.title} now? Its tasks and habits stay on your board.`)) saveGoal({ ...g, finishedAt: now() }, true); } }) : null,
+      goalActive(g) && !p.reached ? h('button', { class: 'btn btn-light', type: 'button', id: 'goal-finish', text: 'Mark goal done', onclick: () => { if (confirm(`Mark ${g.title} as done, even with steps left? Its tasks and habits stay on your board.`)) saveGoal({ ...g, finishedAt: now() }, true); } }) : null,
       h('button', { class: 'btn btn-light', type: 'button', id: 'goal-remove', text: 'Remove goal', onclick: () => { if (confirm(`Remove ${g.title}? Its tasks and habits stay on your board.`)) removeGoal(g); } })),
     h('p', { class: 'muted small', text: 'A missed week never resets a goal. Goals add no gems: each step already earns its own.' }));
 }
@@ -2848,9 +2875,16 @@ function datesOnHabits() {
       h('p', { text: `Today: ${x.d.title}` }),
       h('button', { class: 'link-btn', type: 'button', 'data-action': 'date-today-close', 'aria-label': 'Close', text: '✕', onclick: () => { ui.dateTodayClosed = [...(ui.dateTodayClosed || []), `${x.d.id}|${today}`]; render(); } })));
   }
+  // Final demo (m4.23): at most one card above the habits. The welcome back (with last week's recap)
+  // comes first, then the holiday card; the others wait for a later open. The countdown line always stays.
+  const helloUp = !!ui.hello;
+  // The holiday's day is noted on load as before (holidayToday saves it), so a reload or Put back saves nothing new;
+  // the card itself waits until the welcome back is closed.
+  const due = holidayToday(today);
+  const card = helloUp ? null : due;
   // A board already in use hears about Dates once, in one line it can close; a new board doesn't.
   const settled = state.events.some(e => e.type === 'log' && e.boardDate && daysBetween(e.boardDate, today) >= 7);
-  if (!datesOf().length && settled && !settingsOf().datesHello) {
+  if (!helloUp && !card && !datesOf().length && settled && !settingsOf().datesHello) {
     out.push(h('div', { class: 'date-today date-new', id: 'dates-new' },
       h('p', { class: 'small', text: 'New: count down to birthdays, trips and holidays. Tap “+ Add”, then “A date to look forward to”.' }),
       h('button', { class: 'link-btn', type: 'button', 'data-action': 'dates-new-close', 'aria-label': 'Close', text: '✕', onclick: async () => { await guarded(null, () => store.setKv('settings', { ...(state.kv.settings || {}), datesHello: true }).then(() => true)); await reload(); } })));
@@ -2858,12 +2892,11 @@ function datesOnHabits() {
   const s = slimLine(datesOf(), today);
   if (s && s.days > 0) {
     out.push(h('button', { class: 'countdown-line', type: 'button', id: 'countdown-line', onclick: () => openDates() },
-      h('strong', { text: s.days === 1 ? 'Tomorrow' : `${s.days} days` }), ` ${s.days === 1 ? ':' : 'to'} ${s.d.title}${s.more ? ` · ${s.more} more` : ''} ›`));
+      h('strong', { text: s.days === 1 ? 'Tomorrow' : `${s.days} days` }), `${s.days === 1 ? ':' : ' to'} ${s.d.title}${s.more ? ` · ${s.more} more` : ''} ›`));
   } else if (datesOf().length) {
     out.push(h('button', { class: 'link-btn countdown-line', type: 'button', id: 'countdown-line', onclick: () => openDates(), text: 'Dates ›' }));
   }
   // m4.18: at most one holiday card a day, under the line.
-  const card = holidayToday(today);
   if (card) {
     out.push(h('div', { class: 'date-today holiday-card', id: 'holiday-card', 'data-holiday': card.hol.key },
       h('p', { text: `${card.hol.title} is coming. Add a countdown?` }),
@@ -3099,6 +3132,8 @@ function renderHello(show) {
     v.recapShown = true;
     store.setKv('recapSeen', v.seenKey).then(() => { state.kv.recapSeen = v.seenKey; }).catch(() => {});
   }
+  // Final demo (m4.23): with a welcome back, last week's recap shrinks to one line inside the same card.
+  box.classList.toggle('hello-compact', !!(v.greet && v.recap));
   // Review m4.6 M1: only real elements go in (replaceChildren would print a null as the word "null").
   box.replaceChildren(...[
     v.greet ? h('p', { class: 'hello-greet', id: 'hello-greet', text: v.greet }) : null,
@@ -3760,9 +3795,10 @@ function renderRewards() {
   const today = localDate(now(), state.zone);
   const weeks = (fun('weeks') || fun('badges') || fun('recap')) ? weeksNow(today) : null;
   const full = computeRewards(state, today, state.zone, weeks);
-  // m4.21: Goals sit at the top of Progress; before any goal, one quiet line at the bottom.
-  const gb = goalsBlock();
-  if (gb) box.append(gb);
+  // m4.21: Goals on Progress. Final demo (m4.23): right after the jar, so "Start a goal" is near the top
+  // from day one (before any goal it is one quiet line there).
+  const gb = goalsBlock() || goalsLine();
+  let gbPlaced = false;
   if (!CLASSIC && ui.goalCheer) {
     const c = ui.goalCheer;
     box.prepend(h('div', { class: 'goal-cheer', id: 'goal-cheer', role: 'status', 'data-goal-id': c.id },
@@ -3786,6 +3822,7 @@ function renderRewards() {
           h('p', { id: 'jar-text', text: gw`${full.inJar} of ${JAR_SIZE} beads in this jar` }),
           h('p', { class: 'muted small', id: 'jar-total', text: `${full.beads === 1 ? gw('1 bead') : gw`${full.beads} beads`} in all · ${full.jars} full ${full.jars === 1 ? 'jar' : 'jars'} ${shelfWord()}` + (full.bonus ? ` · ${full.bonus} bonus` : '') }))),
       full.jars && !isCozy() ? shelf : null));
+    if (gb) { box.append(gb); gbPlaced = true; }
     box.append(pictureBlock(full));
   }
   if (fun('weeks') && weeks) {
@@ -3816,8 +3853,7 @@ function renderRewards() {
         // m4.21: one "Goal reached" entry once any goal is reached (it gives no gems).
         ...(goalBadge() ? [goalBadge()] : []))));
   }
-  const gl = goalsLine();
-  if (gl) box.append(gl);
+  if (gb && !gbPlaced) box.prepend(gb);
 }
 /** The "Goal reached" badge: shown once a goal has been reached (all steps, or Finish now). */
 function goalBadge() {
@@ -4135,7 +4171,9 @@ function renderReview() {
   // Deep demo fix 7: what she did comes first; habits with nothing at all this week fold into one
   // "Rested this week" line, so a bad week is never a wall of zeros.
   const rested = CLASSIC ? [] : items.filter(it => !it.row.todo && !it.archived && it.strip.every(c => !(c.amount > 0)));
-  const shown = CLASSIC ? items : items.filter(it => !rested.includes(it));
+  // Final demo (m4.23): one-off tasks get no Monday–Sunday grid here; the ones done this week are one line.
+  const taskItems = CLASSIC ? [] : items.filter(it => it.row.todo);
+  const shown = CLASSIC ? items : items.filter(it => !rested.includes(it) && !taskItems.includes(it));
   const reviewCard = it => h('article', { class: 'review-card', 'data-row': it.row.id, 'data-name': it.row.name, 'data-state': it.state },
       h('p', { class: 'row-name' }, h('span', { text: it.row.name }), it.archived ? h('span', { class: 'row-sched', text: 'Archived' }) : it.row.todo ? h('span', { class: 'row-sched', text: 'To-do' }) : it.paused ? h('span', { class: 'row-sched', text: 'Paused' }) : null),
       h('p', { class: 'review-head', 'data-headline': it.headline, text: effortFirst(it.headline) }),
@@ -4144,6 +4182,13 @@ function renderReview() {
         'data-date': c.date, 'data-amount': String(c.amount), title: dateLabel(c.date, state.zone) + (c.paused ? ' (paused)' : ''),
       }, h('b', { text: letters[i] }), c.future || c.before || c.paused ? '–' : c.reached ? '✓' : String(c.amount)))));
   for (const it of shown) list.append(reviewCard(it));
+  const tasksDone = taskItems.filter(it => it.strip.some(c => c.amount > 0));
+  if (tasksDone.length) {
+    const n = tasksDone.length;
+    list.append(h('details', { class: 'week-rested week-tasks', id: 'week-tasks', 'data-count': String(n) },
+      h('summary', { text: `${n} ${n === 1 ? 'task' : 'tasks'} done ${week === thisWeek ? 'this week' : 'that week'}` }),
+      h('ul', { class: 'week-task-list' }, tasksDone.map(it => h('li', { 'data-name': it.row.name, text: it.row.name })))));
+  }
   if (rested.length) {
     const words = week === thisWeek ? 'Not yet this week' : 'Rested this week';
     const d = h('details', { class: 'week-rested', id: 'week-rested', 'data-count': String(rested.length), open: !!ui.restedOpen },
@@ -4889,7 +4934,8 @@ async function changeZone() {
 
 const copyWhy = { 'before-restore': 'before a restore', 'before-put-back': 'before a put-back',
   'before-clear-habits': 'before Clear habits', 'before-clear-tasks': 'before Clear tasks', 'before-clear-all': 'before Clear everything' };
-const describeBoard = s => `${s.rows} ${s.rows === 1 ? 'row' : 'rows'}, ${s.logs} ${s.logs === 1 ? 'log' : 'logs'}${s.lastLog ? `, last log ${instantLabel(Date.parse(s.lastLog), state.zone)}` : ''}`;
+// m4.23: the current look says "habits and tasks", never "rows" (the earlier wording keeps its words for its tests).
+const describeBoard = s => `${s.rows} ${CLASSIC ? (s.rows === 1 ? 'row' : 'rows') : (s.rows === 1 ? 'habit or task' : 'habits and tasks')}, ${s.logs} ${s.logs === 1 ? 'log' : 'logs'}${s.lastLog ? `, last log ${instantLabel(Date.parse(s.lastLog), state.zone)}` : ''}`;
 
 /** Saved boards (safety copies), each with a guarded put-back (review G1/G2). */
 async function renderPutBack() {
@@ -5003,7 +5049,7 @@ async function openClear(scope) {
   else {
     body.push(h('p', { 'data-clear-goes': 'true', text: `This removes ${goes.join(', ')}.` }));
     const lines = [];
-    if (scope !== 'tasks') lines.push(scope === 'all' ? 'All rewards start again: the jar, badges, pictures and lanterns.' : 'The rewards your habits earned go with them: their gems in the jar, badges, pictures and lanterns.');
+    if (scope !== 'tasks') lines.push(scope === 'all' ? 'All rewards start again: the jar, badges, pictures and weeks on track.' : 'The rewards your habits earned go with them: their gems in the jar, badges, pictures and weeks on track.');
     if (scope === 'tasks') lines.push('To-dos, Coming up, the Done list and repeats all go. Gems earned by finished tasks leave the jar.');
     if (c.keptTasks) lines.push(`Your ${nOf(c.keptTasks, 'task')} stay, with the gems they earned.`);
     if (c.keptHabits) lines.push(`Your ${nOf(c.keptHabits, 'habit')}, their logs and rewards stay.`);
