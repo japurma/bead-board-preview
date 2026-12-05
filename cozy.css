@@ -732,3 +732,21 @@ button.todo-due.link-btn { display: block; width: 100%; min-height: 44px; paddin
 .chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
 .chip-row .chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
 .date-prep-box { display: grid; gap: 8px; margin: 0 0 10px; }
+
+/* m4.19 Lists inside Tasks: a two-way switch, cards for each list, one line per item. */
+.seg-switch { display: flex; gap: 6px; margin: 0 0 10px; }
+.seg-switch .chip { flex: 1 1 0; min-height: 44px; }
+.seg-switch .chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.list-cards { display: grid; gap: 8px; margin: 8px 0; }
+.list-card { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 14px; min-height: 48px; font: inherit; text-align: left;
+  color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
+.list-card small { color: var(--muted); }
+.list-head { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; }
+.list-head h2 { margin: 0; font-size: 1.15rem; }
+.list-items { display: grid; gap: 4px; margin: 8px 0; }
+.list-item { display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: 8px; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.list-item .list-item-more { grid-column: 1 / -1; }
+.list-tick { width: 36px; height: 36px; border-radius: 50%; border: 2px solid var(--accent); background: transparent; color: var(--accent-ink); font: inherit; font-weight: 700; cursor: pointer; }
+.list-tick[aria-pressed="true"] { background: var(--accent); }
+.list-item[data-ticked] .list-text { color: var(--muted); text-decoration: line-through; }
+.list-link { margin: 10px 0; }

@@ -33,6 +33,7 @@ import {
   FUN_FEATURES, funOn, computeRewards, gemsBetween, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff, pictureProgress, pictureIndex, pictureWalk,
 } from './rewards.js';
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
+import { LIST_STARTERS, PRIVACY_LINE, newList, addItem, tickItem, editItem, removeItem, startOver, clearTicked, moveItem, openItems, tickedItems, leftCount, listsByUse, listText, canAddList, listFor, MAX_LISTS, MAX_LIST_ITEM, MAX_LIST_NAME } from './lists.js';
 // Money plan item 3: picture-sets.js keeps the pictures as data sets for later; the app reads pictures.js directly for now.
 // Importing picture-sets.js and plus.js here made the e2e-look "big first" check fail about half the time (m4.18, 2026-12-04).
 const pictureByKey = k => PICTURES.find(p => p.key === k) || null;
@@ -40,7 +41,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.18-2026-12-04.1';
+export const APP_VERSION = 'm4.19-2026-12-04.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -686,7 +687,23 @@ function todoSection(row, today) {
 }
 const matches = (row, q) => !q || row.name.toLowerCase().includes(q);
 
+// m4.19: Tasks holds a two-way switch, To do · Lists. Lists earn nothing and show no count on the tab.
+const TODO_PARTS = ['todo-add', 'todo-error', 'todo-moved', 'todo-tools', 'todos-title', 'todo-list', 'coming', 'done-box', 'todo-removed'];
+function renderTaskSwitch() {
+  const sw = $('task-switch');
+  if (!sw) return false;
+  sw.hidden = CLASSIC;
+  const lists = !CLASSIC && ui.taskMode === 'lists';
+  if (!CLASSIC) sw.replaceChildren(...[['todo', 'To do'], ['lists', 'Lists']].map(([k, t]) => h('button', { class: 'chip', type: 'button', 'data-mode': k, 'aria-pressed': String((ui.taskMode || 'todo') === k), text: t,
+    onclick: () => { if (k === 'lists' && ui.taskMode !== 'lists') ui.listOpen = ui.listOpen || (listsByUse(listsOf())[0] || {}).id || null; ui.taskMode = k; ui.listMore = null; render(); window.scrollTo(0, 0); } })));
+  $('lists-box').hidden = !lists;
+  if (lists) { for (const id of TODO_PARTS) { const el = $(id); if (el) el.hidden = true; } renderLists(); }
+  else { $('lists-box').replaceChildren(); for (const id of ['todo-add', 'todo-error', 'todo-list', 'done-box', 'todo-removed', 'todo-tools']) { const el = $(id); if (el) el.hidden = false; } }
+  return lists;
+}
+
 function renderTodos() {
+  if (renderTaskSwitch()) return;
   const today = todayKey();
   const q = !CLASSIC && ui.todoSearch ? ui.todoSearch.trim().toLowerCase() : '';
   const allList = readyTodos(states, today);
@@ -1020,6 +1037,8 @@ function todoCard(st, coming) {
         !CLASSIC && row.note ? h('p', { class: 'todo-note-text small', 'data-note': '' }, ...linkified(row.note)) : null,
         !CLASSIC && row.cal && !calStale(row) ? h('p', { class: 'todo-cal small', 'data-cal': 'in', text: '🔔 In Calendar' }) : null)),
     h('div', { class: 'todo-links' },
+      // m4.19: a task with a linked list opens it in one tap.
+      (() => { const l = CLASSIC ? null : listFor(listsOf(), 'task', seriesRoot(row.id)); return l ? h('button', { class: 'link-btn', type: 'button', 'data-action': 'open-list', text: `Open ${l.name}${leftCount(l) ? ` (${leftCount(l)})` : ''}`, onclick: () => openListById(l.id) }) : null; })(),
       // In the current layout a task is one compact line: Done, its text, and More (which holds the rest).
       coming || !CLASSIC ? null : h('button', { class: 'link-btn', type: 'button', 'data-action': 'tomorrow', 'aria-label': `Move ${row.name} to tomorrow`, text: 'Tomorrow', onclick: () => tomorrow(row) }),
       !CLASSIC ? null : h('button', { class: 'link-btn', type: 'button', 'data-action': 'remind', 'aria-expanded': String(ui.remindFor === row.id),
@@ -2184,6 +2203,118 @@ async function addPackNow() {
   window.scrollTo(0, 0);
 }
 
+// ---------- Lists (m4.19) ----------
+const listsOf = () => (Array.isArray(state.kv.lists) ? state.kv.lists : []);
+async function saveLists(lists, undo = null) {
+  const before = listsOf();
+  try { await store.saveBoardKey('lists', lists); }
+  catch (e) { const t = store.closed ? 'A newer version is ready. Reloading…' : e.code === 'invalid' ? e.message : 'Not saved. Try again.'; ui.listMsg = t; announce(t); render(); return false; }
+  ui.listUndo = undo ? { lists: before, text: undo } : null;
+  if (undo) announce(`${undo} Undo is offered.`);
+  await reload();
+  return true;
+}
+const putList = l => listsOf().map(x => (x.id === l.id ? l : x));
+
+function renderLists() {
+  const box = $('lists-box');
+  const lists = listsOf();
+  const open = ui.listOpen ? lists.find(l => l.id === ui.listOpen) : null;
+  const undo = ui.listUndo ? h('p', { class: 'note list-undo', id: 'list-undo' }, `${ui.listUndo.text} `,
+    h('button', { class: 'link-btn', type: 'button', 'data-action': 'list-undo', text: 'Undo', onclick: async () => { const u = ui.listUndo; ui.listUndo = null; if (await saveLists(u.lists)) announce('Undone.'); } })) : '';
+  const msg = ui.listMsg ? h('p', { class: 'error small', id: 'list-msg', role: 'alert', text: ui.listMsg }) : '';
+  if (!open) {
+    ui.listOpen = null;
+    const starters = ui.listNew ? h('div', { class: 'list-starters', id: 'list-starters' }, h('h3', { text: 'Start from' }),
+      ...LIST_STARTERS.map(s => h('button', { class: 'pick', type: 'button', 'data-list-starter': s.key, onclick: () => newListNow(s.key) },
+        h('span', { text: s.key === 'blank' ? 'Blank' : s.name }), h('small', { text: s.items.length ? s.items.join(', ') : s.key === 'gifts' ? 'For birthdays and holidays' : s.key === 'doctor' ? 'Write them down before the visit' : 'Name it yourself' }))),
+      h('button', { class: 'btn btn-light', type: 'button', text: 'Cancel', onclick: () => { ui.listNew = false; render(); } })) : '';
+    box.replaceChildren(undo, msg,
+      lists.length ? h('div', { class: 'list-cards', id: 'list-cards' }, listsByUse(lists).map(l => h('button', { class: 'list-card', type: 'button', 'data-list-id': l.id, onclick: () => { ui.listOpen = l.id; ui.listMore = null; ui.listMsg = null; render(); } },
+        h('strong', { text: l.name }), h('small', { text: leftCount(l) ? `${leftCount(l)} left` : l.items.length ? 'All got' : 'Empty' }))))
+        : h('p', { class: 'muted', id: 'lists-empty', text: 'Lists are for things with no date: groceries, packing, gift ideas, questions for the doctor.' }),
+      ui.listNew ? starters : canAddList(lists) ? h('div', { class: 'row-actions' }, h('button', { class: 'btn', type: 'button', id: 'list-new', text: '+ New list', onclick: () => { ui.listNew = true; render(); } }))
+        : h('p', { class: 'muted small', text: `You can keep up to ${MAX_LISTS} lists. Remove one to start another.` }));
+    return;
+  }
+  const input = h('input', { type: 'text', id: 'list-item', maxlength: String(MAX_LIST_ITEM), autocomplete: 'off', enterkeyhint: 'enter', placeholder: 'Add an item' });
+  const form = h('form', { class: 'todo-add', id: 'list-add', novalidate: true }, h('label', { for: 'list-item', class: 'visually-hidden', text: 'Add an item' }), input, h('button', { class: 'btn', type: 'submit', text: 'Add' }));
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const r = addItem(open, input.value, newId, now());
+    if (r.error) { ui.listMsg = r.error; announce(r.error); render(); return; }
+    ui.listMsg = null; ui.listFocus = true;
+    await saveLists(putList(r.list));
+  });
+  const item = it => {
+    const more = ui.listMore === it.id;
+    return h('div', { class: 'list-item', 'data-item-id': it.id, 'data-ticked': it.ticked ? 'true' : null },
+      h('button', { class: 'list-tick', type: 'button', 'aria-pressed': String(it.ticked), 'aria-label': it.ticked ? `Untick ${it.text}` : `Got ${it.text}`, text: it.ticked ? '✓' : '',
+        onclick: () => saveLists(putList(tickItem(open, it.id, !it.ticked, now()))) }),
+      h('span', { class: 'list-text', text: it.text }),
+      h('button', { class: 'link-btn', type: 'button', 'data-action': 'item-more', 'aria-label': `More for ${it.text}`, 'aria-expanded': String(more), text: '⋯', onclick: () => { ui.listMore = more ? null : it.id; render(); } }),
+      more ? h('div', { class: 'list-item-more row-actions' },
+        h('button', { class: 'link-btn', type: 'button', 'data-action': 'item-edit', text: 'Edit', onclick: () => { const t = prompt('Change the item', it.text); if (t !== null) { ui.listMore = null; saveLists(putList(editItem(open, it.id, t))); } } }),
+        it.ticked ? '' : h('button', { class: 'link-btn', type: 'button', 'data-action': 'item-up', text: 'Move up', onclick: () => saveLists(putList(moveItem(open, it.id, -1))) }),
+        it.ticked ? '' : h('button', { class: 'link-btn', type: 'button', 'data-action': 'item-down', text: 'Move down', onclick: () => saveLists(putList(moveItem(open, it.id, 1))) }),
+        h('button', { class: 'link-btn', type: 'button', 'data-action': 'item-remove', text: 'Remove', onclick: () => { ui.listMore = null; saveLists(putList(removeItem(open, it.id)), `Removed ${it.text}.`); } })) : '');
+  };
+  const got = tickedItems(open);
+  const starter = LIST_STARTERS.find(s => s.key === open.starter);
+  box.replaceChildren(
+    h('div', { class: 'list-head' },
+      h('button', { class: 'link-btn', type: 'button', id: 'list-back', text: '‹ Lists', onclick: () => { ui.listOpen = null; ui.listUndo = null; ui.listMsg = null; ui.listNew = false; render(); } }),
+      h('h2', { class: 'list-name', id: 'list-name', text: open.name })),
+    undo, form, msg,
+    h('div', { class: 'list-items', id: 'list-open' }, openItems(open).map(item)),
+    !openItems(open).length && open.items.length ? h('p', { class: 'muted small', text: 'All got.' }) : '',
+    got.length ? h('details', { class: 'list-got', id: 'list-got' }, h('summary', { text: `Got it (${got.length})` }), h('div', { class: 'list-items' }, got.map(item))) : '',
+    h('div', { class: 'row-actions list-actions' },
+      got.length ? h('button', { class: 'btn btn-light', type: 'button', id: 'list-reset', text: 'Start over', onclick: () => saveLists(putList(startOver(open, now())), `${open.name}: everything unticked.`) }) : '',
+      got.length ? h('button', { class: 'btn btn-light', type: 'button', id: 'list-clear', text: 'Clear ticked', onclick: () => saveLists(putList(clearTicked(open)), `Cleared ${got.length} ticked ${got.length === 1 ? 'item' : 'items'}.`) }) : '',
+      open.items.length ? h('button', { class: 'btn btn-light', type: 'button', id: 'list-copy', text: 'Copy list', onclick: () => copyList(open) }) : ''),
+    listLinkBox(open),
+    h('div', { class: 'row-actions' },
+      h('button', { class: 'link-btn', type: 'button', id: 'list-rename', text: 'Rename list', onclick: () => { const t = prompt('List name', open.name); const name = t === null ? '' : cleanTitle(t).slice(0, MAX_LIST_NAME); if (name) saveLists(putList({ ...open, name })); } }),
+      h('button', { class: 'link-btn', type: 'button', id: 'list-remove', text: 'Remove list', onclick: () => { ui.listOpen = null; saveLists(listsOf().filter(l => l.id !== open.id), `Removed the list ${open.name}.`); } })),
+    starter && starter.privacy ? h('p', { class: 'muted small', id: 'list-privacy', text: PRIVACY_LINE }) : '');
+  if (ui.listFocus) { ui.listFocus = false; input.focus(); }
+}
+
+/** A list can be linked to one task (by its series, so a repeating task keeps it) or one Date. */
+function listLinkBox(open) {
+  const tasks = state.rows.filter(r => r.todo && !r.archived && !state.events.some(e => e.type === 'log' && e.rowId === r.id)).map(r => [seriesRoot(r.id), r.name]);
+  const seen = new Set();
+  const opts = [['', 'Not linked'], ...tasks.filter(([id]) => !seen.has(id) && seen.add(id)).map(([id, name]) => [`task:${id}`, `Task: ${name}`]), ...datesOf().map(d => [`date:${d.id}`, `Date: ${d.title}`])];
+  const cur = open.link ? `${open.link.kind}:${open.link.id}` : '';
+  if (cur && !opts.some(([v]) => v === cur)) opts.push([cur, 'Linked item (removed)']);
+  const sel = h('select', { id: 'list-link' }, opts.map(([v, t]) => h('option', { value: v, selected: v === cur, text: t })));
+  sel.addEventListener('change', () => { const [kind, ...rest] = sel.value.split(':'); saveLists(putList({ ...open, link: sel.value ? { kind, id: rest.join(':') } : null })); });
+  return h('div', { class: 'list-link' }, h('label', { for: 'list-link', text: 'Open it from a task or a date' }), sel);
+}
+
+async function newListNow(key) {
+  if (!canAddList(listsOf())) return;
+  const l = newList(key, newId, now());
+  ui.listNew = false;
+  if (await saveLists([...listsOf(), l])) { ui.listOpen = l.id; ui.listFocus = true; render(); }
+}
+
+async function copyList(l) {
+  const text = listText(l);
+  let said = 'Copied. Paste it into a message.';
+  try {
+    if (navigator.share) { await navigator.share({ title: l.name, text }); said = 'Shared as text.'; }
+    else await navigator.clipboard.writeText(text);
+  } catch (e) { said = e && e.name === 'AbortError' ? 'Not shared.' : 'Copying didn’t work here.'; }
+  ui.listMsg = null;
+  announce(said);
+  ui.notice = said; render();
+}
+
+/** "Open list" on a linked task card or Date: Tasks switches to that list. */
+function openListById(id) { ui.view = 'focus'; ui.pane = 'tasks'; ui.taskMode = 'lists'; ui.listOpen = id; ui.listMore = null; saveTab(); if ($('dates').open) $('dates').close(); render(); window.scrollTo(0, 0); }
+
 // ---------- Countdowns and Dates (m4.17) ----------
 /** The Birthdays and dates pack: each one becomes a yearly Date (a name already among the Dates is left alone). */
 const dateKindOf = title => (/anniversar/i.test(title) ? 'anniversary' : /birthday|bday/i.test(title) ? 'birthday' : 'other');
@@ -2440,7 +2571,8 @@ function datePrepCards(today) {
       h('p', { class: 'todo-name', text: `${x.d.title} is ${dateLabel(x.on, state.zone)} (in ${x.days} ${x.days === 1 ? 'day' : 'days'})` })),
     h('div', { class: 'row-actions' },
       h('button', { class: 'btn', type: 'button', 'data-action': 'prep-task', text: 'Make it a task', onclick: () => prepToTask(x.d.id) }),
-      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'prep-ok', text: 'Got it', onclick: () => prepHandled(x.d.id) }))));
+      h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'prep-ok', text: 'Got it', onclick: () => prepHandled(x.d.id) }),
+      (() => { const l = listFor(listsOf(), 'date', x.d.id); return l ? h('button', { class: 'link-btn', type: 'button', 'data-action': 'open-list', text: `Open ${l.name}`, onclick: () => openListById(l.id) }) : null; })())));
 }
 async function markHeadsUp(id) {
   const today = todayKey();
