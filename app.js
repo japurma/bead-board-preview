@@ -44,7 +44,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.24-2026-12-05.1';
+export const APP_VERSION = 'm4.25-2026-12-05.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -352,7 +352,8 @@ async function chooseFirst(c) {
 
 function renderSetup() {
   const starter = STARTERS.find(s => s.key === FIRST_STARTER);
-  const form = rowForm({ name: starter.name, category: starter.category, subgroup: starter.subgroup, rule: starter.rule }, 'setup');
+  // m4.25 (pack sweep F33): the first-run Push-ups starts at 10 a day (2 beads of 5), like Get stronger's Just starting.
+  const form = rowForm({ name: starter.name, category: starter.category, subgroup: starter.subgroup, rule: CLASSIC ? starter.rule : { ...starter.rule, beads: 2 } }, 'setup');
   const err = h('p', { class: 'error', role: 'alert', id: 'setup-error' });
   const start = h('button', { class: 'btn btn-big', type: 'submit', id: 'setup-start', text: hw('Start with this row') });
   const other = h('button', { class: 'link-btn', type: 'button', id: 'setup-other', text: 'Choose a different starter', onclick: () => openPicker() });
@@ -1934,7 +1935,7 @@ function openPacks(filter = {}) {
 
 function choosePack(pack, only = null) {
   if (!pack) return;
-  const have = onBoard(state.rows, state.events, state.kv.routines);
+  const have = onBoard(state.rows, state.events, state.kv.routines, CLASSIC ? [] : datesOf());
   // A visit needs its date, so none is ticked ahead of time: you tick the one you mean and give its date.
   let on = pack.items.filter(it => it.on && (CLASSIC || !it.needDate) && !isOnBoard(it, have) && !hasSeparate(it, have));
   // Build E (m4.13): at most three are ticked for you, so a new board starts small.
@@ -1986,7 +1987,8 @@ function packList() {
 /** What "Add" would add right now: {sel, counts, have}. */
 function packPlan() {
   const v = packView;
-  const have = onBoard(state.rows, state.events, state.kv.routines);
+  // m4.25 (F06): titles in Dates count too, so a birthday already there says so.
+  const have = onBoard(state.rows, state.events, state.kv.routines, CLASSIC ? [] : datesOf());
   const sel = packSelection(v.pack, v.level, v.ticked, v.dates, have, CLASSIC ? {} : v.builds, CLASSIC ? {} : v.times || {}, { today: todayKey(), who: v.who || '' });
   // A routine needs at least one of its rows on the board (already there, or ticked now).
   const coming = new Set([...have.rows.keys(), ...sel.rows.map(r => r.name.toLowerCase())]);
@@ -1996,10 +1998,11 @@ function packPlan() {
 }
 
 const countWords = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-function planWords(sel) {
+function planWords(sel, asDates = false) {
   const parts = [];
   if (sel.rows.length) parts.push(countWords(sel.rows.length, hw('row'), hw('rows')));
-  if (sel.todos.length) parts.push(countWords(sel.todos.length, 'to-do', 'to-dos'));
+  // m4.25 (pack sweep P3): they are called tasks everywhere else; the Birthdays pack adds Dates.
+  if (sel.todos.length) parts.push(CLASSIC ? countWords(sel.todos.length, 'to-do', 'to-dos') : asDates ? countWords(sel.todos.length, 'date', 'dates') : countWords(sel.todos.length, 'task', 'tasks'));
   if (sel.routines.length) parts.push(countWords(sel.routines.length, 'routine', 'routines'));
   return parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0] || '';
 }
@@ -2041,7 +2044,7 @@ function renderPacks() {
     kids.push(h('div', { class: 'pack-who' }, h('label', { for: 'pack-who', text: v.pack.askName === 'pet' ? 'Your pet’s name (optional)' : 'Your child’s name (optional)' }), who));
   }
   const kinds = new Set(v.pack.items.map(it => it.kind));
-  const heading = { row: hw('Rows'), todo: 'To-dos (each comes back after it’s done)', routine: 'Routines' };
+  const heading = { row: hw('Rows'), todo: CLASSIC ? 'To-dos (each comes back after it’s done)' : 'Tasks', routine: 'Routines' };
   let lastKind = null;
   for (const it of v.pack.items) {
     if (kinds.size > 1 && it.kind !== lastKind) kids.push(h('h3', { text: heading[it.kind] }));
@@ -2054,7 +2057,7 @@ function renderPacks() {
     const box = h('input', { type: 'checkbox', 'data-tick': k, checked: v.ticked.has(k) && !exists && !blocked, disabled: exists || blocked });
     box.addEventListener('change', () => { if (box.checked) v.ticked.add(k); else v.ticked.delete(k); renderPacks(); });
     // Build B (m4.13): a job kept on the other side says which, so nobody adds it twice.
-    const line = where === 'habit' ? 'Already on your board as a habit' : where === 'task' ? 'Already on your board as a task'
+    const line = where === 'habit' ? 'Already on your board as a habit' : where === 'task' ? 'Already on your board as a task' : where === 'date' ? 'Already in your Dates'
       : exists ? 'Already on your board' : blocked ? hw('Tick at least one of its rows first')
       : itemLine(it, v.level, nSteps) + (hasSeparate(it, have) ? hw(' · You already have these as separate rows.') : '');
     const item = h('div', { class: 'pack-item', 'data-item': k, 'data-have': exists ? (where === 'same' ? 'true' : where) : null },
@@ -2095,18 +2098,22 @@ function renderPacks() {
     kids.push(item);
   }
   if (kinds.has('todo')) kids.push(h('p', { class: 'muted small', text: CLASSIC ? 'With a date, a to-do waits in Coming up. Without one, it goes straight into To-dos.'
+    // m4.25 (pack sweep F05): the Birthdays pack adds Dates, not tasks.
+    : v.pack.oneDate ? 'Each one goes in your Dates: it counts down on Habits and comes back every year.'
     : 'With a date, it goes under that date in Tasks and comes back after you mark it done. Without one, a visit is added as “Book …” under Anytime: give it its date once it’s booked.' }));
   // m4.14 (G): one quiet line naming the partner pack on the other side; tapping it opens that pack.
   const partners = goesWith(v.pack, have);
   if (partners.length) kids.push(h('p', { class: 'muted small pack-goes', id: 'pack-goes' }, 'Goes well with: ',
     ...partners.flatMap((p, i) => [i ? ', ' : '', h('button', { class: 'link-btn', type: 'button', 'data-goes': p.key, text: p.name, onclick: () => choosePack(p) }), ` (${p.side === 'task' ? 'tasks' : 'habits'})`])));
   body.replaceChildren(...kids);
-  const words = planWords(sel);
+  const words = planWords(sel, !CLASSIC && !!v.pack.oneDate);
   $('packs-add').hidden = false;
   $('packs-add').disabled = !words;
   // One thing to add is named on the button ("Add Oil change").
   const only = !CLASSIC && sel.rows.length + sel.todos.length + sel.routines.length === 1 ? (sel.rows[0] || sel.todos[0] || sel.routines[0]).name : null;
-  $('packs-add').textContent = only ? `Add ${only}` : words ? `Add ${words}` : !CLASSIC && v.pack.items.some(it => it.needDate) ? 'Tick one to add it' : 'Nothing to add';
+  // m4.25: a pack with nothing ticked for you (Seasonal, Birthdays) says what to do, not "Nothing to add".
+  $('packs-add').textContent = only ? `Add ${only}` : words ? `Add ${words}` : CLASSIC ? 'Nothing to add'
+    : !v.pack.items.some(it => !isOnBoard(it, have)) ? 'Nothing to add' : v.pack.oneDate ? 'Give one a date to add it' : 'Tick one to add it';
 }
 
 // ---------- "Add one appointment": a name, a date, an optional time and an explicit repeat ----------
@@ -2212,7 +2219,8 @@ async function addPackNow() {
   for (const t of sel.todos) if (t.due && !isDateKey(t.due.date)) { $('packs-error').textContent = `Pick a date for ${t.name}, or clear it.`; return; }
   if (!planWords(sel)) return;
   if (!CLASSIC && v.pack.key === 'dates') {
-    const show = name => ((v.pack.items.find(it => it.kind === 'todo' && (it.name === name || namedTitle(it, v.who || '') === name)) || {}).show) === 14 ? 14 : 7;
+    // m4.25: each item's own reminder (My birthday none, Child’s birthday 2 weeks, others a week).
+    const show = name => { const s = (v.pack.items.find(it => it.kind === 'todo' && (it.name === name || namedTitle(it, v.who || '') === name)) || {}).show; return Number.isInteger(s) && s >= 0 ? s : 7; };
     return addPackDates(sel.todos.filter(t => t.due).map(t => ({ title: t.name, date: t.due.date, headsUp: show(t.name) })), text => { $('packs-error').textContent = text; });
   }
   let res;
@@ -2385,7 +2393,11 @@ async function addPackDates(want, say) {
   packView = null;
   ui.view = 'focus'; ui.pane = 'habits'; saveTab();
   await reload();
-  ui.notice = `Added to your Dates: ${added.map(d => d.title).join(', ')}. Each comes back every year, counts down on Habits and shows “Prepare” on Tasks a week before.` + (skipped.length ? ` Already there: ${skipped.join(', ')}.` : '');
+  // m4.25: reminders differ (none for My birthday, 2 weeks for a child's), so the notice doesn't promise "a week before".
+  const early = [...new Set(added.map(d => d.headsUp).filter(n => n > 0))];
+  ui.notice = `Added to your Dates: ${added.map(d => d.title).join(', ')}. Each comes back every year and counts down on Habits.`
+    + (early.length === 1 ? ` Tasks shows “Prepare” ${early[0] === 7 ? 'a week' : early[0] === 14 ? '2 weeks' : `${early[0]} days`} before.` : early.length ? ' Tasks shows “Prepare” before each one with a reminder.' : '')
+    + (skipped.length ? ` Already there: ${skipped.join(', ')}.` : '');
   announce(ui.notice);
   render();
   if (added.length === 1) openDates({ mode: 'saved', id: added[0].id });
