@@ -750,3 +750,19 @@ button.todo-due.link-btn { display: block; width: 100%; min-height: 44px; paddin
 .list-tick[aria-pressed="true"] { background: var(--accent); }
 .list-item[data-ticked] .list-text { color: var(--muted); text-decoration: line-through; }
 .list-link { margin: 10px 0; }
+
+/* m4.20 Week ahead: seven day blocks, optional fit-in chips, pencil marks that earn nothing. */
+.seg-switch .wa-link { flex: 0 0 auto; align-self: center; white-space: nowrap; min-height: 44px; }
+.wa-days { display: grid; gap: 8px; margin: 8px 0; }
+.wa-day { padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.wa-day.is-today { border-color: var(--accent); }
+.wa-day-head { display: block; width: 100%; padding: 4px 0; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; min-height: 36px; }
+.wa-day-head:not(:disabled) { cursor: pointer; }
+.wa-day-head:not(:disabled) .wa-put { color: var(--accent); font-weight: 600; }
+.wa-items { display: grid; gap: 2px; }
+.wa-item { display: block; text-align: left; margin: 0; min-height: 36px; padding: 6px 0; }
+.wa-date { font-weight: 600; color: var(--accent); }
+.wa-mark { color: var(--muted); font-style: italic; }
+.wa-free { margin: 2px 0; }
+.wa-fit .chip-row .chip { min-height: 40px; }
+.line-planned { margin-left: 6px; font-size: .8rem; color: var(--muted); font-style: italic; }

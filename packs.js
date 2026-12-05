@@ -182,7 +182,7 @@ const NEW_PACKS = [
     row('Screens off 30 minutes before bed', 'Habits', rule(1, 1, 'times'), { when: 'evening', on: false }),
   ] },
   { key: 'plan', side: 'habit', name: 'Plan the week', good: 'Juggling a busy calendar. Works as a couple’s Sunday sit-down.', about: 'A short weekly look ahead.', items: [
-    checklist('Weekly review', 'Habits', ['Look at next week’s calendar', 'Clear old tasks', 'Pick 3 things that matter'], 'week'),
+    checklist('Weekly review', 'Habits', ['Look at next week’s calendar', 'Clear old tasks', 'Pick 3 things that matter'], 'week', { opensWeek: true }),
     row('Plan meals', 'Habits', rule(1, 1, 'times', 'week'), { on: false, nudge: { pack: 'weekly', item: 'Grocery order or shop', ask: 'Also a weekly grocery task?' } }),
     checklist('Money check-in', 'Habits', ['Check balances', 'Check bills due this week', 'Look at spending'], 'week', { on: false }),
   ], goes: ['bills'] },
@@ -505,7 +505,7 @@ export function packSelection(pack, level, ticked, dates, have, builds = {}, tim
   const plan = it => (buildChoices(it, level).some(b => b.target === builds[it.name]) ? { plan: builds[it.name] } : {});
   return {
     // `aka` goes to the store too, so it checks every name the job has gone by, on both sides.
-    rows: pack.items.filter(it => it.kind === 'row' && want(it)).map(it => ({ name: it.name, category: it.category, subgroup: it.subgroup || null, rule: itemRule(it, level), ...(it.when ? { when: it.when } : {}), ...plan(it), ...(it.aka ? { aka: [...it.aka] } : {}) })),
+    rows: pack.items.filter(it => it.kind === 'row' && want(it)).map(it => ({ name: it.name, category: it.category, subgroup: it.subgroup || null, rule: itemRule(it, level), ...(it.when ? { when: it.when } : {}), ...(it.opensWeek ? { opensWeek: true } : {}), ...plan(it), ...(it.aka ? { aka: [...it.aka] } : {}) })),
     // A visit (dentist, haircut) is added once its next date is picked: without one it would sit in
     // today's list and look due now. Home jobs may stay undated.
     // Codex demo 3 (m4.11): a visit ticked without a date is added as a one-off "Book …" task with no date

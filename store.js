@@ -291,6 +291,8 @@ class Store {
         if (bad.length) return abort(fail('invalid', bad.join(' ')));
         row.plan = plan;
       }
+      // m4.20: the Plan the week habit opens Week ahead from its card (older versions ignore the mark).
+      if (w.opensWeek === true) row.opensWeek = true;
       rowsStore.put(row);
       have.rows.set(key(meta.name), row.id);
       out.rows.push(row);

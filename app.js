@@ -34,6 +34,7 @@ import {
 } from './rewards.js';
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
 import { LIST_STARTERS, PRIVACY_LINE, newList, addItem, tickItem, editItem, removeItem, startOver, clearTicked, moveItem, openItems, tickedItems, leftCount, listsByUse, listText, canAddList, listFor, MAX_LISTS, MAX_LIST_ITEM, MAX_LIST_NAME } from './lists.js';
+import { weekDays, weekBlocks, fitChips, addMark, removeMark, plannedToday } from './weekahead.js';
 // Money plan item 3: picture-sets.js keeps the pictures as data sets for later; the app reads pictures.js directly for now.
 // Importing picture-sets.js and plus.js here made the e2e-look "big first" check fail about half the time (m4.18, 2026-12-04).
 const pictureByKey = k => PICTURES.find(p => p.key === k) || null;
@@ -41,7 +42,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.19-2026-12-04.1';
+export const APP_VERSION = 'm4.20-2026-12-04.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -695,7 +696,9 @@ function renderTaskSwitch() {
   sw.hidden = CLASSIC;
   const lists = !CLASSIC && ui.taskMode === 'lists';
   if (!CLASSIC) sw.replaceChildren(...[['todo', 'To do'], ['lists', 'Lists']].map(([k, t]) => h('button', { class: 'chip', type: 'button', 'data-mode': k, 'aria-pressed': String((ui.taskMode || 'todo') === k), text: t,
-    onclick: () => { if (k === 'lists' && ui.taskMode !== 'lists') ui.listOpen = ui.listOpen || (listsByUse(listsOf())[0] || {}).id || null; ui.taskMode = k; ui.listMore = null; render(); window.scrollTo(0, 0); } })));
+    onclick: () => { if (k === 'lists' && ui.taskMode !== 'lists') ui.listOpen = ui.listOpen || (listsByUse(listsOf())[0] || {}).id || null; ui.taskMode = k; ui.listMore = null; render(); window.scrollTo(0, 0); } })),
+    // m4.20: Week ahead, the next 7 days on one page.
+    h('button', { class: 'link-btn wa-link', type: 'button', id: 'wa-open', text: 'Week ahead ›', onclick: () => openWeek() }));
   $('lists-box').hidden = !lists;
   if (lists) { for (const id of TODO_PARTS) { const el = $(id); if (el) el.hidden = true; } renderLists(); }
   else { $('lists-box').replaceChildren(); for (const id of ['todo-add', 'todo-error', 'todo-list', 'done-box', 'todo-removed', 'todo-tools']) { const el = $(id); if (el) el.hidden = false; } }
@@ -2494,6 +2497,97 @@ function dateToCalendar(d) {
   announce(text);
 }
 
+// m4.20 Week ahead: the next 7 days on one page. Pencil marks ("Walking (planned)") earn nothing and a
+// past day's marks go away by themselves. Opened from the Tasks header or the Plan the week habit.
+let weekView = null;   // {offset: 0|7, pick: null | {kind: 'mark', habitId} | {kind: 'task', id}, fromRow}
+const marksOf = () => (Array.isArray(state.kv.weekPlan) ? state.kv.weekPlan : []);
+const openTasks = () => [...readyTodos(states, todayKey()), ...comingUp(states, todayKey())].map(s => s.row);
+function openWeek(fromRow = null) {
+  weekView = { offset: 0, pick: null, fromRow };
+  $('wa-error').textContent = '';
+  renderWeek();
+  if (!$('wa').open) $('wa').showModal();
+}
+function renderWeek() {
+  const v = weekView;
+  if (!v) return;
+  const today = todayKey();
+  const days = weekDays(today, v.offset);
+  $('wa-title').textContent = `Week ahead · ${dateLabel(days[0], state.zone)} – ${dateLabel(days[6], state.zone)}`;
+  const habitName = id => { const r = rowById(id); return r && !r.archived && !r.todo ? r.name : null; };
+  const tasks = openTasks();
+  const blocks = weekBlocks({ days, tasks, dates: datesOf(), marks: marksOf(), habitName });
+  const chips = fitChips(states);
+  const undated = tasks.filter(t => !t.due);
+  const picking = v.pick;
+  const pickName = picking ? (picking.kind === 'mark' ? habitName(picking.habitId) : (rowById(picking.id) || {}).name) : '';
+  const itemEl = (it, day) => it.kind === 'date'
+    ? h('p', { class: 'wa-item wa-date', 'data-week-date': it.id, text: `★ ${it.title}` })
+    : it.kind === 'task'
+      ? h('button', { class: 'link-btn wa-item wa-task', type: 'button', 'data-week-task': it.id, text: `${it.time ? clockLabel(it.time) + ' · ' : ''}${it.title}`, onclick: () => weekOpenTask(it.id) })
+      : h('button', { class: 'link-btn wa-item wa-mark', type: 'button', 'data-week-mark': it.id, 'aria-label': `Remove the pencil mark: ${it.title}`, text: `${it.title} (planned) ✕`, onclick: () => weekMark(it.id, day, true) });
+  const dayEl = b => h('section', { class: 'wa-day' + (b.day === today ? ' is-today' : ''), 'data-day': b.day },
+    h('button', { class: 'wa-day-head', type: 'button', 'data-action': 'wa-day', disabled: !picking, 'aria-label': picking ? `Put ${pickName} on ${dateLabel(b.day, state.zone)}` : dateLabel(b.day, state.zone),
+      onclick: () => weekPlace(b.day) },
+      h('strong', { text: b.day === today ? 'Today' : dateLabel(b.day, state.zone) }), picking ? h('span', { class: 'wa-put', text: ' + here' }) : null),
+    b.items.length ? h('div', { class: 'wa-items' }, b.items.map(it => itemEl(it, b.day))) : h('p', { class: 'muted small wa-free', text: 'Free' }));
+  $('wa-body').replaceChildren(
+    picking ? h('p', { class: 'note', id: 'wa-picking', role: 'status' }, `Tap a day for ${pickName}. `, h('button', { class: 'link-btn', type: 'button', 'data-action': 'wa-cancel', text: 'Cancel', onclick: () => { v.pick = null; renderWeek(); } })) : '',
+    chips.length ? h('div', { class: 'wa-fit', id: 'wa-fit' }, h('p', { class: 'small', text: 'Fit these in (optional):' }),
+      h('div', { class: 'chip-row' }, chips.map(c => h('button', { class: 'chip', type: 'button', 'data-fit': c.id, 'aria-pressed': String(!!picking && picking.habitId === c.id),
+        text: `${c.name} · ${c.left} to go`, onclick: () => { v.pick = { kind: 'mark', habitId: c.id }; renderWeek(); } })))) : '',
+    h('div', { class: 'wa-days', id: 'wa-days' }, blocks.map(dayEl)),
+    h('div', { class: 'row-actions' },
+      v.offset ? h('button', { class: 'link-btn', type: 'button', id: 'wa-prev', text: '‹ This week', onclick: () => { v.offset = 0; v.pick = null; renderWeek(); } })
+        : h('button', { class: 'link-btn', type: 'button', id: 'wa-next', text: 'Next 7 days ›', onclick: () => { v.offset = 7; v.pick = null; renderWeek(); } })),
+    undated.length ? h('details', { id: 'wa-undated', open: !!(picking && picking.kind === 'task') }, h('summary', { text: `No date yet (${undated.length})` }),
+      h('p', { class: 'muted small', text: 'Tap one, then a day, to give it that date.' }),
+      h('div', { class: 'wa-items' }, undated.map(t => h('button', { class: 'link-btn wa-item', type: 'button', 'data-week-undated': t.id, 'aria-pressed': String(!!picking && picking.id === t.id), text: t.name,
+        onclick: () => { v.pick = { kind: 'task', id: t.id }; renderWeek(); } })))) : '',
+    v.fromRow ? weekTickOffer(v.fromRow) : '',
+    h('p', { class: 'muted small', text: 'Pencil marks are only a plan: they earn nothing, and past ones go away.' }));
+}
+/** From the Plan the week habit, Done offers to tick its "Look at next week" item. */
+function weekTickOffer(rowId) {
+  const st = states.find(s => s.row.id === rowId);
+  const it = st && st.items && st.ready ? st.items.find(x => !x.done && /^Look at next week/.test(x.name)) : null;
+  if (!it) return '';
+  return h('div', { class: 'row-actions' }, h('button', { class: 'btn btn-light', type: 'button', id: 'wa-tick', text: `Tick “${it.name}”`,
+    onclick: async () => { $('wa').close(); weekView = null; await logAmount(st, 1, it.id); } }));
+}
+async function weekPlace(day) {
+  const v = weekView;
+  if (!v || !v.pick) return;
+  const p = v.pick;
+  if (p.kind === 'mark') return weekMark(p.habitId, day);
+  const row = rowById(p.id);
+  if (!row) { v.pick = null; renderWeek(); return; }
+  if (!(await guarded(null, () => store.setTodo(row.id, { due: { date: day, time: null } })))) return;
+  v.pick = null;
+  await reload();
+  renderWeek();
+  announce(`${row.name}: ${dateLabel(day, state.zone)}.`);
+}
+async function weekMark(habitId, day, remove = false) {
+  const v = weekView;
+  const marks = marksOf();
+  const next = remove ? removeMark(marks, habitId, day) : addMark(marks, habitId, day);
+  if (next === null) { $('wa-error').textContent = 'That’s a lot of plans already. Remove one first.'; return; }
+  try { await store.saveBoardKey('weekPlan', next); } catch { $('wa-error').textContent = 'Not saved. Try again.'; return; }
+  if (v) v.pick = null;
+  await reload();
+  renderWeek();
+}
+function weekOpenTask(id) {
+  const row = rowById(id);
+  if (!row) return;
+  $('wa').close(); weekView = null;
+  ui.view = 'focus'; ui.pane = 'tasks'; ui.taskMode = 'todo'; saveTab();
+  ui.remindFor = row.id; ui.remindDraft = null;
+  render();
+  document.querySelector(`[data-todo="${row.id}"]`)?.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
+}
+
 /** The slim countdown line and today's card at the top of Habits. */
 function datesOnHabits() {
   if (CLASSIC) return [];
@@ -3832,6 +3926,7 @@ function rowLine(st, peers) {
     h('button', { class: 'line-name', type: 'button', 'data-action': 'line-open', 'aria-expanded': 'false', 'aria-label': `Open ${row.name}`,
       onclick: () => { ui.openLine = row.id; render(); } },
       h('span', { class: 'line-title', text: row.name }),
+      !CLASSIC && plannedToday(marksOf(), todayKey()).has(row.id) ? h('span', { class: 'line-planned', 'data-planned': 'true', text: 'planned' }) : null,
       // Small gems only for short goals (up to 5): a long row of them would crowd out the name; the count says the rest.
       st.fills.length <= 5 ? h('span', { class: 'beads beads-small', 'aria-hidden': 'true' }, st.fills.map(f => h('span', { class: 'bead', style: `--fill:${f.toFixed(4)}`, 'data-fill': f.toFixed(4) }))) : null,
       h('span', { class: 'line-count' + (done ? ' done' : ''), text: st.status === 'paused' ? 'Paused' : `${total}/${goal}` })),
@@ -3933,6 +4028,9 @@ function rowCard(st, peers) {
         ? h('span', { class: 'best-chip', 'data-best': 'true', text: ui.bestChip.text })
         : h('span', { class: 'row-sched', text: schedule })),
     row.pinned ? h('p', { class: 'pin-tag', 'data-pinned': 'true', text: 'Pinned' }) : null,
+    // m4.20: a pencil mark for today from Week ahead. Only a plan: nothing is owed if it slips.
+    !CLASSIC && plannedToday(marksOf(), todayKey()).has(row.id) ? h('p', { class: 'pin-tag planned-tag', 'data-planned': 'true', text: 'Planned for today' }) : null,
+    !CLASSIC && row.opensWeek && !row.archived ? h('button', { class: 'link-btn', type: 'button', 'data-action': 'open-week', text: 'Open Week ahead ›', onclick: () => openWeek(row.id) }) : null,
     // The count so far is the big number on the card; the sentence around it is unchanged.
     (() => { const shown = total + (st.extra || 0), txt = progressText(total, rule, st.extra || 0), lead = String(shown) + ' ';
       return h('p', { class: 'row-progress' + (st.reached ? ' done' : ''), 'data-progress': String(total), 'data-extra': st.extra ? String(st.extra) : null }, txt.startsWith(lead) ? [h('b', { class: 'big-num', text: String(shown) }), txt.slice(lead.length - 1)] : txt); })(),
@@ -5440,6 +5538,8 @@ async function main() {
   $('packs-cancel').addEventListener('click', () => { packView = null; $('packs').close(); });
   $('dates-close').addEventListener('click', () => { dateView = null; ui.dateUndo = null; $('dates').close(); });
   $('dates-back').addEventListener('click', () => openDates({ mode: 'list' }));
+  $('wa-done').addEventListener('click', () => $('wa').close());
+  $('wa').addEventListener('close', () => { weekView = null; });
   $('dates-save').addEventListener('click', saveDate);
   $('dates').addEventListener('close', () => { dateView = null; ui.dateUndo = null; });
   $('coming-toggle').addEventListener('click', () => toggleCategory(COMING_LABEL));
