@@ -44,7 +44,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.26-2026-12-05.1';
+export const APP_VERSION = 'm4.27-2026-12-05.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -432,7 +432,7 @@ function renderHabitSections() {
   for (const k of Object.keys(groups)) groups[k].sort(byOrder);
   box.dataset.count = String(groups.today.length);
   box.append(...datesOnHabits());
-  if (!habits.length) { box.append(h('p', { class: 'muted empty', text: 'No habits yet. Tap “+ Add” to add one.' })); return; }
+  if (!habits.length) { box.append(h('p', { class: 'muted empty', text: 'No habits yet. Tap “+ Add” for a ready-made habit pack, or add one of your own.' })); return; }
   // Deep demo fix 3: a long Today uses the short rows (above 8 habits); the folded sections always do.
   const set = settingsOf().compactToday;
   const short = set === true || set === false ? set : groups.today.length > SHORT_FROM;
@@ -535,7 +535,7 @@ function renderFocus() {
     // In the compact look, "nothing left to do" gets its own small picture.
     if (isCozy() && hasRows && o.filter === 'ready' && states.some(s => !s.row.archived && !s.row.todo && s.reached)) {
       box.append(h('div', { class: 'alldone', id: 'alldone' }, (isTide() ? tideArt('empty-alldone.webp', 'art/empty-alldone.webp', { alt: '', width: '360', height: '270' }) : h('img', { src: 'art/empty-alldone.webp', alt: '', width: '360', height: '270' })), h('p', { class: 'empty', text: 'Everything ready is done for now.' })));
-    } else if (hasRows || !state.rows.some(r => r.todo && !r.archived) || !CLASSIC) box.append(h('p', { class: 'muted empty', text: hasRows ? msg : CLASSIC ? hw('No active rows. Tap “Add row” to add one.') : 'No habits yet. Tap “+ Add” to add one.' }));
+    } else if (hasRows || !state.rows.some(r => r.todo && !r.archived) || !CLASSIC) box.append(h('p', { class: 'muted empty', text: hasRows ? msg : CLASSIC ? hw('No active rows. Tap “Add row” to add one.') : 'No habits yet. Tap “+ Add” for a ready-made habit pack, or add one of your own.' }));
     if (o.filter === 'ready') {
       const next = states.filter(s => !s.row.archived && !s.row.todo && !s.reached && s.waitUntil).sort((a, b) => a.waitUntil - b.waitUntil)[0];
       if (next) box.append(h('p', { class: 'muted', id: 'focus-next', text: `Next up: ${next.row.name}, ${whenLabel(next.waitUntil)}.` }));
@@ -1936,8 +1936,9 @@ function openPacks(filter = {}) {
 function choosePack(pack, only = null) {
   if (!pack) return;
   const have = onBoard(state.rows, state.events, state.kv.routines, CLASSIC ? [] : datesOf());
-  // A visit needs its date, so none is ticked ahead of time: you tick the one you mean and give its date.
-  let on = pack.items.filter(it => it.on && (CLASSIC || !it.needDate) && !isOnBoard(it, have) && !hasSeparate(it, have));
+  // m4.27 (fresh-eyes 3, 9): the visits that matter most are ticked too (Dentist and Annual checkup, Vet checkup,
+  // Well-child checkup); without a date one is added as "Book …", as the sheet says.
+  let on = pack.items.filter(it => it.on && !isOnBoard(it, have) && !hasSeparate(it, have));
   // Build E (m4.13): at most three are ticked for you, so a new board starts small.
   if (!CLASSIC) on = on.slice(0, MAX_TICKED);
   // m4.14 (G): from a nudge, only the item it named is ticked.
@@ -1989,20 +1990,44 @@ function packPlan() {
   const v = packView;
   // m4.25 (F06): titles in Dates count too, so a birthday already there says so.
   const have = onBoard(state.rows, state.events, state.kv.routines, CLASSIC ? [] : datesOf());
-  const sel = packSelection(v.pack, v.level, v.ticked, v.dates, have, CLASSIC ? {} : v.builds, CLASSIC ? {} : v.times || {}, { today: todayKey(), who: v.who || '' });
+  const sel = packSelection(v.pack, v.level, v.ticked, v.dates, have, CLASSIC ? {} : v.builds, CLASSIC ? {} : v.times || {}, { today: todayKey(), who: v.who || '', unsure: v.unsure || {} });
+  // m4.27: why Add can't go yet, in the order shown (the button says the first one).
+  const wait = [];
+  if (!CLASSIC) for (const it of v.pack.items) {
+    if (it.kind === 'todo' && it.dueDay && v.ticked.has(itemKey(it)) && !isOnBoard(it, have) && !v.dates[it.name] && !(v.unsure || {})[it.name]) wait.push(`Pick a ${it.dueDay.toLowerCase()} for “${it.name}”`);
+  }
   // m4.26 (pack sweep P2, Bills): "Add another" adds the same bill under its own name ("Credit card (Visa)").
+  // m4.27 (fresh-eyes 1): it needs its due day too.
   if (!CLASSIC) for (const [name, m] of Object.entries(v.more || {})) {
     const it = v.pack.items.find(x => x.kind === 'todo' && x.another && x.name === name);
     const title = it && anotherTitle(it, m.which);
-    if (!title || sel.todos.some(t => nameKey(t.name) === nameKey(title))) continue;
+    if (!title || sel.todos.some(t => nameKey(t.name) === nameKey(title)) || have.todos.has(nameKey(title))) continue;
+    if (!m.date) { wait.push(`Pick a due day for “${title}”`); continue; }
     sel.todos.push(...packSelection({ ...v.pack, askName: null, items: [{ ...it, name: title, aka: undefined, on: true }] }, v.level, new Set([`todo:${title}`]),
-      m.date ? { [title]: m.date } : {}, have, {}, {}, { today: todayKey() }).todos);
+      { [title]: m.date }, have, {}, {}, { today: todayKey() }).todos);
   }
+  // m4.27 (fresh-eyes 3): Appointments' "Something else" is added by the same Add button as the ticked ones.
+  const typed = !CLASSIC && v.pack.key === 'appointments' ? typedAppointment(v, have, sel) : null;
+  if (typed && typed.wait) wait.push(typed.wait);
+  else if (typed && typed.todo) sel.todos.push(typed.todo);
   // A routine needs at least one of its rows on the board (already there, or ticked now).
   const coming = new Set([...have.rows.keys(), ...sel.rows.map(r => nameKey(r.name))]);
-  const steps = it => it.rowNames.filter(n => coming.has(nameKey(n))).length;
+  const stepNames = it => it.rowNames.filter(n => coming.has(nameKey(n)));
+  const steps = it => stepNames(it).length;
   sel.routines = sel.routines.filter(r => steps(r) > 0);
-  return { sel, have, steps };
+  return { sel, have, steps, stepNames, wait };
+}
+/** m4.27: the typed appointment as a task to add ({todo}), what it still needs ({wait}), or null when nothing is typed. */
+function typedAppointment(v, have, sel) {
+  const a = v.appt || {};
+  const name = cleanTitle(a.name || '');
+  if (!name && !a.date && !a.time && !a.repeat) return null;
+  if (!name) return { wait: 'Type what the appointment is' };
+  if (!isDateKey(a.date || '')) return { wait: `Pick a date for “${name}”` };
+  if (a.time && !isClockTime(a.time)) return { wait: 'Pick a time, or leave it empty' };
+  if (have.todos.has(nameKey(name)) || sel.todos.some(t => nameKey(t.name) === nameKey(name))) return { wait: `“${name}” is already on your board` };
+  const [every, unit] = a.repeat ? a.repeat.split(':') : [];
+  return { todo: { name, repeat: a.repeat ? { every: Number(every), unit } : null, due: { date: a.date, time: a.time || null } } };
 }
 
 const countWords = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -2029,11 +2054,11 @@ function renderPacks() {
     return;
   }
   const v = packView;
-  const { sel, have, steps } = packPlan();
+  const { sel, have, steps, stepNames } = packPlan();
   const today = todayKey();
   $('packs-title').textContent = v.pack.name;
-  $('packs-about').textContent = CLASSIC ? `${v.pack.about} Tick what you want. You can change or remove anything afterwards.`
-    : `${v.pack.about} Start with two or three; you can add more later. Change or remove anything afterwards.`;
+  // m4.27 (fresh-eyes 4): "Start with two or three…" is said once, on the list of packs, not in every pack.
+  $('packs-about').textContent = CLASSIC ? `${v.pack.about} Tick what you want. You can change or remove anything afterwards.` : v.pack.about;
   $('packs-back').hidden = false;
   const kids = [];
   if (v.pack.levels) {
@@ -2041,12 +2066,12 @@ function renderPacks() {
     level.addEventListener('change', () => { v.level = level.value; renderPacks(); });
     kids.push(h('label', { for: 'pack-level', text: 'Level (sets the starting numbers)' }), level);
   }
-  if (!CLASSIC && (v.pack.key === 'appointments' || v.pack.key === 'checkups')) kids.push(oneAppointment(v));
   // m4.26 (pack sweep P1): Birthdays and dates is "Whose birthday?": one chip per person, then its date.
+  // m4.27 (fresh-eyes 3): one Add path: the footer button adds it.
   if (!CLASSIC && v.pack.oneDate) {
     kids.push(whoseBirthday(v), h('p', { class: 'muted small', text: 'Each one goes in your Dates: it counts down on Habits and comes back every year.' }));
     body.replaceChildren(...kids);
-    $('packs-add').hidden = true;
+    refreshPackAdd();
     return;
   }
   // m4.15 (I): a pet's or child's name goes into each title ("Vet checkup for Biscuit").
@@ -2076,7 +2101,8 @@ function renderPacks() {
     // Build B (m4.13): a job kept on the other side says which, so nobody adds it twice.
     const line = where === 'habit' ? 'Already on your board as a habit' : where === 'task' ? 'Already on your board as a task' : where === 'date' ? 'Already in your Dates'
       : exists ? 'Already on your board' : blocked ? hw('Tick at least one of its rows first')
-      : itemLine(it, v.level, nSteps) + (hasSeparate(shown, have) ? hw(' · You already have these as separate rows.') : '');
+      : (it.dueDay && !CLASSIC && (v.unsure || {})[it.name] ? unsureLine(it) : itemLine(it, v.level, nSteps, it.kind === 'routine' ? stepNames(it) : null))
+        + (hasSeparate(shown, have) ? hw(' · You already have these as separate rows.') : '');
     // m4.26 (P2, Bills): a bill already there can be added again under its own name.
     const another = !CLASSIC && it.another && where === 'same';
     const item = h('div', { class: 'pack-item', 'data-item': k, 'data-have': exists ? (where === 'same' ? 'true' : where) : null },
@@ -2099,13 +2125,21 @@ function renderPacks() {
       const id = 'pack-date-' + v.pack.items.indexOf(it);
       // m4.15 (H): an expiry date is asked for as itself; an install date is in the past, so neither has a lower limit.
       const date = h('input', { type: 'date', id, 'data-date': it.name, value: v.dates[it.name] || '', min: !CLASSIC && (it.expires || it.since || it.mustDate) ? null : today });
-      // Picking a date ticks the item (a date means you want it).
-      const set = () => { v.dates[it.name] = date.value; if (date.value && !CLASSIC) v.ticked.add(k); };
+      // Picking a date ticks the item (a date means you want it); for a bill it also ends "Not sure yet".
+      const set = () => { v.dates[it.name] = date.value; if (date.value && !CLASSIC) { v.ticked.add(k); if (v.unsure) delete v.unsure[it.name]; } };
       // The Add button counts this to-do once it has a date, so the sheet is redrawn when one is picked.
-      date.addEventListener('input', set); date.addEventListener('change', () => { set(); renderPacks(); });
+      date.addEventListener('input', () => { set(); refreshPackAdd(); }); date.addEventListener('change', () => { set(); renderPacks(); });
       item.append(h('div', { class: 'pack-date', 'data-off': on ? null : 'true' }, h('label', { for: id, text: !CLASSIC && it.expires ? 'When does it expire?' : !CLASSIC && it.since ? 'When were they put in?' : !CLASSIC && it.mustDate ? 'Date (needed to add it)'
+        : !CLASSIC && it.dueDay ? it.dueDay
         : !it.needDate ? (it.suggest && !CLASSIC ? 'Next date (suggested; change it)' : 'Next date (optional)') : CLASSIC ? (v.dates[it.name] ? 'Next date' : on ? 'Next date: pick one to add this' : 'Next date')
         : `Next date, or none for “${bookName(it.name)}”` }), date));   // the same words ticked or not, so nothing moves
+      // m4.27 (fresh-eyes 1): a bill needs its due day; "Not sure yet" is a plain choice that says what it does.
+      if (it.dueDay && !CLASSIC) {
+        const uid = 'pack-unsure-' + v.pack.items.indexOf(it);
+        const unsure = h('input', { type: 'checkbox', id: uid, 'data-unsure': it.name, checked: !!(v.unsure || {})[it.name] && !v.dates[it.name], disabled: !!v.dates[it.name] });
+        unsure.addEventListener('change', () => { const u = v.unsure || (v.unsure = {}); if (unsure.checked) { u[it.name] = true; v.ticked.add(k); } else delete u[it.name]; renderPacks(); });
+        item.append(h('div', { class: 'pack-date pack-unsure', 'data-off': on ? null : 'true' }, h('label', { class: 'check-row small', for: uid }, unsure, h('span', { text: ' Not sure yet' }))));
+      }
       // m4.14 (C): a pickup day may have a time; with one, Calendar can alert.
       if (it.askTime && !CLASSIC) {
         const tid = 'pack-time-' + v.pack.items.indexOf(it);
@@ -2117,50 +2151,69 @@ function renderPacks() {
     }
     kids.push(item);
   }
-  if (kinds.has('todo')) kids.push(h('p', { class: 'muted small', text: CLASSIC ? 'With a date, a to-do waits in Coming up. Without one, it goes straight into To-dos.'
-    // m4.25 (pack sweep F05): the Birthdays pack adds Dates, not tasks.
-    : v.pack.oneDate ? 'Each one goes in your Dates: it counts down on Habits and comes back every year.'
-    : 'With a date, it goes under that date in Tasks and comes back after you mark it done. Without one, a visit is added as “Book …” under Anytime: give it its date once it’s booked.' }));
+  // m4.27 (fresh-eyes 3): Appointments' own "Something else" comes after the usual ones, added by the same button.
+  if (!CLASSIC && v.pack.key === 'appointments') kids.push(oneAppointment(v));
+  // m4.27 (fresh-eyes 5): the "Book …" note only where there are visits; each task's own line says the rest.
+  if (kinds.has('todo') && (CLASSIC || v.pack.items.some(it => it.needDate))) kids.push(h('p', { class: 'muted small', id: 'pack-visit-note', text: CLASSIC ? 'With a date, a to-do waits in Coming up. Without one, it goes straight into To-dos.'
+    : 'Without a date, a visit is added as “Book …” under Anytime: give it its date once it’s booked.' }));
   // m4.14 (G): one quiet line naming the partner pack on the other side; tapping it opens that pack.
   const partners = goesWith(v.pack, have);
   if (partners.length) kids.push(h('p', { class: 'muted small pack-goes', id: 'pack-goes' }, 'Goes well with: ',
     ...partners.flatMap((p, i) => [i ? ', ' : '', h('button', { class: 'link-btn', type: 'button', 'data-goes': p.key, text: p.name, onclick: () => choosePack(p) }), ` (${p.side === 'task' ? 'tasks' : 'habits'})`])));
   body.replaceChildren(...kids);
+  refreshPackAdd();
+}
+/** m4.27: "Not sure yet" says honestly what happens to a bill without its due day. */
+function unsureLine(it) {
+  const { every, unit } = it.repeat;
+  const gap = every === 1 ? `a ${unit.replace(/s$/, '')}` : `${every} ${unit}`;
+  return `Not sure yet: it goes under Anytime and comes back ${gap} after you mark it done. Add its ${it.dueDay.toLowerCase()} later to keep it on that day.`;
+}
+/**
+ * The footer Add button: what it would add, or the first thing it still needs. Redrawn on its own while
+ * typing (m4.27), so a name or date being typed never loses its place.
+ */
+function refreshPackAdd() {
+  const v = packView;
+  const btn = $('packs-add');
+  if (!v) return;
+  btn.hidden = false;
+  const say = (text, ok) => { btn.textContent = text; btn.disabled = !ok; };
+  if (!CLASSIC && v.pack.oneDate) { const b = birthdayPlan(v); return say(b.text, b.ok); }
+  const { sel, have, wait } = packPlan();
   const words = planWords(sel, !CLASSIC && !!v.pack.oneDate);
-  $('packs-add').hidden = false;
-  $('packs-add').disabled = !words;
-  // One thing to add is named on the button ("Add Oil change").
+  if (!CLASSIC && wait && wait.length) return say(wait[0], false);
+  // One thing to add is named on the button (m4.27: in quotes, Add “In bed on time”).
   const only = !CLASSIC && sel.rows.length + sel.todos.length + sel.routines.length === 1 ? (sel.rows[0] || sel.todos[0] || sel.routines[0]).name : null;
   // m4.25: a pack with nothing ticked for you (Seasonal, Birthdays) says what to do, not "Nothing to add".
-  $('packs-add').textContent = only ? `Add ${only}` : words ? `Add ${words}` : CLASSIC ? 'Nothing to add'
-    : !v.pack.items.some(it => !isOnBoard(it, have)) ? 'Nothing to add' : v.pack.oneDate ? 'Give one a date to add it' : 'Tick one to add it';
+  say(only ? `Add “${only}”` : words ? `Add ${words}` : CLASSIC ? 'Nothing to add'
+    : !v.pack.items.some(it => !isOnBoard(it, have)) ? 'Nothing to add' : 'Tick one to add it', !!words);
 }
 
 // ---------- "Add one appointment": a name, a date, an optional time and an explicit repeat ----------
 const APPT_REPEATS = [['', 'No repeat (just this once)'], ['6:weeks', 'Every 6 weeks'], ['3:months', 'Every 3 months'], ['6:months', 'Every 6 months'], ['1:years', 'Every year']];
 function oneAppointment(v) {
   const a = v.appt || (v.appt = { name: '', date: '', time: '', repeat: '' });
-  const keep = (el, key) => { el.addEventListener('input', () => { a[key] = el.value; }); el.addEventListener('change', () => { a[key] = el.value; }); return el; };
-  const name = keep(h('input', { type: 'text', id: 'appt-name', maxlength: String(MAX_TODO_TITLE), placeholder: 'Dentist, haircut, meeting…', value: a.name, autocomplete: 'off' }), 'name');
+  // m4.27 (fresh-eyes 3): typing updates the Add button below; the sheet itself is not redrawn, so nothing jumps.
+  const keep = (el, key) => { el.addEventListener('input', () => { a[key] = el.value; refreshPackAdd(); }); el.addEventListener('change', () => { a[key] = el.value; refreshPackAdd(); }); return el; };
+  const name = keep(h('input', { type: 'text', id: 'appt-name', maxlength: String(MAX_TODO_TITLE), placeholder: 'Physio, a meeting, a vaccine…', value: a.name, autocomplete: 'off' }), 'name');
   const date = keep(h('input', { type: 'date', id: 'appt-date', value: a.date, min: todayKey() }), 'date');
   const time = keep(h('input', { type: 'time', id: 'appt-time', value: a.time }), 'time');
   const repeat = keep(h('select', { id: 'appt-repeat' }, APPT_REPEATS.map(([val, t]) => h('option', { value: val, text: t, selected: val === a.repeat }))), 'repeat');
   return h('section', { class: 'one-appt', id: 'one-appt' },
-    h('h3', { text: 'Add one appointment' }),
-    h('label', { for: 'appt-name', text: 'What is it?' }), name,
+    h('h3', { text: 'Something else' }),
+    h('label', { for: 'appt-name', text: 'What is it? (optional)' }), name,
     h('div', { class: 'field-row' },
       h('div', {}, h('label', { for: 'appt-date', text: 'Date' }), date),
       h('div', {}, h('label', { for: 'appt-time', text: 'Time (optional)' }), time)),
     h('label', { for: 'appt-repeat', text: 'Repeat' }), repeat,
-    h('p', { class: 'muted small', id: 'appt-msg', role: 'status' }),
-    h('div', { class: 'row-actions' }, h('button', { class: 'btn', type: 'button', id: 'appt-add', text: 'Add this appointment', onclick: () => addOneAppointment(v) })),
-    h('h3', { class: 'one-appt-or', text: 'Or pick from the usual ones' }));
+    h('p', { class: 'muted small', text: 'Added with the ticked ones when you tap Add below.' }));
 }
 
 /** m4.15 (K): "Add one date": a name and a date; it comes back every year, shows a week early, and is offered to Calendar all day. */
 function oneDate(v) {
   const a = v.oneDate || (v.oneDate = { name: '', date: '' });
-  const keep = (el, key) => { el.addEventListener('input', () => { a[key] = el.value; }); el.addEventListener('change', () => { a[key] = el.value; }); return el; };
+  const keep = (el, key) => { el.addEventListener('input', () => { a[key] = el.value; refreshPackAdd(); }); el.addEventListener('change', () => { a[key] = el.value; refreshPackAdd(); }); return el; };
   const name = keep(h('input', { type: 'text', id: 'date-name', maxlength: String(MAX_TODO_TITLE), placeholder: 'Grandma’s birthday, a wedding day…', value: a.name, autocomplete: 'off' }), 'name');
   const date = keep(h('input', { type: 'date', id: 'date-date', value: a.date }), 'date');
   // m4.26: it sits under the "Other" chip of "Whose birthday?".
@@ -2168,8 +2221,7 @@ function oneDate(v) {
     h('label', { for: 'date-name', text: 'Whose birthday, or what date?' }), name,
     h('label', { for: 'date-date', text: 'Date' }), date,
     h('p', { class: 'muted small', text: `Every year. ${reminderWords(7)}` }),
-    h('p', { class: 'muted small', id: 'date-msg', role: 'status' }),
-    h('div', { class: 'row-actions' }, h('button', { class: 'btn', type: 'button', id: 'date-add', text: 'Add this date', onclick: () => addOneDate(v) })));
+    h('p', { class: 'muted small', id: 'date-msg', role: 'status' }));
 }
 
 // ---------- m4.26 (pack sweep P1, P2): "Whose birthday?", a name on Appointments, Car and Paperwork, "Add another" on Bills ----------
@@ -2213,15 +2265,40 @@ function whoseBirthday(v) {
     return h('section', { class: 'one-appt', id: 'whose-bday' }, ...kids);
   }
   const a = v.bdayForm || (v.bdayForm = { name: '', date: '' });
-  const keep = (el, k) => { el.addEventListener('input', () => { a[k] = el.value; }); el.addEventListener('change', () => { a[k] = el.value; }); return el; };
+  const keep = (el, k) => { el.addEventListener('input', () => { a[k] = el.value; refreshPackAdd(); }); el.addEventListener('change', () => { a[k] = el.value; refreshPackAdd(); }); return el; };
   if (pick.name) kids.push(h('label', { for: 'bday-name', text: 'Name (optional)' }),
     keep(h('input', { type: 'text', id: 'bday-name', maxlength: String(MAX_WHO), autocomplete: 'off', value: a.name, placeholder: 'Sam' }), 'name'));
   kids.push(h('label', { for: 'bday-date', text: pick.key === 'anniversary' ? 'Date' : 'Birthday (the year is optional)' }),
     keep(h('input', { type: 'date', id: 'bday-date', value: a.date }), 'date'),
     h('p', { class: 'muted small', id: 'bday-reminder', text: `Every year. ${reminderWords(pick.headsUp)}` }),
-    h('p', { class: 'muted small', id: 'bday-msg', role: 'status' }),
-    h('div', { class: 'row-actions' }, h('button', { class: 'btn', type: 'button', id: 'bday-add', text: 'Add this date', onclick: () => addBirthday(v, pick) })));
+    h('p', { class: 'muted small', id: 'bday-msg', role: 'status' }));
   return h('section', { class: 'one-appt', id: 'whose-bday' }, ...kids);
+}
+/**
+ * m4.27 (fresh-eyes 3): what the footer Add button says on Birthdays and dates, and what it does:
+ * {ok, text, run}. Nothing is picked for you, on purpose.
+ */
+function birthdayPlan(v) {
+  const pick = BDAY_CHIPS.find(c => c.key === v.bday);
+  if (!pick) return { ok: false, text: 'Tap whose birthday' };
+  if (pick.key === 'other') {
+    const a = v.oneDate || {};
+    const name = cleanTitle(a.name || '');
+    if (!name) return { ok: false, text: 'Type whose birthday, or what date' };
+    if (!isDateKey(a.date || '')) return { ok: false, text: `Pick a date for “${name}”` };
+    if (datesOf().some(d => nameKey(d.title) === nameKey(name))) return { ok: false, text: `“${name}” is already in your Dates` };
+    return { ok: true, text: `Add “${name}”`, run: () => addOneDate(v) };
+  }
+  const a = v.bdayForm || {};
+  const title = pick.title(cleanTitle(a.name || '')).slice(0, MAX_DATE_TITLE);
+  const msg = $('bday-msg');
+  if (msg && pick.name && msg.dataset.hint) { msg.textContent = ''; delete msg.dataset.hint; }
+  if (datesOf().some(d => [title, ...(pick.name || a.name ? [] : pick.also || [])].some(t => nameKey(d.title) === nameKey(t)))) {
+    if (msg && pick.name) { msg.textContent = 'Type a name to add another.'; msg.dataset.hint = '1'; }
+    return { ok: false, text: `“${title}” is already in your Dates` };
+  }
+  if (!isDateKey(a.date || '')) return { ok: false, text: `Pick the date for “${title}”` };
+  return { ok: true, text: `Add “${title}”`, run: () => addBirthday(v, pick) };
 }
 async function addBirthday(v, chip) {
   const a = v.bdayForm || { name: '', date: '' };
@@ -2243,16 +2320,16 @@ function anotherBill(v, it, have) {
   if (!m) return h('div', { class: 'pack-another' }, h('button', { class: 'link-btn', type: 'button', id: 'pack-another-' + i, 'data-another': it.name, text: 'Add another',
     onclick: () => { more[it.name] = { which: '', date: '' }; renderPacks(); const el = $('pack-which-' + i); if (el) el.focus(); } }));
   const which = h('input', { type: 'text', id: 'pack-which-' + i, 'data-which': it.name, maxlength: String(MAX_WHICH), autocomplete: 'off', value: m.which, placeholder: WHICH_HINT[it.name] || '' });
-  which.addEventListener('input', () => { m.which = which.value; });
+  which.addEventListener('input', () => { m.which = which.value; refreshPackAdd(); });
   which.addEventListener('change', () => { m.which = which.value; renderPacks(); });
   const date = h('input', { type: 'date', id: 'pack-another-date-' + i, 'data-another-date': it.name, value: m.date, min: todayKey() });
-  date.addEventListener('input', () => { m.date = date.value; });
+  date.addEventListener('input', () => { m.date = date.value; refreshPackAdd(); });
   date.addEventListener('change', () => { m.date = date.value; renderPacks(); });
   const title = anotherTitle(it, m.which);
   const there = title && have.todos.has(nameKey(title));
   return h('div', { class: 'pack-another' },
     h('div', { class: 'pack-date' }, h('label', { for: 'pack-which-' + i, text: 'Which one?' }), which),
-    h('div', { class: 'pack-date' }, h('label', { for: 'pack-another-date-' + i, text: 'Next date (optional)' }), date),
+    h('div', { class: 'pack-date' }, h('label', { for: 'pack-another-date-' + i, text: 'Due day' }), date),
     h('p', { class: 'muted small', 'data-another-line': it.name, text: there ? `“${title}” is already on your board.` : title ? `Adds “${title}”.` : 'Type which one, such as the card’s name.' }));
 }
 
@@ -2285,40 +2362,15 @@ async function addOneDate(v) {
   if (card) card.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
 }
 
-async function addOneAppointment(v) {
-  const a = v.appt;
-  const say = text => { $('appt-msg').textContent = text; announce(text); };
-  if (!cleanTitle(a.name)) return say('Type what the appointment is.');
-  if (!isDateKey(a.date)) return say('Pick its date.');
-  if (a.time && !isClockTime(a.time)) return say('Pick a time, or leave it empty.');
-  const [every, unit] = a.repeat ? a.repeat.split(':') : [];
-  const repeat = a.repeat ? { every: Number(every), unit } : null;
-  const row = await guarded(null, async () => {
-    const t = await store.addTodo(cleanTitle(a.name));
-    return store.setTodo(t.id, { due: { date: a.date, time: a.time || null }, repeat });
-  });
-  if (!row) return;
-  $('packs').close();
-  packView = null;
-  ui.view = 'focus'; ui.pane = 'tasks'; saveTab();
-  // With a time, the to-do is offered its Calendar file in the same step (deep demo fix 1): adding it there is what sets an alert.
-  const timed = row.due && row.due.time && zonedTime(row.due.date, row.due.time, state.zone) > now();
-  if (timed) { if (CLASSIC) ui.remindFor = row.id; else ui.calOffer = row.id; }
-  const added = `Added ${row.name} for ${dueLabel(row.due, state.zone)}.` + whereNow(row);
-  if (CLASSIC) ui.rowMsg[row.id] = { text: added + (row.due.time ? ' For an alert, tap “Add to Calendar”.' : '') };
-  else todoNote(row.id, added, 8000);
-  announce(added + (timed ? ' Calendar holds the alert: tap “Add to Calendar” to add it.' : ''));
-  await reload();
-  const card = document.querySelector(`[data-todo="${row.id}"]`);
-  if (card) card.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
-}
-
 let packSaving = false;
 async function addPackNow() {
   const v = packView;
   // One save per tap: a second tap while the first is saving does nothing (review L2).
   if (!v || packSaving) return;
-  const { sel } = packPlan();
+  // m4.27 (fresh-eyes 3): Birthdays and dates adds the picked one with this same button.
+  if (!CLASSIC && v.pack.oneDate) { const b = birthdayPlan(v); if (b.ok && b.run) await b.run(); return; }
+  const { sel, wait } = packPlan();
+  if (!CLASSIC && wait.length) { $('packs-error').textContent = wait[0] + '.'; return; }
   for (const t of sel.todos) if (t.due && !isDateKey(t.due.date)) { $('packs-error').textContent = `Pick a date for ${t.name}, or clear it.`; return; }
   if (!planWords(sel)) return;
   if (!CLASSIC && v.pack.key === 'dates') {
@@ -2337,7 +2389,10 @@ async function addPackNow() {
   // m4.14 (C): a dated bill (all-day) or a booked visit or pickup with a time is offered its Calendar file on its card.
   if (!CLASSIC) {
     // m4.26: "Credit card (Visa)" is a Credit card too.
-    const calOf = name => (v.pack.items.find(it => it.kind === 'todo' && (it.name === name || namedTitle(it, v.who || '') === name || (it.another && name.startsWith(`${it.name} (`)))) || {}).cal;
+    // m4.27: the typed "Something else" appointment is a booked visit too (a time gets the Calendar offer, as before).
+    const typedName = v.pack.key === 'appointments' && v.appt ? cleanTitle(v.appt.name || '') : '';
+    const calOf = name => (typedName && name === typedName ? 'booked'
+      : (v.pack.items.find(it => it.kind === 'todo' && (it.name === name || namedTitle(it, v.who || '') === name || (it.another && name.startsWith(`${it.name} (`)))) || {}).cal);
     ui.calOffers = res.todos.filter(r => r.due && (calOf(r.name) === 'allday' ? !r.due.time : calOf(r.name) === 'booked' && !!r.due.time)).map(r => r.id);
     const have = onBoard([...state.rows, ...res.rows, ...res.todos], state.events, state.kv.routines);
     const n = packNudge(v.pack, res.rows.map(r => r.name), have);
@@ -4390,7 +4445,7 @@ function renderBoard() {
   const collapsed = state.kv.collapsed || {};
   const groups = groupRows(state.rows);
   if (!groups.length && state.kv.setupDone && !state.rows.some(r => r.todo && !r.archived)) {
-    board.append(h('p', { class: 'muted', text: CLASSIC ? hw('No active rows. Tap “Add row” to add one.') : 'No habits yet. Tap “+ Add” to add one.' }));
+    board.append(h('p', { class: 'muted', text: CLASSIC ? hw('No active rows. Tap “Add row” to add one.') : 'No habits yet. Tap “+ Add” for a ready-made habit pack, or add one of your own.' }));
   }
   // The compact list: one line per habit, chosen with a switch at the top of All (new look only).
   const compact = !CLASSIC && settingsOf().compactAll === true;

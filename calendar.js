@@ -76,6 +76,23 @@ export function offsetAt(t, zone) {
 export const isDateKey = key => typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key) && utcDayToKey(keyToUtcDay(key)) === key;
 export const isClockTime = v => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 
+/** Days ahead a suggestion lands when its day has just passed but its season is still on. */
+export const SEASON_SOON_DAYS = 7;
+/**
+ * m4.27 (fresh-eyes 2, PM decision 2): the suggested day for a yearly job with a usual month and day
+ * ("12-01") and the last day its season is still on (`until`, same year). This year's day if it is
+ * still ahead; a day within the next week if it has passed but the season is still on (Holiday cards
+ * on Dec 5 → Dec 12, never after `until`); otherwise next year's day.
+ */
+export function seasonDate(md, until, today) {
+  const y = Number(today.slice(0, 4));
+  const day = `${y}-${md}`;
+  if (day >= today) return day;
+  const end = until && `${y}-${until}` >= day ? `${y}-${until}` : null;
+  if (end && today <= end) { const soon = addDays(today, SEASON_SOON_DAYS); return soon < end ? soon : end; }
+  return `${y + 1}-${md}`;
+}
+
 /**
  * The instant (ms) of a wall-clock date and time ("YYYY-MM-DD", "HH:MM") in zone. A time that
  * happens twice (clocks going back) means the first one; a time that never happens (clocks

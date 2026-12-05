@@ -2,7 +2,7 @@
 // Progress is never stored. It is worked out from the saved logs each time, so it follows Undo and
 // restores like every other reward, and nothing goes backwards on its own: a missed week resets nothing.
 // Goals add no gems (each step already earns its own). Finishing one gives one celebration.
-import { addDays } from './calendar.js';
+import { addDays, seasonDate } from './calendar.js';
 import { undoneIds, weekStartOf } from './model.js';
 import { weeksOnTrack } from './rewards.js';
 import { MAX_GOALS, MAX_ACTIVE_GOALS, MAX_GOAL_STEPS, MAX_GOAL_TITLE, MAX_DATE_TITLE, goalActive } from './boardkeys.js';
@@ -17,8 +17,9 @@ const RUN_RULE = { beads: 3, perBead: 1, unit: 'times', period: 'week', counting
 export const GOAL_TEMPLATES = [
   { key: '5k', title: 'Run a 5K', about: 'A gentle start: run-walk on 3 separate days a week, for 9 weeks on track. Check with your doctor if you’re new to running.', ask: null,
     steps: [{ kind: 'habit', name: 'Run-walk', rule: RUN_RULE, weeks: 9 }, { kind: 'task', name: 'Pick a 5K race' }, { kind: 'task', name: 'Sign up' }] },
-  { key: 'winter', title: 'Winter-ready house', about: 'The jobs that keep a house warm and dry. Ones already on your board are used as they are.', ask: 'aim', aimMonthDay: '11-01',
-    steps: [{ kind: 'task', name: 'Winter prep', note: 'Outside taps, hoses, heating check' }, { kind: 'task', name: 'HVAC service' }, { kind: 'task', name: 'Replace air filter' },
+  { key: 'winter', title: 'Winter-ready house', about: 'The jobs that keep a house warm and dry. Ones already on your board are used as they are.', ask: 'aim', aimMonthDay: '11-01', aimUntil: '12-31',
+    // m4.27 (fresh-eyes note): no "Winter prep" step, which is itself a bundle of these jobs; its outside taps get their own step.
+    steps: [{ kind: 'task', name: 'Cover outside taps and hoses' }, { kind: 'task', name: 'HVAC service' }, { kind: 'task', name: 'Replace air filter' },
       { kind: 'task', name: 'Test smoke and CO alarms', aka: ['Test smoke alarms'] }, { kind: 'task', name: 'Clean gutters' }, { kind: 'task', name: 'Check door and window seals' },
       { kind: 'task', name: 'Stock a winter kit', note: 'Blankets, flashlight, batteries, water' }] },
   { key: 'vacation', title: 'Plan the vacation', about: 'A countdown to the trip, a packing list and the jobs before you go.', ask: 'trip', date: { title: 'Trip', kind: 'countdown' }, list: 'packing',
@@ -31,9 +32,13 @@ export const templateByKey = key => GOAL_TEMPLATES.find(t => t.key === key) || n
 const nameKey = n => String(n || '').trim().toLowerCase();
 const namesOf = s => [s.name, ...(s.aka || [])].map(nameKey);
 
-/** The suggested "Aim for" date: the next Nov 1 (or the template's day) from today. */
+/**
+ * The suggested "Aim for" date: Nov 1 (or the template's day) while it is ahead; m4.27 (fresh-eyes 2):
+ * within the next week while its season is still on (imUntil), else next year's.
+ */
 export function suggestedAim(template, today) {
   if (!template || !template.aimMonthDay) return null;
+  if (template.aimUntil) return seasonDate(template.aimMonthDay, template.aimUntil, today);
   const y = Number(today.slice(0, 4));
   const d = `${y}-${template.aimMonthDay}`;
   return d >= today ? d : `${y + 1}-${template.aimMonthDay}`;

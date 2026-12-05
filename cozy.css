@@ -834,3 +834,8 @@ button.todo-due.link-btn { display: block; width: 100%; min-height: 44px; paddin
 #dates-holidays summary { min-height: 44px; display: flex; align-items: center; font-weight: 700; cursor: pointer; }
 .date-item.hol-pick { grid-template-columns: 40px 1fr auto; }
 .date-item.hol-pick .btn { min-height: 44px; padding: 0 16px; }
+
+/* m4.27 (fresh-eyes note): the "Travelling abroad" and "Not sure yet" tick boxes: a 26px box like the pack ticks,
+   inside a full-width row at least 44px tall (tapping anywhere on the row ticks it). */
+label.check-row[for="goal-abroad"], .pack-unsure label.check-row { display: flex; width: 100%; min-height: 44px; box-sizing: border-box; cursor: pointer; }
+#goal-abroad, .pack-unsure input[type="checkbox"] { width: 26px; height: 26px; min-width: 26px; flex: none; margin: 0 4px 0 0; box-sizing: border-box; }

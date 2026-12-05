@@ -5,10 +5,13 @@ import { MAX_LISTS, MAX_LIST_ITEMS, MAX_LIST_ITEM, MAX_LIST_NAME } from './board
 
 export const PRIVACY_LINE = 'Lists stay on this phone. Backups are plain files, so keep them private. Don’t store passwords or account numbers.';
 export const LIST_STARTERS = [
-  { key: 'groceries', name: 'Groceries', items: ['Milk', 'Eggs', 'Bread', 'Fruit'] },
-  { key: 'packing', name: 'Packing: weekend trip', items: ['Phone charger', 'Medicines', 'Toothbrush', 'Clothes for each day'] },
-  { key: 'gifts', name: 'Gift ideas', items: [] },
-  { key: 'doctor', name: 'Questions for the doctor', items: [], privacy: true },
+  // m4.27 (fresh-eyes 8, PM decision 7): fuller starters; an example line where a list would otherwise start empty.
+  // Only new lists get these: a list already made keeps its own items.
+  { key: 'groceries', name: 'Groceries', items: ['Milk', 'Eggs', 'Bread', 'Fruit', 'Vegetables', 'Rice or pasta', 'Chicken', 'Cheese', 'Coffee or tea', 'Toilet paper'] },
+  { key: 'packing', name: 'Packing: weekend trip', items: ['Phone charger', 'Medicines', 'Toothbrush and toothpaste', 'Toiletries', 'Clothes for each day', 'Underwear and socks', 'Sleepwear',
+    'Jacket', 'Glasses or contacts', 'ID and wallet', 'Snacks', 'Book or headphones'] },
+  { key: 'gifts', name: 'Gift ideas', items: ['Example: Mom: a cozy scarf'] },
+  { key: 'doctor', name: 'Questions for the doctor', items: ['Example: anything new since my last visit?'], privacy: true },
   { key: 'blank', name: 'New list', items: [] },
 ];
 
