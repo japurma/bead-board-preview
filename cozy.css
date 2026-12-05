@@ -766,3 +766,22 @@ button.todo-due.link-btn { display: block; width: 100%; min-height: 44px; paddin
 .wa-free { margin: 2px 0; }
 .wa-fit .chip-row .chip { min-height: 40px; }
 .line-planned { margin-left: 6px; font-size: .8rem; color: var(--muted); font-style: italic; }
+/* m4.21 Goals: cards with a small picture, a bar and the next step; the goal page lists its steps. */
+.goal-cards, .goal-templates { display: grid; gap: 8px; margin: 8px 0; }
+.goal-card { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px; padding: 12px 14px; min-height: 56px; font: inherit; text-align: left;
+  color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 14px; cursor: pointer; }
+.goal-icon { font-size: 1.6rem; line-height: 1; }
+.goal-text { display: grid; gap: 4px; }
+.goal-text small { color: var(--muted); }
+.goal-bar { display: block; height: 8px; border-radius: 4px; background: var(--accent-soft); overflow: hidden; margin: 4px 0; }
+.goal-fill { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.goal-steps { display: grid; gap: 4px; margin: 8px 0; }
+.goal-step { display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.goal-step[data-removed="true"] .goal-text { color: var(--muted); }
+.goal-mark { font-weight: 700; color: var(--accent); text-align: center; }
+.goal-items { display: grid; gap: 4px; margin: 8px 0; }
+.goal-add { display: grid; gap: 6px; margin: 8px 0; }
+.goal-cheer { display: flex; align-items: center; gap: 10px; margin: 4px 0 10px; padding: 12px 14px; background: var(--card); border: 1px solid var(--accent); border-radius: 14px; }
+.goal-cheer p { margin: 0; flex: 1; font-weight: 600; }
+.goals-line { margin-top: 16px; }
+.wa-goal { color: var(--muted); }

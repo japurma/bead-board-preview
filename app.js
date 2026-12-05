@@ -35,6 +35,8 @@ import {
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
 import { LIST_STARTERS, PRIVACY_LINE, newList, addItem, tickItem, editItem, removeItem, startOver, clearTicked, moveItem, openItems, tickedItems, leftCount, listsByUse, listText, canAddList, listFor, MAX_LISTS, MAX_LIST_ITEM, MAX_LIST_NAME } from './lists.js';
 import { weekDays, weekBlocks, fitChips, addMark, removeMark, plannedToday } from './weekahead.js';
+import { GOAL_TEMPLATES, templateByKey, suggestedAim, goalPlan, cantStart, goalProgress, barWords, weeksWords, goalTags, addStep, removeStep } from './goals.js';
+import { goalActive, MAX_ACTIVE_GOALS, MAX_GOAL_TITLE, MAX_GOAL_STEPS } from './boardkeys.js';
 // Money plan item 3: picture-sets.js keeps the pictures as data sets for later; the app reads pictures.js directly for now.
 // Importing picture-sets.js and plus.js here made the e2e-look "big first" check fail about half the time (m4.18, 2026-12-04).
 const pictureByKey = k => PICTURES.find(p => p.key === k) || null;
@@ -42,7 +44,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.20-2026-12-04.1';
+export const APP_VERSION = 'm4.21-2026-12-04.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -155,6 +157,8 @@ async function reload() {
   else if (!CLASSIC && loud() && !ui.momentShown && Array.isArray(state.kv.momentsDue) && state.kv.momentsDue.length) await milestone([]);
   // Deep demo fix 6: a break with a return date ends by itself on that day.
   await breakDue();
+  // m4.21: a goal just reached gets its one celebration.
+  await goalCheer();
 }
 
 const settingsOf = () => state.kv.settings || {};
@@ -2497,6 +2501,247 @@ function dateToCalendar(d) {
   announce(text);
 }
 
+// m4.21 Goals: a few tasks and habits with one bar, at the top of Progress. Progress is worked out
+// from the logs every time (it follows Undo); goals add no gems; finishing one gives one celebration.
+const goalsOf = () => (Array.isArray(state.kv.goals) ? state.kv.goals : []);
+const goalCtx = () => ({ rows: state.rows, events: state.events, today: todayKey(), zone: state.zone });
+const GOAL_ICONS = { '5k': '🏃', winter: '🏠', vacation: '🧳', own: '⭐' };
+const goalIcon = g => GOAL_ICONS[g.template] || '⭐';
+const goalBoard = () => ({ tasks: openTasks().map(r => ({ id: r.id, name: r.name })), habits: state.rows.filter(r => !r.archived && !r.todo).map(r => ({ id: r.id, name: r.name })) });
+let goalView = null;   // {mode: 'pick'} | {mode: 'setup', key, answers, off: Set} | {mode: 'goal', id, adding}
+
+/** The Goals part of Progress: up to 3 active goal cards, a reached list, or one quiet line with no goals. */
+function goalsBlock() {
+  if (CLASSIC) return null;
+  const goals = goalsOf();
+  if (!goals.length) return null;
+  const ctx = goalCtx();
+  const active = goals.filter(goalActive);
+  const away = goals.filter(g => !goalActive(g));
+  const card = g => {
+    const p = goalProgress(g, ctx);
+    return h('button', { class: 'goal-card', type: 'button', 'data-goal-id': g.id, 'data-reached': String(p.reached), onclick: () => openGoals({ mode: 'goal', id: g.id }) },
+      h('span', { class: 'goal-icon', 'aria-hidden': 'true', text: goalIcon(g) }),
+      h('span', { class: 'goal-text' }, h('strong', { text: g.title }),
+        h('span', { class: 'goal-bar', role: 'img', 'aria-label': barWords(p) }, h('span', { class: 'goal-fill', style: `width:${p.total ? Math.round(100 * p.done / p.total) : p.reached ? 100 : 0}%` })),
+        h('small', { class: 'goal-words', text: p.reached ? 'Goal reached ✓' : `${barWords(p)}${p.next ? ` · Next: ${p.next.name}` : ''}` })));
+  };
+  return h('section', { class: 'reward-block goals-block', id: 'goals-block' },
+    h('h3', { text: 'Goals' }),
+    active.length ? h('div', { class: 'goal-cards', id: 'goal-cards' }, active.map(card)) : null,
+    active.length < MAX_ACTIVE_GOALS ? h('button', { class: 'link-btn', type: 'button', id: 'goal-start', text: '+ Start a goal', onclick: () => openGoals({ mode: 'pick' }) }) : null,
+    away.length ? h('details', { id: 'goals-away' }, h('summary', { text: `Reached and put away (${away.length})` }),
+      h('div', { class: 'goal-cards' }, away.map(g => h('button', { class: 'link-btn', type: 'button', 'data-goal-id': g.id, text: `${goalIcon(g)} ${g.title}`, onclick: () => openGoals({ mode: 'goal', id: g.id }) })))) : null);
+}
+/** Before any goal: one quiet line at the bottom of Progress. */
+const goalsLine = () => (CLASSIC || goalsOf().length ? null : h('p', { class: 'muted small goals-line', id: 'goals-line' }, 'Working toward something? ',
+  h('button', { class: 'link-btn', type: 'button', id: 'goal-start', text: 'Start a goal', onclick: () => openGoals({ mode: 'pick' }) })));
+
+function openGoals(view) {
+  goalView = view;
+  $('goals-error').textContent = '';
+  renderGoals();
+  if (!$('goals').open) $('goals').showModal();
+}
+function renderGoals() {
+  const v = goalView;
+  if (!v) return;
+  const body = $('goals-body');
+  const today = todayKey();
+  $('goals-save').hidden = v.mode !== 'setup';
+  $('goals-back').hidden = v.mode !== 'setup';
+  if (v.mode === 'pick') {
+    $('goals-title').textContent = 'Start a goal';
+    body.replaceChildren(
+      h('div', { class: 'goal-templates', id: 'goal-templates' }, GOAL_TEMPLATES.map(t => h('button', { class: 'goal-card', type: 'button', 'data-goal-template': t.key,
+        onclick: () => { goalView = { mode: 'setup', key: t.key, answers: { aim: suggestedAim(t, today), abroad: false, trip: '', name: '' }, off: new Set() }; renderGoals(); } },
+        h('span', { class: 'goal-icon', 'aria-hidden': 'true', text: GOAL_ICONS[t.key] }), h('span', { class: 'goal-text' }, h('strong', { text: t.title }), h('small', { text: t.about }))))),
+      h('p', { class: 'muted small', text: `Up to ${MAX_ACTIVE_GOALS} goals at a time. Goals add no gems: each step already earns its own.` }));
+    return;
+  }
+  if (v.mode === 'setup') {
+    const t = templateByKey(v.key);
+    $('goals-title').textContent = t.title;
+    $('goals-save').textContent = 'Start';
+    const a = v.answers;
+    const q = [];
+    if (t.ask === 'trip') {
+      const trip = h('input', { type: 'date', id: 'goal-trip', value: a.trip, min: today });
+      const set = () => { a.trip = trip.value; renderGoals(); };
+      trip.addEventListener('change', set);
+      const abroad = h('input', { type: 'checkbox', id: 'goal-abroad', checked: !!a.abroad });
+      abroad.addEventListener('change', () => { a.abroad = abroad.checked; renderGoals(); });
+      q.push(h('label', { for: 'goal-trip', text: 'When is the trip?' }), trip, h('label', { class: 'check-row small', for: 'goal-abroad' }, abroad, h('span', { text: ' Travelling abroad (adds “Check passports and IDs”, 3 months before)' })));
+    } else if (t.ask === 'aim') {
+      const aim = h('input', { type: 'date', id: 'goal-aim-new', value: a.aim || '', min: today });
+      aim.addEventListener('change', () => { a.aim = aim.value || null; });
+      q.push(h('label', { for: 'goal-aim-new', text: 'Aim for (optional)' }), aim);
+    } else if (t.ask === 'name') {
+      const name = h('input', { type: 'text', id: 'goal-name', maxlength: String(MAX_GOAL_TITLE), autocomplete: 'off', value: a.name, placeholder: 'Learn to bake bread' });
+      name.addEventListener('input', () => { a.name = name.value; });
+      q.push(h('label', { for: 'goal-name', text: 'What is it?' }), name);
+    }
+    const plan = goalPlan(t, a, goalBoard(), today);
+    const item = it => {
+      const box = h('input', { type: 'checkbox', 'data-goal-item': it.key, checked: !v.off.has(it.key) });
+      box.addEventListener('change', () => { if (box.checked) v.off.delete(it.key); else v.off.add(it.key); });
+      return h('label', { class: 'check-row goal-item' }, box,
+        h('span', { text: ` ${it.name}` }), h('small', { class: 'muted', text: it.existing ? ' · already on your board' : it.kind === 'habit' ? ` · habit, ${it.weeks} weeks on track` : it.due ? ` · ${farLabel(it.due, today, state.zone)}` : ' · task' }));
+    };
+    body.replaceChildren(
+      h('p', { class: 'muted small', text: t.about }), ...q,
+      plan.items.length ? h('div', { class: 'goal-items', id: 'goal-items' }, h('p', { class: 'small', text: 'Steps:' }), plan.items.map(item)) : h('p', { class: 'muted small', text: 'You add its steps next: your own tasks and habits, or new tasks.' }),
+      plan.date ? h('p', { class: 'muted small', text: `Adds a countdown: ${plan.date.title}, ${farLabel(plan.date.date, today, state.zone)}.` }) : '',
+      plan.list ? h('p', { class: 'muted small', text: 'Adds a Packing list (in Tasks, Lists).' }) : '');
+    return;
+  }
+  // The goal page.
+  const g = goalsOf().find(x => x.id === v.id);
+  if (!g) { $('goals').close(); return; }
+  const p = goalProgress(g, goalCtx());
+  $('goals-title').textContent = `${goalIcon(g)} ${g.title}`;
+  const stepEl = s => h('div', { class: 'goal-step', 'data-step-id': s.id, 'data-step-kind': s.kind, 'data-done': String(s.done), 'data-removed': String(s.removed) },
+    h('span', { class: 'goal-mark', 'aria-hidden': 'true', text: s.removed ? '–' : s.done ? '✓' : '○' }),
+    h('span', { class: 'goal-text' }, h('span', { text: s.name || 'A step' }),
+      h('small', { class: 'muted', text: s.removed ? 'removed' : s.kind === 'habit' ? weeksWords(s) : s.done ? 'Done' : (() => { const r = rowById(s.rowId); return r && r.due ? farLabel(r.due.date, today, state.zone) : 'Task'; })() })),
+    h('button', { class: 'link-btn', type: 'button', 'data-action': 'step-off', 'aria-label': `Take ${s.name || 'this step'} off the goal`, text: '✕', onclick: () => goalStepOff(g, s) }));
+  const dt = g.dateId ? datesOf().find(d => d.id === g.dateId) : null;
+  const ls = g.listId ? listsOf().find(l => l.id === g.listId) : null;
+  const aim = h('input', { type: 'date', id: 'goal-aim', value: g.aim || '' });
+  aim.addEventListener('change', () => saveGoal({ ...g, aim: aim.value || null }));
+  body.replaceChildren(
+    h('p', { class: 'goal-words', id: 'goal-bar-words', text: barWords(p) }),
+    h('span', { class: 'goal-bar', 'aria-hidden': 'true' }, h('span', { class: 'goal-fill', style: `width:${p.total ? Math.round(100 * p.done / p.total) : p.reached ? 100 : 0}%` })),
+    h('div', { class: 'goal-steps', id: 'goal-steps' }, p.steps.map(stepEl)),
+    v.adding ? goalAddForm(g) : h('button', { class: 'link-btn', type: 'button', id: 'goal-add', text: '+ Add a step', onclick: () => { v.adding = true; renderGoals(); } }),
+    dt || ls ? h('div', { class: 'row-actions' },
+      dt ? h('button', { class: 'btn btn-light', type: 'button', id: 'goal-date', text: `${dt.title}: ${farLabel(dateNext(dt, today), today, state.zone)}`, onclick: () => { $('goals').close(); openDateForm(dt.id); } }) : null,
+      ls ? h('button', { class: 'btn btn-light', type: 'button', id: 'goal-list', text: `Open ${ls.name}`, onclick: () => { $('goals').close(); openListById(ls.id); } }) : null) : '',
+    h('label', { for: 'goal-aim', text: 'Aim for (optional)' }), aim,
+    h('div', { class: 'row-actions' },
+      goalActive(g) && p.reached ? h('button', { class: 'btn', type: 'button', id: 'goal-away', text: 'Put it away', onclick: () => saveGoal({ ...g, archived: true }, true) }) : null,
+      goalActive(g) && !p.reached ? h('button', { class: 'btn btn-light', type: 'button', id: 'goal-finish', text: 'Finish now', onclick: () => { if (confirm(`Finish ${g.title} now? Its tasks and habits stay on your board.`)) saveGoal({ ...g, finishedAt: now() }, true); } }) : null,
+      h('button', { class: 'btn btn-light', type: 'button', id: 'goal-remove', text: 'Remove goal', onclick: () => { if (confirm(`Remove ${g.title}? Its tasks and habits stay on your board.`)) removeGoal(g); } })),
+    h('p', { class: 'muted small', text: 'A missed week never resets a goal. Goals add no gems: each step already earns its own.' }));
+}
+/** + Add a step: one of her tasks or habits, or a new task by name. */
+function goalAddForm(g) {
+  const inGoal = new Set((g.steps || []).map(s => `${s.kind}:${s.id}`));
+  const b = goalBoard();
+  const pick = h('select', { id: 'goal-add-pick' }, h('option', { value: '', text: 'Pick a task or habit…' }),
+    b.tasks.length ? h('optgroup', { label: 'Tasks' }, b.tasks.filter(t => !inGoal.has(`task:${t.id}`)).map(t => h('option', { value: `task:${t.id}`, text: t.name }))) : null,
+    b.habits.length ? h('optgroup', { label: 'Habits' }, b.habits.filter(x => !inGoal.has(`habit:${x.id}`)).map(x => h('option', { value: `habit:${x.id}`, text: x.name }))) : null);
+  const weeks = h('input', { type: 'number', id: 'goal-add-weeks', min: '1', max: '52', step: '1', value: '4', inputmode: 'numeric' });
+  const fresh = h('input', { type: 'text', id: 'goal-add-new', maxlength: String(MAX_TODO_TITLE), autocomplete: 'off', placeholder: 'Or type a new task' });
+  return h('div', { class: 'goal-add', id: 'goal-add-box' },
+    h('label', { for: 'goal-add-pick', text: 'Add a step' }), pick,
+    h('label', { for: 'goal-add-weeks', class: 'small', text: 'For a habit: weeks on track' }), weeks,
+    fresh,
+    h('div', { class: 'row-actions' },
+      h('button', { class: 'btn', type: 'button', id: 'goal-add-save', text: 'Add', onclick: () => goalAddStep(g, pick.value, Number(weeks.value), fresh.value) }),
+      h('button', { class: 'btn btn-light', type: 'button', id: 'goal-add-cancel', text: 'Cancel', onclick: () => { goalView.adding = false; renderGoals(); } })));
+}
+async function goalAddStep(g, picked, weeks, freshName) {
+  const err = t => { $('goals-error').textContent = t; announce(t); };
+  let step = null;
+  const name = cleanTitle(freshName || '');
+  if (name) {
+    if (name.length > MAX_TODO_TITLE) return err(`Keep the name to ${MAX_TODO_TITLE} characters.`);
+    const t = await guarded(null, () => store.addTodo(name));
+    if (!t) return;
+    step = { kind: 'task', id: t.id };
+  } else if (picked) {
+    const [kind, id] = [picked.slice(0, picked.indexOf(':')), picked.slice(picked.indexOf(':') + 1)];
+    if (kind === 'habit' && !(Number.isInteger(weeks) && weeks >= 1 && weeks <= 52)) return err('Pick 1 to 52 weeks.');
+    step = { kind, id, weeks };
+  } else return err('Pick a task or habit, or type a new task.');
+  const next = addStep(goalsOf().find(x => x.id === g.id) || g, step);
+  if (!next) return err(`That step is already there, or the goal holds ${MAX_GOAL_STEPS} steps.`);
+  goalView.adding = false;
+  await saveGoal(next);
+}
+async function goalStepOff(g, s) {
+  await saveGoal(removeStep(g, s.kind, s.id));
+}
+async function saveGoal(goal, close = false) {
+  const list = goalsOf().map(x => (x.id === goal.id ? goal : x));
+  try { await store.saveBoardKey('goals', list); }
+  catch (e) { $('goals-error').textContent = store.closed ? 'A newer version is ready. Reloading…' : e.code === 'invalid' ? e.message : 'Not saved. Try again.'; return; }
+  await reload();
+  if (close) { $('goals').close(); goalView = null; announce(goal.archived ? `${goal.title} put away.` : `${goal.title} finished.`); return; }
+  renderGoals();
+}
+async function removeGoal(g) {
+  try { await store.saveBoardKey('goals', goalsOf().filter(x => x.id !== g.id)); } catch { $('goals-error').textContent = 'Not saved. Try again.'; return; }
+  $('goals').close(); goalView = null;
+  await reload();
+  ui.notice = `Removed the goal ${g.title}. Its tasks and habits are still on your board.`;
+  announce(ui.notice);
+  render();
+}
+async function startGoal() {
+  const v = goalView;
+  if (!v || v.mode !== 'setup') return;
+  const t = templateByKey(v.key);
+  const today = todayKey();
+  const err = x => { $('goals-error').textContent = x; announce(x); };
+  if (t.ask === 'trip' && !isDateKey(v.answers.trip)) return err('Pick the trip date.');
+  if (t.ask === 'trip' && v.answers.trip < today) return err('Pick a date from today on.');
+  const plan = goalPlan(t, v.answers, goalBoard(), today);
+  plan.items = plan.items.filter(i => !v.off.has(i.key));
+  const bad = cantStart(goalsOf(), plan, today);
+  if (bad) return err(bad);
+  const rows = plan.items.filter(i => !i.existing && i.kind === 'habit').map(i => ({ name: i.name, category: 'Habits', rule: i.rule }));
+  const todos = plan.items.filter(i => !i.existing && i.kind === 'task').map(i => ({ name: i.name, due: i.due ? { date: i.due, time: null } : null, ...(i.note ? { note: i.note } : {}) }));
+  const made = await guarded(null, async () => {
+    const r = rows.length || todos.length ? await store.addPack({ rows, todos }) : { rows: [], todos: [] };
+    let dateId = null, listId = null;
+    if (plan.date) {
+      const d = { id: newId(), createdAt: now(), title: plan.date.title, kind: plan.date.kind, date: plan.date.date, repeat: 'once', headsUp: 7, pinned: false };
+      await store.saveBoardKey('dates', [...datesOf(), d]);
+      dateId = d.id;
+    }
+    if (plan.list && canAddList(listsOf())) {
+      const l = { ...newList(plan.list, newId, now(), 'Packing'), link: dateId ? { kind: 'date', id: dateId } : null };
+      await store.saveBoardKey('lists', [...listsOf(), l]);
+      listId = l.id;
+    }
+    return { r, dateId, listId };
+  });
+  if (!made) return;
+  await reload();
+  // Each step is the item already on the board, or the one just added (found by name if the store kept an older one).
+  const key = n => String(n).trim().toLowerCase();
+  const find = i => i.existing || (i.kind === 'habit' ? made.r.rows : made.r.todos).find(x => key(x.name) === key(i.name))?.id
+    || (i.kind === 'habit' ? state.rows.filter(x => !x.archived && !x.todo) : openTasks()).find(x => key(x.name) === key(i.name))?.id || null;
+  const steps = plan.items.map(i => ({ kind: i.kind, id: find(i), ...(i.kind === 'habit' ? { weeks: i.weeks } : {}) })).filter(s => s.id);
+  const goal = { id: newId(), title: plan.title, template: plan.template, start: today, aim: plan.aim, steps, listId: made.listId, dateId: made.dateId };
+  try { await store.saveBoardKey('goals', [...goalsOf(), goal]); }
+  catch (e) { return err(e.code === 'invalid' ? e.message : 'Not saved. Try again.'); }
+  await reload();
+  announce(`Started ${goal.title}: ${steps.length} ${steps.length === 1 ? 'step' : 'steps'}.`);
+  openGoals({ mode: 'goal', id: goal.id, adding: !steps.length });
+}
+/**
+ * One celebration when a goal is reached, said once (kept in the settings). It waits while a checklist
+ * is part-way done, so it never cuts into one.
+ */
+async function goalCheer() {
+  if (CLASSIC) return;
+  const s = settingsOf();
+  const cheered = s.goalsCheered || {};
+  const ctx = goalCtx();
+  const fresh = goalsOf().filter(g => goalActive(g) && !cheered[g.id] && goalProgress(g, ctx).reached);
+  if (!fresh.length) return;
+  if (states.some(st => st.items && st.total > 0 && !st.reached && st.status !== 'paused')) return;
+  const g = fresh[0];
+  try { await store.setKv('settings', { ...(state.kv.settings || {}), goalsCheered: { ...cheered, [g.id]: todayKey() } }); state.kv.settings = { ...(state.kv.settings || {}), goalsCheered: { ...cheered, [g.id]: todayKey() } }; } catch { return; }
+  ui.goalCheer = { id: g.id, title: g.title, icon: goalIcon(g) };
+  ui.notice = `Goal reached: ${g.title}! Every step is done.`;
+  announce(ui.notice);
+  render();
+}
+
 // m4.20 Week ahead: the next 7 days on one page. Pencil marks ("Walking (planned)") earn nothing and a
 // past day's marks go away by themselves. Opened from the Tasks header or the Plan the week habit.
 let weekView = null;   // {offset: 0|7, pick: null | {kind: 'mark', habitId} | {kind: 'task', id}, fromRow}
@@ -2518,14 +2763,17 @@ function renderWeek() {
   const tasks = openTasks();
   const blocks = weekBlocks({ days, tasks, dates: datesOf(), marks: marksOf(), habitName });
   const chips = fitChips(states);
+  // m4.21: a step of a goal shows the goal's name as a small tag.
+  const tags = CLASSIC ? new Map() : goalTags(goalsOf(), state.rows, state.events);
+  const tagOf = id => (tags.get(id) ? h('small', { class: 'wa-goal', 'data-goal-tag': tags.get(id)[0], text: ` · ${tags.get(id).join(', ')}` }) : null);
   const undated = tasks.filter(t => !t.due);
   const picking = v.pick;
   const pickName = picking ? (picking.kind === 'mark' ? habitName(picking.habitId) : (rowById(picking.id) || {}).name) : '';
   const itemEl = (it, day) => it.kind === 'date'
     ? h('p', { class: 'wa-item wa-date', 'data-week-date': it.id, text: `★ ${it.title}` })
     : it.kind === 'task'
-      ? h('button', { class: 'link-btn wa-item wa-task', type: 'button', 'data-week-task': it.id, text: `${it.time ? clockLabel(it.time) + ' · ' : ''}${it.title}`, onclick: () => weekOpenTask(it.id) })
-      : h('button', { class: 'link-btn wa-item wa-mark', type: 'button', 'data-week-mark': it.id, 'aria-label': `Remove the pencil mark: ${it.title}`, text: `${it.title} (planned) ✕`, onclick: () => weekMark(it.id, day, true) });
+      ? h('button', { class: 'link-btn wa-item wa-task', type: 'button', 'data-week-task': it.id, onclick: () => weekOpenTask(it.id) }, `${it.time ? clockLabel(it.time) + ' · ' : ''}${it.title}`, tagOf(it.id))
+      : h('button', { class: 'link-btn wa-item wa-mark', type: 'button', 'data-week-mark': it.id, 'aria-label': `Remove the pencil mark: ${it.title}`, onclick: () => weekMark(it.id, day, true) }, `${it.title} (planned) ✕`, tagOf(it.id));
   const dayEl = b => h('section', { class: 'wa-day' + (b.day === today ? ' is-today' : ''), 'data-day': b.day },
     h('button', { class: 'wa-day-head', type: 'button', 'data-action': 'wa-day', disabled: !picking, 'aria-label': picking ? `Put ${pickName} on ${dateLabel(b.day, state.zone)}` : dateLabel(b.day, state.zone),
       onclick: () => weekPlace(b.day) },
@@ -3511,6 +3759,15 @@ function renderRewards() {
   const today = localDate(now(), state.zone);
   const weeks = (fun('weeks') || fun('badges') || fun('recap')) ? weeksNow(today) : null;
   const full = computeRewards(state, today, state.zone, weeks);
+  // m4.21: Goals sit at the top of Progress; before any goal, one quiet line at the bottom.
+  const gb = goalsBlock();
+  if (gb) box.append(gb);
+  if (!CLASSIC && ui.goalCheer) {
+    const c = ui.goalCheer;
+    box.prepend(h('div', { class: 'goal-cheer', id: 'goal-cheer', role: 'status', 'data-goal-id': c.id },
+      h('span', { class: 'goal-icon', 'aria-hidden': 'true', text: c.icon }), h('p', { text: `Goal reached: ${c.title}! Every step is done.` }),
+      h('button', { class: 'link-btn', type: 'button', 'data-action': 'goal-cheer-close', 'aria-label': 'Close', text: '✕', onclick: () => { ui.goalCheer = null; render(); } })));
+  }
   if (fun('recap')) {
     box.append(h('div', { class: 'reward-block', id: 'recap-block' },
       // Codex demo 3 (m4.11): the label follows the week chosen below.
@@ -3554,14 +3811,29 @@ function renderRewards() {
       h('div', { class: 'badges' }, full.badges.map(b => h('div', { class: 'badge ' + (b.earned ? 'earned' : 'locked'), 'data-badge': b.key, 'data-earned': String(b.earned) },
         isTide() ? tideArt(`badge-${b.earned ? b.key : 'locked'}.webp`, `art/badge-${b.earned ? b.key : 'locked'}.webp`, { class: 'badge-art', alt: '', width: '128', height: '128' })
           : isCozy() ? (b.earned && DRAWN_BADGES[b.key] ? drawnBadge(b.key) : h('img', { class: 'badge-art', src: `art/badge-${b.earned ? b.key : 'locked'}.webp`, alt: '', width: '128', height: '128' })) : null,
-        h('strong', { text: (b.earned ? '★ ' : '☆ ') + b.name }), h('small', { text: b.desc }))))));
+        h('strong', { text: (b.earned ? '★ ' : '☆ ') + b.name }), h('small', { text: b.desc }))),
+        // m4.21: one "Goal reached" entry once any goal is reached (it gives no gems).
+        ...(goalBadge() ? [goalBadge()] : []))));
   }
+  const gl = goalsLine();
+  if (gl) box.append(gl);
+}
+/** The "Goal reached" badge: shown once a goal has been reached (all steps, or Finish now). */
+function goalBadge() {
+  if (CLASSIC || !goalsOf().length) return null;
+  const ctx = goalCtx();
+  const n = goalsOf().filter(g => g.finishedAt || (settingsOf().goalsCheered || {})[g.id] || goalProgress(g, ctx).reached).length;
+  return h('div', { class: 'badge ' + (n ? 'earned' : 'locked'), 'data-badge': 'goal-reached', 'data-earned': String(!!n) },
+    n ? drawnBadge('goal-reached') : null,
+    h('strong', { text: (n ? '★ ' : '☆ ') + 'Goal reached' }), h('small', { text: n > 1 ? `${n} goals reached` : 'Reach a goal you set' }));
 }
 
 // Badges without painted art yet are drawn in code, in the same round medallion style.
 const DRAWN_BADGES = {
   // An arrow climbing three steps to a flag.
   'target-1': '<path d="M38 86h16V72h16V58h16v28z" fill="#fff3c4"/><path d="M86 58V36" stroke="#fff3c4" stroke-width="4" stroke-linecap="round"/><path d="M86 36l16 6-16 7z" fill="#ff8fb4"/>',
+  // m4.21: a flag on a small hill.
+  'goal-reached': '<path d="M26 92c12-22 28-30 38-30s26 8 38 30z" fill="#fff3c4"/><path d="M64 62V30" stroke="#fff3c4" stroke-width="4" stroke-linecap="round"/><path d="M64 30l20 8-20 9z" fill="#ff8fb4"/>',
 };
 function drawnBadge(key) {
   const box = h('span', { class: 'badge-art badge-drawn', 'data-drawn': key, 'aria-hidden': 'true' });
@@ -5540,6 +5812,10 @@ async function main() {
   $('dates-back').addEventListener('click', () => openDates({ mode: 'list' }));
   $('wa-done').addEventListener('click', () => $('wa').close());
   $('wa').addEventListener('close', () => { weekView = null; });
+  $('goals-close').addEventListener('click', () => $('goals').close());
+  $('goals-back').addEventListener('click', () => openGoals({ mode: 'pick' }));
+  $('goals-save').addEventListener('click', () => startGoal());
+  $('goals').addEventListener('close', () => { goalView = null; });
   $('dates-save').addEventListener('click', saveDate);
   $('dates').addEventListener('close', () => { dateView = null; ui.dateUndo = null; });
   $('coming-toggle').addEventListener('click', () => toggleCategory(COMING_LABEL));
