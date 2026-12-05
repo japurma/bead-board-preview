@@ -44,7 +44,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.21-2026-12-04.1';
+export const APP_VERSION = 'm4.22-2026-12-04.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -150,6 +150,7 @@ async function reload() {
   pruneAlerts();
   prepareHello();
   render();
+  preloadMoments();
   // The first lantern comes when a week ends, not with a log, so it is shown at the next look.
   const lantern = rewards && rewards.badges.find(b => b.key === 'week-1');
   if (lantern && lantern.earned && rewards.metrics.weeksOnTrack === 1 && !(state.kv.moments || {})['week-1']) await milestone(['week-1']);
@@ -3952,6 +3953,33 @@ async function saveNotesDue(list) {
   try { await store.setKv('notesDue', list); state.kv.notesDue = list; } catch { /* the note is not needed */ }
 }
 
+/**
+ * m4.22 (first-tap review, 2026-12-04): the two first-visit moment pictures are loaded ahead, once the board
+ * has a row, so the first bead and the first goal never show an empty card. Kept in memory so they stay cached.
+ */
+const MOMENT_DECODE_MS = 150;
+const preloaded = [];
+function preloadMoments() {
+  if (CLASSIC || !state.rows.length) return;
+  const seen = state.kv.moments || {};
+  for (const key of ['first-log', 'goal-1']) {
+    if (seen[key]) continue;
+    const src = isTide() ? TIDE_ART + momentFile(key) : `art/badge-${key}.webp`;
+    if (preloaded.some(i => i.dataset.src === src)) continue;
+    const img = new Image();
+    img.dataset.src = src;
+    img.src = src;
+    preloaded.push(img);
+  }
+}
+/** Waits up to MOMENT_DECODE_MS for the picture to be ready to draw; a missing picture falls back as before. */
+async function artReady(img) {
+  if (!img || (img.complete && img.naturalWidth > 0) || typeof img.decode !== 'function') return;
+  let timer;
+  try { await Promise.race([img.decode(), new Promise(r => { timer = setTimeout(r, MOMENT_DECODE_MS); })]); } catch { /* artFallback handles a broken picture */ }
+  finally { clearTimeout(timer); }
+}
+
 async function milestone(keys) {
   const seen = state.kv.moments || {};
   const due = Array.isArray(state.kv.momentsDue) ? state.kv.momentsDue.filter(k => MOMENTS[k] && !seen[k] && !NOW_ONLY.includes(k)) : [];
@@ -3977,6 +4005,8 @@ async function milestone(keys) {
   // Tidepool: the painted picture, with the drawn one as its fallback (see artFallback).
   if (isTide()) { $('moment-art').dataset.fallback = celebrationArt(key); $('moment-art').src = TIDE_ART + momentFile(key); }
   else { delete $('moment-art').dataset.fallback; $('moment-art').src = `art/badge-${key}.webp`; }
+  // m4.22 (first-tap review): the card never opens with an empty picture. Wait for it briefly (it is preloaded).
+  await artReady($('moment-art'));
   $('moment-text').textContent = MOMENTS[key];
   $('moment').dataset.moment = key;
   $('moment').hidden = false;
