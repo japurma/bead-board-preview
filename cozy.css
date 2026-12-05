@@ -821,3 +821,16 @@ button.todo-due.link-btn { display: block; width: 100%; min-height: 44px; paddin
 .date-item .date-pic { width: 40px; height: 40px; }
 .wa-date .wa-pic { width: 28px; height: 28px; vertical-align: middle; margin: -4px 6px -4px 0; }
 .wa-goal { color: var(--muted); }
+/* m4.26 (pack sweep P1, P2): "Whose birthday?" chips; "Add another" under a bill already on the board. */
+#bday-chips .chip::after { content: none; }
+#bday-chips .chip[data-have="true"] { color: var(--muted); }
+#bday-chips .chip[data-have="true"][aria-pressed="true"] { color: var(--accent-ink); }
+#whose-bday input[type="date"] { width: 100%; box-sizing: border-box; }
+.pack-another { margin: 0 0 8px 36px; }
+.pack-another .pack-date { margin-left: 0; }
+.pack-another .link-btn { min-height: 44px; }
+/* m4.26 (F17): the Holidays list inside Dates: picture, name and date, then Add (or "In your Dates"). */
+#dates-holidays { margin: 10px 0; }
+#dates-holidays summary { min-height: 44px; display: flex; align-items: center; font-weight: 700; cursor: pointer; }
+.date-item.hol-pick { grid-template-columns: 40px 1fr auto; }
+.date-item.hol-pick .btn { min-height: 44px; padding: 0 16px; }

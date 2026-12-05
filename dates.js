@@ -111,14 +111,17 @@ export const DATE_CHIPS = [
 // ---------- Holiday suggestions (m4.18) ----------
 // Built into the app: nothing is looked up online. US holidays to start with, so the switch starts on
 // only when the board's time zone is in the US.
+// m4.26 (pack sweep F17, John 12-05): only the holidays marked `ask` show a card unasked. The others
+// (Valentine's, Mother's and Father's Day, Christmas) wait in the "Holidays" list inside Dates: a
+// Mother's or Father's Day prompt can hurt after a loss, and not everyone keeps Christmas.
 export const HOLIDAYS = [
-  { key: 'newyear', title: 'New Year’s Day', date: '01-01', headsUp: 0 },
+  { key: 'newyear', title: 'New Year’s Day', date: '01-01', headsUp: 0, ask: true },
   { key: 'valentines', title: 'Valentine’s Day', date: '02-14', headsUp: 7 },
   { key: 'mothers', title: 'Mother’s Day', rule: { month: 5, nth: 2, weekday: 0 }, headsUp: 7 },
   { key: 'fathers', title: 'Father’s Day', rule: { month: 6, nth: 3, weekday: 0 }, headsUp: 7 },
-  { key: 'july4', title: 'July 4', date: '07-04', headsUp: 0 },
-  { key: 'halloween', title: 'Halloween', date: '10-31', headsUp: 7 },
-  { key: 'thanksgiving', title: 'Thanksgiving', rule: { month: 11, nth: 4, weekday: 4 }, headsUp: 7 },
+  { key: 'july4', title: 'July 4', date: '07-04', headsUp: 0, ask: true },
+  { key: 'halloween', title: 'Halloween', date: '10-31', headsUp: 7, ask: true },
+  { key: 'thanksgiving', title: 'Thanksgiving', rule: { month: 11, nth: 4, weekday: 4 }, headsUp: 7, ask: true },
   { key: 'christmas', title: 'Christmas', date: '12-25', headsUp: 14 },
 ];
 export const CARD_FROM_DAYS = 42;
@@ -153,7 +156,7 @@ export function holidayCard({ dates, holidayNo, shows, answeredOn, today, since,
   const have = new Set((Array.isArray(dates) ? dates : []).map(d => d.holiday).filter(Boolean));
   const no = holidayNo && typeof holidayNo === 'object' ? holidayNo : {};
   const seen = shows && typeof shows === 'object' ? shows : {};
-  const cand = HOLIDAYS.map(hol => ({ hol, d: holidayDate(hol, today) })).map(x => ({ ...x, days: daysBetween(today, x.d.date), year: Number(x.d.date.slice(0, 4)) }))
+  const cand = HOLIDAYS.filter(hol => hol.ask).map(hol => ({ hol, d: holidayDate(hol, today) })).map(x => ({ ...x, days: daysBetween(today, x.d.date), year: Number(x.d.date.slice(0, 4)) }))
     .filter(x => x.days <= CARD_FROM_DAYS && x.days >= CARD_TO_DAYS && !have.has(x.hol.key) && no[x.hol.key] !== x.year)
     .filter(x => { const s = seen[`${x.hol.key}:${x.year}`]; return !s || s.n < CARD_MAX_SHOWS || s.last === today; })
     .sort((a, b) => a.days - b.days);

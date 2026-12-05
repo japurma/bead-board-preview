@@ -14,13 +14,13 @@ import { buildIcs, buildAllDayIcs, icsFileName } from './ics.js';
 import { IS_PREVIEW, CACHE_PREFIX, CHANNEL, DB_NAME } from './channel.js';
 import { APP_TITLE, W, gw, hw, CLASSIC } from './words.js';
 import { buildSample } from './sample.js';
-import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, whereOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices, bookName, packByKey, MAX_TICKED, suggestedDate, goesWith, packNudge, namedTitle, MAX_WHO } from './packs.js';
+import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, whereOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices, bookName, packByKey, MAX_TICKED, suggestedDate, goesWith, packNudge, namedTitle, MAX_WHO, namedItem, anotherTitle, MAX_WHICH, nameKey } from './packs.js';
 import {
   readyTodos, comingUp, todoReady, showDate, whenText, repeatText, repeatLine, validateRepeat, taskMessage, readTaskLink, tonightTime,
   DEFAULT_SHOW_DAYS, SHOW_CHOICES, REPEAT_UNITS, REPEAT_MAX, MAX_REPEAT, everyText, repeatFrom, cleanTitle,
   farLabel, countsFromDone, MAX_NOTE as MAX_TASK_NOTE, MONTH_UNITS, validNth,
 } from './todos.js';
-import { ruleOf, slimLine, datesToday, headsUpDue, datesBySoonest, prepTask, prunePast, daysWords, nextOccurrence as dateNext, DATE_CHIPS, ruleWords, holidayCard, holidaysOn } from './dates.js';
+import { ruleOf, slimLine, datesToday, headsUpDue, datesBySoonest, prepTask, prunePast, daysWords, nextOccurrence as dateNext, DATE_CHIPS, ruleWords, holidayCard, holidaysOn, HOLIDAYS, holidayDate } from './dates.js';
 import { MAX_DATE_TITLE, MAX_DATES, freshWeekPlan } from './boardkeys.js';
 /** Build M: the date's weekday-of-month ("second Sunday"), as stored on a task's repeat and in words. */
 const nthOf = key => { const r = ruleOf(key); return { nth: { nth: r.nth, weekday: r.weekday }, words: ruleWords(r).replace(/ in \w+$/, '').replace(/^\w/, c => c.toLowerCase()) }; };
@@ -44,7 +44,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.25-2026-12-05.1';
+export const APP_VERSION = 'm4.26-2026-12-05.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -1990,9 +1990,17 @@ function packPlan() {
   // m4.25 (F06): titles in Dates count too, so a birthday already there says so.
   const have = onBoard(state.rows, state.events, state.kv.routines, CLASSIC ? [] : datesOf());
   const sel = packSelection(v.pack, v.level, v.ticked, v.dates, have, CLASSIC ? {} : v.builds, CLASSIC ? {} : v.times || {}, { today: todayKey(), who: v.who || '' });
+  // m4.26 (pack sweep P2, Bills): "Add another" adds the same bill under its own name ("Credit card (Visa)").
+  if (!CLASSIC) for (const [name, m] of Object.entries(v.more || {})) {
+    const it = v.pack.items.find(x => x.kind === 'todo' && x.another && x.name === name);
+    const title = it && anotherTitle(it, m.which);
+    if (!title || sel.todos.some(t => nameKey(t.name) === nameKey(title))) continue;
+    sel.todos.push(...packSelection({ ...v.pack, askName: null, items: [{ ...it, name: title, aka: undefined, on: true }] }, v.level, new Set([`todo:${title}`]),
+      m.date ? { [title]: m.date } : {}, have, {}, {}, { today: todayKey() }).todos);
+  }
   // A routine needs at least one of its rows on the board (already there, or ticked now).
-  const coming = new Set([...have.rows.keys(), ...sel.rows.map(r => r.name.toLowerCase())]);
-  const steps = it => it.rowNames.filter(n => coming.has(n.toLowerCase())).length;
+  const coming = new Set([...have.rows.keys(), ...sel.rows.map(r => nameKey(r.name))]);
+  const steps = it => it.rowNames.filter(n => coming.has(nameKey(n))).length;
   sel.routines = sel.routines.filter(r => steps(r) > 0);
   return { sel, have, steps };
 }
@@ -2034,14 +2042,21 @@ function renderPacks() {
     kids.push(h('label', { for: 'pack-level', text: 'Level (sets the starting numbers)' }), level);
   }
   if (!CLASSIC && (v.pack.key === 'appointments' || v.pack.key === 'checkups')) kids.push(oneAppointment(v));
-  // m4.15 (K): Birthdays and dates starts with "Add one date".
-  if (!CLASSIC && v.pack.oneDate) kids.push(oneDate(v));
+  // m4.26 (pack sweep P1): Birthdays and dates is "Whose birthday?": one chip per person, then its date.
+  if (!CLASSIC && v.pack.oneDate) {
+    kids.push(whoseBirthday(v), h('p', { class: 'muted small', text: 'Each one goes in your Dates: it counts down on Habits and comes back every year.' }));
+    body.replaceChildren(...kids);
+    $('packs-add').hidden = true;
+    return;
+  }
   // m4.15 (I): a pet's or child's name goes into each title ("Vet checkup for Biscuit").
+  // m4.26 (P2): Appointments and Paperwork ask who it is for, and Car which car; empty means yours.
   if (!CLASSIC && v.pack.askName) {
-    const who = h('input', { type: 'text', id: 'pack-who', maxlength: String(MAX_WHO), autocomplete: 'off', value: v.who || '', placeholder: v.pack.askName === 'pet' ? 'Biscuit' : 'Sam' });
+    const ask = ASK_NAME[v.pack.askName] || ASK_NAME.child;
+    const who = h('input', { type: 'text', id: 'pack-who', maxlength: String(MAX_WHO), autocomplete: 'off', value: v.who || '', placeholder: ask.placeholder });
     who.addEventListener('input', () => { v.who = who.value; });
     who.addEventListener('change', () => { v.who = who.value; renderPacks(); });
-    kids.push(h('div', { class: 'pack-who' }, h('label', { for: 'pack-who', text: v.pack.askName === 'pet' ? 'Your pet’s name (optional)' : 'Your child’s name (optional)' }), who));
+    kids.push(h('div', { class: 'pack-who' }, h('label', { for: 'pack-who', text: ask.label }), who));
   }
   const kinds = new Set(v.pack.items.map(it => it.kind));
   const heading = { row: hw('Rows'), todo: CLASSIC ? 'To-dos (each comes back after it’s done)' : 'Tasks', routine: 'Routines' };
@@ -2050,7 +2065,9 @@ function renderPacks() {
     if (kinds.size > 1 && it.kind !== lastKind) kids.push(h('h3', { text: heading[it.kind] }));
     lastKind = it.kind;
     const k = itemKey(it);
-    const where = whereOnBoard(it, have);
+    // m4.26 (P2): with a name typed, the board is checked for the named task ("Dentist for Sam"), not yours.
+    const shown = CLASSIC ? it : namedItem(it, v.pack.askName ? v.who || '' : '');
+    const where = whereOnBoard(shown, have);
     const exists = where !== null;
     const nSteps = it.kind === 'routine' ? steps(it) : 0;
     const blocked = it.kind === 'routine' && !exists && nSteps === 0;
@@ -2059,9 +2076,12 @@ function renderPacks() {
     // Build B (m4.13): a job kept on the other side says which, so nobody adds it twice.
     const line = where === 'habit' ? 'Already on your board as a habit' : where === 'task' ? 'Already on your board as a task' : where === 'date' ? 'Already in your Dates'
       : exists ? 'Already on your board' : blocked ? hw('Tick at least one of its rows first')
-      : itemLine(it, v.level, nSteps) + (hasSeparate(it, have) ? hw(' · You already have these as separate rows.') : '');
+      : itemLine(it, v.level, nSteps) + (hasSeparate(shown, have) ? hw(' · You already have these as separate rows.') : '');
+    // m4.26 (P2, Bills): a bill already there can be added again under its own name.
+    const another = !CLASSIC && it.another && where === 'same';
     const item = h('div', { class: 'pack-item', 'data-item': k, 'data-have': exists ? (where === 'same' ? 'true' : where) : null },
       h('label', { class: 'check' }, box, h('span', { class: 'pack-text' }, h('strong', { text: it.name }), h('small', { 'data-line': '', text: line }))));
+    if (another) item.append(anotherBill(v, it, have));
     // Stable list: an item's extra fields keep their place whether it is ticked or not (greyed out
     // until ticked), so ticking or unticking one never moves the items below it.
     const on = v.ticked.has(k);
@@ -2141,16 +2161,99 @@ function oneAppointment(v) {
 function oneDate(v) {
   const a = v.oneDate || (v.oneDate = { name: '', date: '' });
   const keep = (el, key) => { el.addEventListener('input', () => { a[key] = el.value; }); el.addEventListener('change', () => { a[key] = el.value; }); return el; };
-  const name = keep(h('input', { type: 'text', id: 'date-name', maxlength: String(MAX_TODO_TITLE), placeholder: 'Mom’s birthday, our anniversary…', value: a.name, autocomplete: 'off' }), 'name');
+  const name = keep(h('input', { type: 'text', id: 'date-name', maxlength: String(MAX_TODO_TITLE), placeholder: 'Grandma’s birthday, a wedding day…', value: a.name, autocomplete: 'off' }), 'name');
   const date = keep(h('input', { type: 'date', id: 'date-date', value: a.date }), 'date');
-  return h('section', { class: 'one-appt', id: 'one-date' },
-    h('h3', { text: 'Add one date' }),
+  // m4.26: it sits under the "Other" chip of "Whose birthday?".
+  return h('div', { id: 'one-date' },
     h('label', { for: 'date-name', text: 'Whose birthday, or what date?' }), name,
     h('label', { for: 'date-date', text: 'Date' }), date,
-    h('p', { class: 'muted small', text: 'Every year. It shows a week before.' }),
+    h('p', { class: 'muted small', text: `Every year. ${reminderWords(7)}` }),
     h('p', { class: 'muted small', id: 'date-msg', role: 'status' }),
-    h('div', { class: 'row-actions' }, h('button', { class: 'btn', type: 'button', id: 'date-add', text: 'Add this date', onclick: () => addOneDate(v) })),
-    h('h3', { class: 'one-appt-or', text: 'Or fill in the usual ones' }));
+    h('div', { class: 'row-actions' }, h('button', { class: 'btn', type: 'button', id: 'date-add', text: 'Add this date', onclick: () => addOneDate(v) })));
+}
+
+// ---------- m4.26 (pack sweep P1, P2): "Whose birthday?", a name on Appointments, Car and Paperwork, "Add another" on Bills ----------
+const ASK_NAME = {
+  pet: { label: 'Your pet’s name (optional)', placeholder: 'Biscuit' },
+  child: { label: 'Your child’s name (optional)', placeholder: 'Sam' },
+  who: { label: 'Who is it for? (optional; empty means you)', placeholder: 'Sam' },
+  car: { label: 'Which car? (optional)', placeholder: 'the Honda' },
+};
+/**
+ * One chip per person. Me, Mom, Dad and Our anniversary need no typing; Partner, Child and Friend
+ * take an optional name; Other is "Add one date". Each saves the same yearly Date as before (no new
+ * field). Reminders: none for your own, 2 weeks for a child's (time to plan a party), a week otherwise.
+ */
+const BDAY_CHIPS = [
+  { key: 'me', label: 'Me', title: () => 'My birthday', headsUp: 0 },
+  { key: 'partner', label: 'Partner', title: n => n ? `${n}’s birthday` : 'Partner’s birthday', headsUp: 7, name: true },
+  { key: 'mom', label: 'Mom', title: () => 'Mom’s birthday', headsUp: 7 },
+  { key: 'dad', label: 'Dad', title: () => 'Dad’s birthday', headsUp: 7 },
+  { key: 'child', label: 'Child', title: n => n ? `${n}’s birthday` : 'Child’s birthday', headsUp: 14, name: true },
+  { key: 'friend', label: 'Friend', title: n => n ? `${n}’s birthday` : 'Friend’s birthday', headsUp: 7, name: true },
+  { key: 'anniversary', label: 'Our anniversary', title: () => 'Our anniversary', headsUp: 7, also: ['Anniversary'] },
+  { key: 'other', label: 'Other', headsUp: 7 },
+];
+const reminderWords = n => (n > 0 ? `Reminder ${n === 7 ? 'a week' : n === 14 ? '2 weeks' : `${n} days`} before, on Tasks.` : 'No reminder.');
+function whoseBirthday(v) {
+  const titles = new Set(datesOf().map(d => nameKey(d.title)));
+  const has = c => !c.name && c.title && [c.title(''), ...(c.also || [])].some(t => titles.has(nameKey(t)));
+  const pick = BDAY_CHIPS.find(c => c.key === v.bday);
+  const kids = [h('h3', { text: 'Whose birthday?' }),
+    h('div', { class: 'chip-row', id: 'bday-chips' }, BDAY_CHIPS.map(c => h('button', { class: 'chip', type: 'button', 'data-bday': c.key, 'aria-pressed': String(v.bday === c.key),
+      'data-have': has(c) ? 'true' : null, text: has(c) ? `✓ ${c.label}` : c.label, onclick: () => { v.bday = v.bday === c.key ? null : c.key; renderPacks(); } })))];
+  if (!pick) {
+    kids.push(h('p', { class: 'muted small', id: 'bday-hint', text: 'Tap one. Nothing is added until you give it a date.' }));
+    return h('section', { class: 'one-appt', id: 'whose-bday' }, ...kids);
+  }
+  // "Other" is the earlier "Add one date": a name of any day you want to remember.
+  if (pick.key === 'other') { kids.push(oneDate(v)); return h('section', { class: 'one-appt', id: 'whose-bday' }, ...kids); }
+  if (has(pick)) {
+    kids.push(h('p', { class: 'muted small', id: 'bday-msg', role: 'status', text: `${pick.title('')} is already in your Dates.` }));
+    return h('section', { class: 'one-appt', id: 'whose-bday' }, ...kids);
+  }
+  const a = v.bdayForm || (v.bdayForm = { name: '', date: '' });
+  const keep = (el, k) => { el.addEventListener('input', () => { a[k] = el.value; }); el.addEventListener('change', () => { a[k] = el.value; }); return el; };
+  if (pick.name) kids.push(h('label', { for: 'bday-name', text: 'Name (optional)' }),
+    keep(h('input', { type: 'text', id: 'bday-name', maxlength: String(MAX_WHO), autocomplete: 'off', value: a.name, placeholder: 'Sam' }), 'name'));
+  kids.push(h('label', { for: 'bday-date', text: pick.key === 'anniversary' ? 'Date' : 'Birthday (the year is optional)' }),
+    keep(h('input', { type: 'date', id: 'bday-date', value: a.date }), 'date'),
+    h('p', { class: 'muted small', id: 'bday-reminder', text: `Every year. ${reminderWords(pick.headsUp)}` }),
+    h('p', { class: 'muted small', id: 'bday-msg', role: 'status' }),
+    h('div', { class: 'row-actions' }, h('button', { class: 'btn', type: 'button', id: 'bday-add', text: 'Add this date', onclick: () => addBirthday(v, pick) })));
+  return h('section', { class: 'one-appt', id: 'whose-bday' }, ...kids);
+}
+async function addBirthday(v, chip) {
+  const a = v.bdayForm || { name: '', date: '' };
+  const say = text => { $('bday-msg').textContent = text; announce(text); };
+  const name = cleanTitle(a.name || '');
+  const title = chip.title(name).slice(0, MAX_DATE_TITLE);
+  if (!isDateKey(a.date)) return say('Pick its date.');
+  // The same title twice is refused; for Partner, Child or Friend, a name tells them apart.
+  if (datesOf().some(d => nameKey(d.title) === nameKey(title))) return say(chip.name ? `${title} is already in your Dates. Type a name to add another.` : `${title} is already in your Dates.`);
+  v.bdayForm = null;
+  return addPackDates([{ title, date: a.date, headsUp: chip.headsUp }], say);
+}
+/** m4.26 (P2, Bills): "Add another" under a bill already on the board, then "Which one?" and its date. */
+const WHICH_HINT = { 'Rent or mortgage': 'Second home', 'Credit card': 'Visa', 'Utilities (power, water, gas)': 'Water', 'Phone and internet': 'Internet', 'Car loan': 'Second car', 'Student loan': 'Grad school' };
+function anotherBill(v, it, have) {
+  const more = v.more || (v.more = {});
+  const m = more[it.name];
+  const i = v.pack.items.indexOf(it);
+  if (!m) return h('div', { class: 'pack-another' }, h('button', { class: 'link-btn', type: 'button', id: 'pack-another-' + i, 'data-another': it.name, text: 'Add another',
+    onclick: () => { more[it.name] = { which: '', date: '' }; renderPacks(); const el = $('pack-which-' + i); if (el) el.focus(); } }));
+  const which = h('input', { type: 'text', id: 'pack-which-' + i, 'data-which': it.name, maxlength: String(MAX_WHICH), autocomplete: 'off', value: m.which, placeholder: WHICH_HINT[it.name] || '' });
+  which.addEventListener('input', () => { m.which = which.value; });
+  which.addEventListener('change', () => { m.which = which.value; renderPacks(); });
+  const date = h('input', { type: 'date', id: 'pack-another-date-' + i, 'data-another-date': it.name, value: m.date, min: todayKey() });
+  date.addEventListener('input', () => { m.date = date.value; });
+  date.addEventListener('change', () => { m.date = date.value; renderPacks(); });
+  const title = anotherTitle(it, m.which);
+  const there = title && have.todos.has(nameKey(title));
+  return h('div', { class: 'pack-another' },
+    h('div', { class: 'pack-date' }, h('label', { for: 'pack-which-' + i, text: 'Which one?' }), which),
+    h('div', { class: 'pack-date' }, h('label', { for: 'pack-another-date-' + i, text: 'Next date (optional)' }), date),
+    h('p', { class: 'muted small', 'data-another-line': it.name, text: there ? `“${title}” is already on your board.` : title ? `Adds “${title}”.` : 'Type which one, such as the card’s name.' }));
 }
 
 async function addOneDate(v) {
@@ -2233,7 +2336,8 @@ async function addPackNow() {
   packView = null;
   // m4.14 (C): a dated bill (all-day) or a booked visit or pickup with a time is offered its Calendar file on its card.
   if (!CLASSIC) {
-    const calOf = name => (v.pack.items.find(it => it.kind === 'todo' && (it.name === name || namedTitle(it, v.who || '') === name)) || {}).cal;
+    // m4.26: "Credit card (Visa)" is a Credit card too.
+    const calOf = name => (v.pack.items.find(it => it.kind === 'todo' && (it.name === name || namedTitle(it, v.who || '') === name || (it.another && name.startsWith(`${it.name} (`)))) || {}).cal;
     ui.calOffers = res.todos.filter(r => r.due && (calOf(r.name) === 'allday' ? !r.due.time : calOf(r.name) === 'booked' && !!r.due.time)).map(r => r.id);
     const have = onBoard([...state.rows, ...res.rows, ...res.todos], state.events, state.kv.routines);
     const n = packNudge(v.pack, res.rows.map(r => r.name), have);
@@ -2377,14 +2481,14 @@ function openListById(id) { ui.view = 'focus'; ui.pane = 'tasks'; ui.taskMode = 
 const dateKindOf = title => (/anniversar/i.test(title) ? 'anniversary' : /birthday|bday/i.test(title) ? 'birthday' : 'other');
 async function addPackDates(want, say) {
   const list = [...datesOf()];
-  const have = new Set(list.map(d => d.title.toLowerCase()));
+  const have = new Set(list.map(d => nameKey(d.title)));   // m4.26: ' and ’ alike (Reviewer m4.25 finding 3)
   const added = [], skipped = [];
   for (const w of want) {
-    if (have.has(w.title.toLowerCase())) { skipped.push(w.title); continue; }
+    if (have.has(nameKey(w.title))) { skipped.push(w.title); continue; }
     if (list.length >= MAX_DATES) break;
     const d = { id: newId(), title: w.title.slice(0, MAX_DATE_TITLE), kind: dateKindOf(w.title), date: w.date, repeat: 'yearly', headsUp: w.headsUp, pinned: false, createdAt: now() };
     d.date = dateNext(d, todayKey());
-    list.push(d); have.add(w.title.toLowerCase()); added.push(d);
+    list.push(d); have.add(nameKey(w.title)); added.push(d);
   }
   if (!added.length) return say(skipped.length ? `Already in your Dates: ${skipped.join(', ')}.` : 'Give at least one of them its date.');
   try { await store.saveBoardKey('dates', list); }
@@ -2443,6 +2547,7 @@ function renderDates() {
       past.length ? h('details', { id: 'dates-past' }, h('summary', { text: `Past (${past.length})` }), h('div', { class: 'date-list' }, past.map(item)),
         h('p', { class: 'muted small', text: 'One-time dates go away 30 days after they pass.' })) : '',
       h('div', { class: 'row-actions' }, h('button', { class: 'btn', type: 'button', id: 'dates-add', text: '+ Add a date', onclick: () => openDateForm() })),
+      CLASSIC ? '' : holidayPicks(today),
       h('p', { class: 'muted small', text: 'Dates stay on this phone. They count down on Habits and earn no gems.' }));
     return;
   }
@@ -2942,6 +3047,34 @@ function datesOnHabits() {
         h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'holiday-no', text: 'Not this year', onclick: () => answerHoliday(card, false) }))));
   }
   return out;
+}
+
+/**
+ * m4.26 (pack sweep F17): the "Holidays" list inside Dates, opened by the user. One tap adds the same
+ * Date a holiday card adds. It reads and writes nothing else: no "Not this year", no card counts.
+ */
+function holidayPicks(today) {
+  const have = new Set(datesOf().map(d => d.holiday).filter(Boolean));
+  const list = HOLIDAYS.map(hol => ({ hol, d: holidayDate(hol, today) })).sort((a, b) => (a.d.date < b.d.date ? -1 : a.d.date > b.d.date ? 1 : 0));
+  return h('details', { id: 'dates-holidays', open: ui.holidaysOpen || null, ontoggle: e => { ui.holidaysOpen = e.target.open; } },
+    h('summary', { text: 'Holidays' }),
+    h('div', { class: 'date-list' }, list.map(x => h('div', { class: 'date-item has-pic hol-pick', 'data-hol': x.hol.key },
+      artPic(dateIcon(x.d), 96, '', 'date-pic'),
+      h('span', { class: 'date-text' }, h('strong', { text: x.hol.title }), h('small', { text: farLabel(x.d.date, today, state.zone) })),
+      have.has(x.hol.key) ? h('small', { class: 'muted hol-have', text: 'In your Dates' })
+        : h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'hol-add', text: 'Add', onclick: () => addHolidayPick(x.hol.key) })))),
+    h('p', { class: 'muted small', text: 'Tap Add to count down to one. It comes back every year.' }));
+}
+async function addHolidayPick(key) {
+  const hol = HOLIDAYS.find(x => x.key === key);
+  if (!hol || datesOf().some(d => d.holiday === key)) return;
+  const d = { ...holidayDate(hol, todayKey()), id: newId(), createdAt: now() };
+  const ok = await guarded(null, async () => { await store.saveBoardKey('dates', [...datesOf(), d]); return true; });
+  if (!ok) return;
+  await reload();
+  const n = daysBetween(todayKey(), d.date);
+  announce(`Added ${hol.title}: ${n === 1 ? 'tomorrow' : `${n} days to go`}.`);
+  if ($('dates').open && dateView && dateView.mode === 'list') renderDates();
 }
 
 /** The holiday card due today (m4.18). Showing it counts as one of its 3 showings, once a day. */

@@ -8,7 +8,7 @@ import {
 import { hw, CLASSIC } from './words.js';
 import { stampFunOff } from './rewards.js';
 import { DB_NAME } from './channel.js';
-import { onBoard } from './packs.js';
+import { onBoard, nameKey } from './packs.js';
 import { moveToTomorrow, undoMove, nextOccurrence, nextOccurrenceId, validateShowDays, validateRepeat, skipOnce, validateNote, validateCal } from './todos.js';
 import { deviceZone, isValidZone, localDate, periodAt, dateLabel, WEEK_START, startOfDate } from './calendar.js';
 import { planTakes, validatePlan, planDecision, ruleForGoal, newPlan, PLAN_NEED, PLAN_OF } from './plan.js';
@@ -268,7 +268,7 @@ class Store {
     const now = this.now();
     const iso = new Date(now).toISOString();
     let order = all.reduce((m, r) => Math.max(m, r.order), 0);
-    const key = n => String(n).trim().toLowerCase();
+    const key = nameKey;   // m4.26: the same matching as onBoard (' and ’ alike)
     const out = { rows: [], todos: [], routines: [], skipped: [], noRows: [], elsewhere: [] };
     // Starter packs (m4.13, build B): every name a job has gone by (`aka`), on both sides. A job already
     // kept as a habit is not added again as a task, and the other way round ("elsewhere").
@@ -425,7 +425,7 @@ class Store {
     const src = all.find(r => r.id === rowId);
     if (!src || !src.todo) { t.abort(); await finished(t).catch(() => {}); throw new Error('That to-do no longer exists.'); }
     const have = onBoard(all, events, []);
-    if (have.todos.has(src.name.trim().toLowerCase())) { await finished(t); return { row: null, already: true }; }
+    if (have.todos.has(nameKey(src.name))) { await finished(t); return { row: null, already: true }; }
     const now = this.now();
     const iso = new Date(now).toISOString();
     const row = {

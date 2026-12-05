@@ -7,6 +7,7 @@ import { hw, CLASSIC } from './words.js';
 /** "Oil change" → "Book oil change": the to-do for a visit whose date isn't known yet. */
 export const bookName = name => `Book ${name.charAt(0).toLowerCase()}${name.slice(1)}`;
 import { validateRepeat, repeatText } from './todos.js';
+import { HEADS_UP } from './boardkeys.js';
 
 const rule = (beads, perBead, unit, period = 'day', counting = 'any') => ({ beads, perBead, unit, period, counting });
 const days = (n, period = 'week') => rule(n, 1, 'days', period, 'distinct-day');
@@ -191,18 +192,20 @@ const NEW_PACKS = [
   ], goes: ['bills'] },
   // Tasks
   { key: 'bills', side: 'task', name: 'Bills and money', good: 'Everyone who pays bills. The most important task pack.', about: 'Reminders only: no amounts. Don’t store account numbers or passwords in task notes. Nothing here is money advice.', items: [
-    todo('Rent or mortgage', 1, 'months', { askDate: true, show: 3, cal: 'allday' }),
-    todo('Credit card', 1, 'months', { askDate: true, show: 3, cal: 'allday' }),
-    todo('Utilities (power, water, gas)', 1, 'months', { askDate: true, show: 3, cal: 'allday', on: false, line: 'Every month, on the date you pick. One task for all of them.' }),
-    todo('Phone and internet', 1, 'months', { askDate: true, show: 0, on: false, line: 'Every month. One task for both. On autopay? Check it went through.' }),
-    // m4.25 (F10): two loans, two tasks; a board with the older "Car or student loan" has both already.
-    todo('Car loan', 1, 'months', { askDate: true, show: 3, cal: 'allday', on: false, aka: ['Car or student loan'] }),
-    todo('Student loan', 1, 'months', { askDate: true, show: 3, cal: 'allday', on: false, aka: ['Car or student loan'] }),
+    todo('Rent or mortgage', 1, 'months', { askDate: true, show: 3, cal: 'allday', another: true }),
+    todo('Credit card', 1, 'months', { askDate: true, show: 3, cal: 'allday', another: true }),
+    todo('Utilities (power, water, gas)', 1, 'months', { askDate: true, show: 3, cal: 'allday', on: false, another: true, line: 'Every month. One task for all of them, or Add another for each bill.' }),
+    todo('Phone and internet', 1, 'months', { askDate: true, show: 0, on: false, another: true, line: 'Every month. One task for both, or Add another for each bill. On autopay? Check it went through.' }),
+    // m4.25 (F10): two loans, two tasks. m4.26 (Reviewer m4.25 finding 2): the older "Car or student loan"
+    // may be either one, so it no longer blocks both: neither is marked as already there because of it
+    // (both start unticked, so nothing is added twice unless chosen).
+    todo('Car loan', 1, 'months', { askDate: true, show: 3, cal: 'allday', on: false, another: true }),
+    todo('Student loan', 1, 'months', { askDate: true, show: 3, cal: 'allday', on: false, another: true }),
     todo('Review subscriptions', 3, 'months', { askDate: true, show: 0, on: false }),
     todo('Gather tax papers', 1, 'years', { askDate: true, show: 7, suggest: '02-01', on: false }),
     todo('File taxes', 1, 'years', { askDate: true, show: 14, cal: 'allday', suggest: '04-15', on: false, line: 'Every year. In the US, mid-April; check your country’s date.' }),
   ], goes: ['plan'] },
-  { key: 'appointments', side: 'task', name: 'Appointments and checkups', good: 'Keeping visits for you and your family from slipping.', about: `Each comes back after you mark it done. ${HEALTH_LINE}`, items: [
+  { key: 'appointments', side: 'task', name: 'Appointments and checkups', good: 'Keeping visits for you and your family from slipping.', askName: 'who', about: `Each comes back after you mark it done. ${HEALTH_LINE}`, items: [
     todo('Dentist', 6, 'months', { askDate: true, needDate: true, show: 7, cal: 'booked', line: 'Every 6 months. Your dentist may suggest a different gap.' }),
     todo('Annual checkup', 1, 'years', { askDate: true, needDate: true, show: 7, cal: 'booked' }),
     todo('Eye exam', 1, 'years', { askDate: true, needDate: true, show: 7, cal: 'booked', on: false }),
@@ -245,7 +248,7 @@ const NEW_PACKS = [
     todo('Spring check', 1, 'years', { askDate: true, show: 7, suggest: '05-01', on: false, note: 'AC, screens, outdoor gear' }),
     todo('Holiday cards', 1, 'years', { askDate: true, show: 7, suggest: '12-01', on: false, note: 'Address list, cards, stamps', line: 'Every year, if you celebrate' }),
   ] },
-  { key: 'car', side: 'task', name: 'Car', good: 'Anyone who drives.', about: 'Gemlet can’t count miles, so these go by date. Common timings, not advice. Check your car manual and change any of them.', items: [
+  { key: 'car', side: 'task', name: 'Car', good: 'Anyone who drives.', askName: 'car', about: 'Gemlet can’t count miles, so these go by date. Common timings, not advice. Check your car manual and change any of them.', items: [
     todo('Oil change', 6, 'months', { askDate: true, show: 7, cal: 'booked', line: 'Every 6 months, or when the oil-life light says. Skip it for an electric car.' }),
     todo('Check tire pressure', 1, 'months', { askDate: true, show: 0 }),
     todo('Registration renewal', 1, 'years', { askDate: true, expires: 1, show: 14, cal: 'allday', aka: ['Vehicle registration or inspection'], line: 'Every year. Tell it when it expires; the task comes a month before.' }),
@@ -271,7 +274,7 @@ const NEW_PACKS = [
     todo('Update school contacts', 1, 'years', { askDate: true, show: 0, on: false, aka: ['Update emergency contacts and pickup list'] }),
     todo('Plan summer camp or care', 1, 'years', { askDate: true, show: 7, suggest: '02-01', on: false, line: 'Every year. Sign-ups fill early.' }),
   ] },
-  { key: 'paperwork', side: 'task', name: 'Paperwork and renewals', good: 'The rare things with real deadlines.', about: 'Tell each one when it expires; the task comes early enough to renew.', items: [
+  { key: 'paperwork', side: 'task', name: 'Paperwork and renewals', good: 'The rare things with real deadlines.', askName: 'who', about: 'Tell each one when it expires; the task comes early enough to renew.', items: [
     todo('Driver’s license', 1, 'years', { askDate: true, expires: 1, once: true, show: 14, cal: 'allday', aka: ['Driver’s licence'], line: 'Once. The task comes a month before it expires.' }),
     todo('Home or renter’s insurance', 1, 'years', { askDate: true, show: 14, cal: 'allday', aka: ['Renter’s insurance renewal', 'Check renter’s insurance'] }),
     todo('Passport', 1, 'years', { askDate: true, expires: 9, once: true, show: 14, cal: 'allday', on: false, line: 'Once. The task comes 9 months before it expires: many countries want 6 months left.' }),
@@ -376,7 +379,8 @@ export function checkPacks(packs = PACKS) {
         if (it.suggest !== undefined && !(typeof it.suggest === 'string' && /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d)$/.test(it.suggest))) problems.push(`${where}: suggest`);
         if (it.note !== undefined && !(typeof it.note === 'string' && it.note.trim() && it.note.length <= 300)) problems.push(`${where}: note`);
         // m4.25: a pack Date is a yearly day with a date box and a whole-day reminder (0 = none).
-        if (it.asDate && !(it.mustDate && it.repeat.every === 1 && it.repeat.unit === 'years' && Number.isInteger(it.show) && it.show >= 0 && it.show <= 30)) problems.push(`${where}: date`);
+        // m4.26 (Reviewer m4.25 finding 4): the reminder must be one a Date can save (HEADS_UP: 0, 7 or 14).
+        if (it.asDate && !(it.mustDate && it.repeat.every === 1 && it.repeat.unit === 'years' && HEADS_UP.includes(it.show))) problems.push(`${where}: date`);
       } else if (it.kind === 'routine') {
         if (!it.name.trim() || it.name.length > 40) problems.push(`${where}: routine name`);
         if (!it.rowNames.length || it.rowNames.some(n => !rowNames.has(n))) problems.push(hw`${where}: routine rows`);
@@ -385,13 +389,22 @@ export function checkPacks(packs = PACKS) {
         const other = packs.find(x => x.key === it.nudge.pack);
         if (it.kind !== 'row' || !other || !other.items.some(x => x.kind === 'todo' && x.name === it.nudge.item) || !it.nudge.ask) problems.push(`${where}: nudge`);
       }
+      // m4.26: "Add another" is for a task with no name box, so the two never stack ("Rent for Sam (Visa)").
+      if (it.another && (it.kind !== 'todo' || p.askName || it.name.length > MAX_TODO_TITLE - 4)) problems.push(`${where}: another`);
     }
+    if (p.askName !== undefined && !['pet', 'child', 'who', 'car'].includes(p.askName)) problems.push(`${p.name}: askName`);
     if (p.goes !== undefined && !(Array.isArray(p.goes) && p.goes.every(k => packs.some(x => x.key === k) && k !== p.key))) problems.push(`${p.name}: goes`);
   }
   return problems;
 }
 
-const key = name => String(name).trim().toLowerCase();
+/**
+ * How names are matched: trimmed, lower-cased, and a curly ’ (or ‘ ʼ) read as a straight '
+ * (m4.26, Reviewer m4.25 finding 3: "Mom's birthday" typed on a PC is the pack's "Mom’s birthday").
+ * Matching only: nothing stored is changed.
+ */
+export const nameKey = name => String(name).trim().toLowerCase().replace(/[‘’ʼ]/g, "'");
+const key = nameKey;
 
 /**
  * What is already on a board, by lower-cased name: active rows, open to-dos, and routines.
@@ -496,6 +509,18 @@ export const namedTitle = (item, who) => (who && who.trim() ? `${item.name} for 
 /** How long a name may be (it becomes part of each task's title). */
 export const MAX_WHO = 30;
 /**
+ * The item as it would be added under a name ("Dentist for Sam"). Its older names carry the same name
+ * (m4.25: "Pet licence for Biscuit"), so a rename never doubles a task. Without a name, the item itself.
+ */
+export const namedItem = (it, who) => (who && who.trim()
+  ? { ...it, name: namedTitle(it, who), aka: Array.isArray(it.aka) ? it.aka.map(a => namedTitle({ name: a }, who)) : undefined, base: it.name } : it);
+/**
+ * m4.26 (pack sweep P2, Bills): "Add another" for a bill already on the board: the same task with
+ * which one in brackets ("Credit card (Chase)"), or null when there is nothing to add yet.
+ */
+export const anotherTitle = (item, which) => (which && which.trim() ? `${item.name} (${which.trim()})`.slice(0, MAX_TODO_TITLE) : null);
+export const MAX_WHICH = 30;
+/**
  * The task's own date for what was typed in the date box: an expiry date gives the day `expires`
  * months before it (never before today); an install date (`since`) gives the day one repeat later;
  * anything else is the date itself.
@@ -517,8 +542,7 @@ export function packSelection(pack, level, ticked, dates, have, builds = {}, tim
   // m4.15 (I): with a pet's or child's name, each title carries it, and the board is checked for that title.
   const who = !CLASSIC && pack.askName ? opts.who || '' : '';
   if (who.trim()) {
-    // m4.25: an older name carries the same pet's or child's name ("Pet licence for Biscuit"), so a rename never doubles a task.
-    const named = { ...pack, items: pack.items.map(it => ({ ...it, name: namedTitle(it, who), aka: Array.isArray(it.aka) ? it.aka.map(a => namedTitle({ name: a }, who)) : undefined, base: it.name })) };
+    const named = { ...pack, items: pack.items.map(it => namedItem(it, who)) };
     const key2 = it => `${it.kind}:${it.base}`;
     const sel = packSelection({ ...named, askName: null }, level, new Set(named.items.filter(it => ticked.has(key2(it))).map(it => `${it.kind}:${it.name}`)),
       Object.fromEntries(named.items.filter(it => dates && dates[it.base]).map(it => [it.name, dates[it.base]])), have, builds,
