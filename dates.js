@@ -107,3 +107,55 @@ export const DATE_CHIPS = [
   { kind: 'countdown', label: 'Trip', repeat: 'once', headsUp: 0, placeholder: 'Beach trip' },
   { kind: 'other', label: 'Event', repeat: 'once', headsUp: 0, placeholder: 'Concert' },
 ];
+
+// ---------- Holiday suggestions (m4.18) ----------
+// Built into the app: nothing is looked up online. US holidays to start with, so the switch starts on
+// only when the board's time zone is in the US.
+export const HOLIDAYS = [
+  { key: 'newyear', title: 'New Year’s Day', date: '01-01', headsUp: 0 },
+  { key: 'valentines', title: 'Valentine’s Day', date: '02-14', headsUp: 7 },
+  { key: 'mothers', title: 'Mother’s Day', rule: { month: 5, nth: 2, weekday: 0 }, headsUp: 7 },
+  { key: 'fathers', title: 'Father’s Day', rule: { month: 6, nth: 3, weekday: 0 }, headsUp: 7 },
+  { key: 'july4', title: 'July 4', date: '07-04', headsUp: 0 },
+  { key: 'halloween', title: 'Halloween', date: '10-31', headsUp: 7 },
+  { key: 'thanksgiving', title: 'Thanksgiving', rule: { month: 11, nth: 4, weekday: 4 }, headsUp: 7 },
+  { key: 'christmas', title: 'Christmas', date: '12-25', headsUp: 14 },
+];
+export const CARD_FROM_DAYS = 42;
+export const CARD_TO_DAYS = 7;
+export const CARD_MAX_SHOWS = 3;
+export const FIRST_DAYS_QUIET = 7;
+const US_ZONES = new Set(['America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Anchorage', 'America/Juneau',
+  'America/Sitka', 'America/Nome', 'America/Yakutat', 'America/Metlakatla', 'America/Adak', 'America/Boise', 'America/Detroit', 'America/Menominee', 'Pacific/Honolulu',
+  'America/Puerto_Rico', 'US/Eastern', 'US/Central', 'US/Mountain', 'US/Pacific', 'US/Alaska', 'US/Hawaii', 'US/Arizona']);
+export const usZone = z => typeof z === 'string' && (US_ZONES.has(z) || /^America\/(Indiana|Kentucky|North_Dakota)\//.test(z));
+/** The switch: as set in Settings, or on by default only in a US time zone. */
+export const holidaysOn = (settings, zone) => (settings && typeof settings.holidays === 'boolean' ? settings.holidays : usZone(zone));
+
+/** A holiday as a Date (yearly, with its rule when it has one), on its next day from today. */
+export function holidayDate(hol, today) {
+  const d = { title: hol.title, kind: 'holiday', holiday: hol.key, repeat: 'yearly', headsUp: hol.headsUp, pinned: false,
+    date: hol.rule ? nthWeekday(Number(today.slice(0, 4)), hol.rule.month, hol.rule.nth, hol.rule.weekday) : `${today.slice(0, 4)}-${hol.date}`, ...(hol.rule ? { rule: { ...hol.rule } } : {}) };
+  d.date = nextOccurrence(d, today);
+  return d;
+}
+
+/**
+ * The one holiday card for today, or null. One at a time, nearest first, from 6 weeks to 1 week before;
+ * not one already among the Dates, not one answered "Not this year" (or shown 3 days unanswered) for that
+ * year, never in the board's first 7 days, and none on a day another card was answered.
+ * `shows` is {"christmas:2026": {n, last}}; `answeredOn` is the date of the last answer.
+ */
+export function holidayCard({ dates, holidayNo, shows, answeredOn, today, since, on }) {
+  if (!on) return null;
+  if (!since || daysBetween(since, today) < FIRST_DAYS_QUIET) return null;
+  if (answeredOn === today) return null;
+  const have = new Set((Array.isArray(dates) ? dates : []).map(d => d.holiday).filter(Boolean));
+  const no = holidayNo && typeof holidayNo === 'object' ? holidayNo : {};
+  const seen = shows && typeof shows === 'object' ? shows : {};
+  const cand = HOLIDAYS.map(hol => ({ hol, d: holidayDate(hol, today) })).map(x => ({ ...x, days: daysBetween(today, x.d.date), year: Number(x.d.date.slice(0, 4)) }))
+    .filter(x => x.days <= CARD_FROM_DAYS && x.days >= CARD_TO_DAYS && !have.has(x.hol.key) && no[x.hol.key] !== x.year)
+    .filter(x => { const s = seen[`${x.hol.key}:${x.year}`]; return !s || s.n < CARD_MAX_SHOWS || s.last === today; })
+    .sort((a, b) => a.days - b.days);
+  return cand[0] || null;
+}

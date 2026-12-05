@@ -20,7 +20,7 @@ import {
   DEFAULT_SHOW_DAYS, SHOW_CHOICES, REPEAT_UNITS, REPEAT_MAX, MAX_REPEAT, everyText, repeatFrom, cleanTitle,
   farLabel, countsFromDone, MAX_NOTE as MAX_TASK_NOTE, MONTH_UNITS, validNth,
 } from './todos.js';
-import { ruleOf, slimLine, datesToday, headsUpDue, datesBySoonest, prepTask, prunePast, daysWords, nextOccurrence as dateNext, DATE_CHIPS, ruleWords } from './dates.js';
+import { ruleOf, slimLine, datesToday, headsUpDue, datesBySoonest, prepTask, prunePast, daysWords, nextOccurrence as dateNext, DATE_CHIPS, ruleWords, holidayCard, holidaysOn } from './dates.js';
 import { MAX_DATE_TITLE, MAX_DATES, freshWeekPlan } from './boardkeys.js';
 /** Build M: the date's weekday-of-month ("second Sunday"), as stored on a task's repeat and in words. */
 const nthOf = key => { const r = ruleOf(key); return { nth: { nth: r.nth, weekday: r.weekday }, words: ruleWords(r).replace(/ in \w+$/, '').replace(/^\w/, c => c.toLowerCase()) }; };
@@ -33,11 +33,14 @@ import {
   FUN_FEATURES, funOn, computeRewards, gemsBetween, weeksOnTrack, suggestThree, activeStyle, BEAD_STYLES, JAR_SIZE, stampFunOff, pictureProgress, pictureIndex, pictureWalk,
 } from './rewards.js';
 import { PICTURES, PICTURE_PALETTE, PICTURE_SIZE } from './pictures.js';
+// Money plan item 3: picture-sets.js keeps the pictures as data sets for later; the app reads pictures.js directly for now.
+// Importing picture-sets.js and plus.js here made the e2e-look "big first" check fail about half the time (m4.18, 2026-12-04).
+const pictureByKey = k => PICTURES.find(p => p.key === k) || null;
 import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.17-2026-12-04.1';
+export const APP_VERSION = 'm4.18-2026-12-04.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -2385,7 +2388,48 @@ function datesOnHabits() {
   } else if (datesOf().length) {
     out.push(h('button', { class: 'link-btn countdown-line', type: 'button', id: 'countdown-line', onclick: () => openDates(), text: 'Dates ›' }));
   }
+  // m4.18: at most one holiday card a day, under the line.
+  const card = holidayToday(today);
+  if (card) {
+    out.push(h('div', { class: 'date-today holiday-card', id: 'holiday-card', 'data-holiday': card.hol.key },
+      h('p', { text: `${card.hol.title} is coming. Add a countdown?` }),
+      h('div', { class: 'row-actions' },
+        h('button', { class: 'btn', type: 'button', 'data-action': 'holiday-add', text: 'Add', onclick: () => answerHoliday(card, true) }),
+        h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'holiday-no', text: 'Not this year', onclick: () => answerHoliday(card, false) }))));
+  }
   return out;
+}
+
+/** The holiday card due today (m4.18). Showing it counts as one of its 3 showings, once a day. */
+function holidayToday(today) {
+  const s = settingsOf();
+  const firsts = [...state.rows.map(r => r.createdAt && localDate(Date.parse(r.createdAt), state.zone)), ...state.events.map(e => e.boardDate)].filter(isDateKey).sort();
+  const card = holidayCard({ dates: datesOf(), holidayNo: state.kv.holidayNo, shows: s.holidayShows, answeredOn: s.holidayAnswered, today, since: firsts[0], on: holidaysOn(s, state.zone) });
+  if (!card) return null;
+  const k = `${card.hol.key}:${card.year}`;
+  const seen = (s.holidayShows || {})[k];
+  if ((!seen || seen.last !== today) && ui.holidayCounted !== `${k}|${today}`) {
+    ui.holidayCounted = `${k}|${today}`;
+    // Only this year's entries are kept, so the record never grows.
+    const shows = Object.fromEntries(Object.entries(s.holidayShows || {}).filter(([x]) => Number(x.split(':')[1]) >= Number(today.slice(0, 4))));
+    shows[k] = { n: (seen ? seen.n : 0) + 1, last: today };
+    store.setKv('settings', { ...(state.kv.settings || {}), holidayShows: shows }).then(() => { state.kv.settings = { ...(state.kv.settings || {}), holidayShows: shows }; }).catch(() => {});
+  }
+  return card;
+}
+async function answerHoliday(card, add) {
+  const today = todayKey();
+  const ok = await guarded(null, async () => {
+    if (add) await store.saveBoardKey('dates', [...datesOf(), { ...card.d, id: newId(), createdAt: now() }]);
+    else await store.saveBoardKey('holidayNo', { ...(state.kv.holidayNo || {}), [card.hol.key]: card.year });
+    await store.setKv('settings', { ...(state.kv.settings || {}), holidayAnswered: today });
+    return true;
+  });
+  if (!ok) return;
+  // The holiday card's Add offers no Calendar: phones already show holidays.
+  ui.notice = add ? `Added ${card.hol.title}: ${daysWords(card.days).toLowerCase() === 'tomorrow' ? 'tomorrow' : `${card.days} days to go`}. Change it or remove it from the Dates list.` : `No ${card.hol.title} countdown this year.`;
+  announce(ui.notice);
+  await reload();
 }
 
 /** Heads-up day: "Prepare: Mom’s birthday is Sun, Dec 13 (in 7 days)" on Tasks, with Make it a task and Got it. */
@@ -3210,7 +3254,7 @@ async function choosePicture(slot, key) {
   if ((await guarded(null, () => store.setKv('settings', { ...settingsOf(), pictures }).then(() => true))) === undefined) return;
   await reload();
   renderPicture();
-  announce(key ? `Picture chosen: ${PICTURES.find(p => p.key === key).name}.` : 'A surprise picture it is.');
+  announce(key ? `Picture chosen: ${(pictureByKey(key) || { name: key }).name}.` : 'A surprise picture it is.');
 }
 
 async function sharePicture(pic) {
@@ -4340,6 +4384,9 @@ async function saveSettings() {
 function quietNote(s) {
   const on = quiet(s), auto = typeof s.quiet !== 'boolean';
   $('set-quiet').checked = on;
+  // m4.18: the holiday suggestions switch (on by itself only in a US time zone).
+  $('set-holidays-box').hidden = CLASSIC;
+  $('set-holidays').checked = holidaysOn(s, state.zone);
   const why = [on && auto ? 'On because this phone asks for less motion.' : '', on && s.sound ? 'Sounds stay off while this is on.' : ''].filter(Boolean).join(' ');
   $('quiet-note').textContent = why;
   $('quiet-note').hidden = !why;
@@ -5290,6 +5337,11 @@ async function main() {
   $('set-sound').addEventListener('change', saveSettings);
   $('set-buzz').addEventListener('change', saveSettings);
   $('set-quiet').addEventListener('change', saveQuiet);
+  $('set-holidays').addEventListener('change', async () => {
+    const settings = { ...(state.kv.settings || {}), holidays: $('set-holidays').checked };
+    if ((await guarded(null, () => store.setKv('settings', settings).then(() => true))) === undefined) return;
+    await reload();
+  });
   $('export').addEventListener('click', exportBackup);
   $('share-backup').addEventListener('click', shareBackup);
   $('import-file').addEventListener('change', chooseImport);
