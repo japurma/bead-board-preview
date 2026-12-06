@@ -12,14 +12,20 @@ export const weekDays = (today, offset = 0) => Array.from({ length: 7 }, (_, i) 
  * One block per day. `tasks` are open task rows ({id, name, due}); `dates` the stored Dates;
  * `marks` the pencil marks; `habitName` gives a habit's name (null for a removed one, which is skipped).
  */
-export function weekBlocks({ days, tasks, dates, marks, habitName }) {
+export function weekBlocks({ days, tasks, dates, marks, habitName, today = null, preps = [] }) {
   return days.map(day => {
+    // m4.31 (Recheck 6): today also holds what Tasks shows for today: overdue tasks and Prepare notes
+    // (a Date's heads-up), so a day reads "Free" only when it truly has nothing.
+    const isToday = !!today && day === today;
+    const late = isToday ? (tasks || []).filter(t => t.due && t.due.date < today).sort((a, b) => (a.due.date < b.due.date ? -1 : a.due.date > b.due.date ? 1 : 0))
+      .map(t => ({ kind: 'task', id: t.id, title: t.name, time: null, overdue: true })) : [];
+    const prep = isToday ? (preps || []).map(p => ({ kind: 'prep', id: p.id, title: p.title })) : [];
     const ds = (dates || []).filter(d => dateNext(d, days[0]) === day).map(d => ({ kind: 'date', id: d.id, title: d.title, holiday: d.holiday || null }));
     const dated = (tasks || []).filter(t => t.due && t.due.date === day);
     const timed = dated.filter(t => t.due.time).sort((a, b) => (a.due.time < b.due.time ? -1 : a.due.time > b.due.time ? 1 : 0)).map(t => ({ kind: 'task', id: t.id, title: t.name, time: t.due.time }));
     const plain = dated.filter(t => !t.due.time).map(t => ({ kind: 'task', id: t.id, title: t.name, time: null }));
     const pm = (marks || []).filter(m => m.date === day).map(m => ({ kind: 'mark', id: m.habitId, title: habitName(m.habitId) })).filter(m => m.title);
-    return { day, items: [...ds, ...timed, ...plain, ...pm] };
+    return { day, items: [...late, ...prep, ...ds, ...timed, ...plain, ...pm] };
   });
 }
 

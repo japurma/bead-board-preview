@@ -10,8 +10,9 @@ export const LIST_STARTERS = [
   { key: 'groceries', name: 'Groceries', items: ['Milk', 'Eggs', 'Bread', 'Fruit', 'Vegetables', 'Rice or pasta', 'Chicken', 'Cheese', 'Coffee or tea', 'Toilet paper'] },
   { key: 'packing', name: 'Packing: weekend trip', items: ['Phone charger', 'Medicines', 'Toothbrush and toothpaste', 'Toiletries', 'Clothes for each day', 'Underwear and socks', 'Sleepwear',
     'Jacket', 'Glasses or contacts', 'ID and wallet', 'Snacks', 'Book or headphones'] },
-  { key: 'gifts', name: 'Gift ideas', items: ['Example: Mom: a cozy scarf'] },
-  { key: 'doctor', name: 'Questions for the doctor', items: ['Example: anything new since my last visit?'], privacy: true },
+  // m4.31 (Codex fresh eyes 10, PM): an example is a hint in the box, never a real item to clear out.
+  { key: 'gifts', name: 'Gift ideas', items: [], hint: 'Mom: a cozy scarf' },
+  { key: 'doctor', name: 'Questions for the doctor', items: [], hint: 'Anything new since my last visit?', privacy: true },
   { key: 'blank', name: 'New list', items: [] },
 ];
 

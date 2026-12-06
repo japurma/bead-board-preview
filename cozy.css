@@ -842,3 +842,19 @@ label.check-row[for="goal-abroad"], .pack-unsure label.check-row { display: flex
 /* m4.28 (Reviewer m4.26 note): a field scrolled into view (or focused) stops above the pinned
    Back/Close/Add row instead of sliding under it. */
 :root[data-look="cozy"] dialog { scroll-padding-bottom: 170px; }
+
+/* m4.30 (Audits iPhone data-safety D1): the Add to Home Screen steps, and the Safari-tab strip. */
+.home-steps { margin: 0 0 8px; padding-left: 1.4em; }
+.home-steps li { margin: 0 0 4px; }
+.home-box.home-strip { padding-bottom: 8px; }
+/* m4.31 (Codex fresh eyes 7): the names Add will add, on their own line right above the buttons. */
+.dialog-actions .packs-adds { flex: 1 0 100%; margin: 0 0 2px; text-align: left; }/* m4.31 (Recheck 3): the Set the day chip on a bill or pickup day with no day yet. */
+.todo-setday { margin: 2px 0 0; }
+.todo-setday .setday-chip { display: inline-block; padding: 2px 10px; border: 1px solid currentColor; border-radius: 999px; font-weight: 700; text-decoration: none; }
+/* m4.31 (Recheck 5): the folded Holidays list shows its count and an arrow. */
+.holidays-fold > summary { cursor: pointer; font-weight: 700; }
+.holidays-fold > summary { list-style: none; }
+.holidays-fold > summary::-webkit-details-marker { display: none; }
+.holidays-fold .fold-arrow { display: inline-block; transition: transform .15s ease; }
+.holidays-fold[open] .fold-arrow { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .holidays-fold .fold-arrow { transition: none; } }

@@ -14,7 +14,7 @@ import { buildIcs, buildAllDayIcs, icsFileName } from './ics.js';
 import { IS_PREVIEW, CACHE_PREFIX, CHANNEL, DB_NAME } from './channel.js';
 import { APP_TITLE, W, gw, hw, CLASSIC } from './words.js';
 import { buildSample } from './sample.js';
-import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, whereOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices, bookName, packByKey, MAX_TICKED, suggestedDate, goesWith, packNudge, namedTitle, MAX_WHO, namedItem, anotherTitle, MAX_WHICH, nameKey } from './packs.js';
+import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, whereOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices, bookName, packByKey, MAX_TICKED, suggestedDate, goesWith, packNudge, namedTitle, MAX_WHO, namedItem, anotherTitle, MAX_WHICH, nameKey, dueDayItemFor, isBillTask } from './packs.js';
 import {
   readyTodos, comingUp, todoReady, showDate, whenText, repeatText, repeatLine, validateRepeat, taskMessage, readTaskLink, tonightTime,
   DEFAULT_SHOW_DAYS, SHOW_CHOICES, REPEAT_UNITS, REPEAT_MAX, MAX_REPEAT, everyText, repeatFrom, cleanTitle,
@@ -44,7 +44,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.28-2026-12-05.1';
+export const APP_VERSION = 'm4.32-2026-12-05.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -108,7 +108,9 @@ const PACK_ART = { health: 'spot-healthbasics', sleep: 'spot-sleep', movement: '
   'home-house': 'spot-house', 'home-apartment': 'spot-apartment', weekly: 'spot-weekly', seasonal: 'spot-seasonal', car: 'spot-car', pets: 'spot-pets', kids: 'spot-kids',
   paperwork: 'spot-paperwork', dates: 'spot-dates', filters: 'spot-filters',
   // m4.28: the new packs reuse the closest AI-made spot (no new art): the pill bottle, the coin jar, the book, the cup, the leaf.
-  medication: 'spot-healthbasics', money: 'spot-bills', study: 'spot-paperwork', cutback: 'spot-calm', yard: 'spot-seasonal' };
+  medication: 'spot-healthbasics', money: 'spot-bills', study: 'spot-paperwork', cutback: 'spot-calm', yard: 'spot-seasonal',
+  // m4.31: Errands and returns reuses the to-do spot (AI-made; no new art).
+  errands: 'spot-todos' };
 
 function announce(text) {
   const s = $('status');
@@ -284,6 +286,7 @@ function render() {
   $('notice').textContent = ui.notice;
   noticeToast();
   renderPackNudge(showSetup);
+  renderHomeBox(showSetup);
   if (!$('focus').hidden) renderFocus();
   else for (const id of ['focus-list', 'todo-list', 'coming-list', 'done-box']) $(id).replaceChildren(); // nothing stale (or doubled) while another tab shows
   if (!$('board-view').hidden) { renderBoard(); renderArchived(); } else { $('board').replaceChildren(); $('archived-list').replaceChildren(); }
@@ -355,7 +358,10 @@ async function chooseFirst(c) {
 function renderSetup() {
   const starter = STARTERS.find(s => s.key === FIRST_STARTER);
   // m4.25 (pack sweep F33): the first-run Push-ups starts at 10 a day (2 beads of 5), like Get stronger's Just starting.
-  const form = rowForm({ name: starter.name, category: starter.category, subgroup: starter.subgroup, rule: CLASSIC ? starter.rule : { ...starter.rule, beads: 2 } }, 'setup');
+  // m4.31 (Codex fresh eyes 5, PM): "Start with one habit of my own" is the same blank form as + Add › A habit
+  // of my own (a name, once a day); sets and reps come only when Workouts is chosen. The older wording keeps Push-ups.
+  const form = rowForm(CLASSIC ? { name: starter.name, category: starter.category, subgroup: starter.subgroup, rule: starter.rule }
+    : { name: '', category: 'Habits', subgroup: null, rule: { beads: 1, perBead: 1, unit: 'times', period: 'day', counting: 'any' } }, 'setup');
   const err = h('p', { class: 'error', role: 'alert', id: 'setup-error' });
   const start = h('button', { class: 'btn btn-big', type: 'submit', id: 'setup-start', text: hw('Start with this row') });
   const other = h('button', { class: 'link-btn', type: 'button', id: 'setup-other', text: 'Choose a different starter', onclick: () => openPicker() });
@@ -950,7 +956,7 @@ function catchUpCard(st, run, left) {
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'catch-tomorrow', text: 'Tomorrow', onclick: () => { next(); tomorrow(row); } }),
       h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'catch-date', text: 'Pick a date', onclick: () => { run.picking = row.id; render(); } }),
       repeats
-        ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'catch-skip-once', text: 'Skip this time', onclick: () => { next(); skipTask(row); } })
+        ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'catch-skip-once', text: 'Skip this time', onclick: () => { if (!skipOk(row)) return; next(); skipTask(row, true); } })
         : h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'catch-drop', text: 'Let it go', onclick: () => { next(); archive(row, true); } }),
       repeats ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'catch-stop-repeat', text: 'Stop repeating', onclick: () => { next(); stopRepeating(row); } }) : null),
     h('div', { class: 'row-actions' },
@@ -958,14 +964,25 @@ function catchUpCard(st, run, left) {
       h('button', { class: 'link-btn', type: 'button', 'data-action': 'catch-stop', text: repeats ? 'Finish later' : 'Stop', onclick: () => { ui.catchUp = null; render(); } })));
 }
 
+/**
+ * m4.31 (Recheck 4, H): skipping an overdue bill asks first, so one mis-tap can't hide this month's unpaid
+ * bill. Other tasks keep one-tap Skip.
+ */
+function skipOk(row) {
+  const due = row.due && !validateDue(row.due).length ? row.due : null;
+  if (CLASSIC || !due || due.date >= todayKey() || !isBillTask(row.name)) return true;
+  return confirm('Skip this payment? It moves to next time.');
+}
 /** Tasks deep dive B1 (m4.12): "Skip this time": the next scheduled date, nothing marked done, with the bottom Undo. */
-async function skipTask(row) {
+async function skipTask(row, asked = false) {
+  if (!asked && !skipOk(row)) return;
   const res = await guarded(row.id, () => store.skipTodo(row.id));
   if (res === undefined) return;
   if (!res) { todoNote(row.id, 'Only a repeating task with a date can be skipped.'); render(); return; }
   const today = todayKey();
   const text = `Skipped this time. ${row.name} is next due ${farLabel(res.row.due.date, today, state.zone)}, under ${taskSectionName(taskSectionOf(res.row, today))}.`;
-  setTaskUndo({ rowId: row.id, kind: 'put-back', before: res.before, after: res.row.updatedAt, text, pill: `skipped ${row.name}` });
+  // m4.31 (Recheck 4): the words stay up at least 8 seconds (the Undo pill itself stays as before).
+  setTaskUndo({ rowId: row.id, kind: 'put-back', before: res.before, after: res.row.updatedAt, text, pill: `skipped ${row.name}`, holdMs: SKIP_SAY_MS });
   ui.todoMore = null; ui.remindFor = null; ui.remindDraft = null; ui.rowMsg[row.id] = null;
   announce(text);
   await reload();
@@ -983,8 +1000,9 @@ async function stopRepeating(row) {
  * Tasks deep dive B4 (m4.12): every task action (Tomorrow, Remove, Skip, a new date) has its Undo in the one
  * bottom pill, which names it, so the Undo in reach is always for the last thing done. Its words show above it.
  */
+const SKIP_SAY_MS = 8000;
 function setTaskUndo(m) {
-  if (!CLASSIC) { putUndoAway(); ui.notice = m.text; }
+  if (!CLASSIC) { putUndoAway(); ui.notice = m.text; ui.noticeHold = m.holdMs || 0; }
   ui.moved = { ...m, at: performance.now() };
 }
 
@@ -1058,6 +1076,20 @@ function linkified(text) {
   return out;
 }
 
+/**
+ * m4.31 (Recheck 3): a bill or pickup day added with "Not sure yet" says plainly what happens until its day
+ * is set, with a small "Set the day" chip that opens the usual date panel. Nothing new is stored.
+ */
+function setDayChip(row, due, toggle) {
+  if (CLASSIC || due || !row.repeat || validateRepeat(row.repeat).length) return null;
+  const f = dueDayItemFor(row.name);
+  if (!f) return null;
+  const day = f.item.dueDay.toLowerCase();
+  return h('p', { class: 'todo-setday small', 'data-setday': '' },
+    h('span', { text: `No ${day} yet, so for now it comes back counted from when it’s done. ` }),
+    h('button', { class: 'link-btn setday-chip', type: 'button', 'data-action': 'set-day', 'aria-label': `Set the ${day} for ${row.name}`, text: 'Set the day', onclick: toggle('remindFor', row.id) }));
+}
+
 function todoCard(st, coming) {
   const row = st.row;
   const due = row.due && !validateDue(row.due).length ? row.due : null;
@@ -1084,6 +1116,7 @@ function todoCard(st, coming) {
         when && due && !CLASSIC ? h('button', { class: 'todo-due link-btn', type: 'button', 'data-due': `${due.date}T${due.time || ''}`, 'aria-label': `${when}. Change the date or time`, text: when, onclick: toggle('remindFor', row.id) })
           : when ? h('p', { class: 'todo-due', 'data-due': due ? `${due.date}T${due.time || ''}` : '', text: when }) : null,
         again ? h('p', { class: 'todo-due', 'data-repeat': '', text: again }) : null,
+        setDayChip(row, due, toggle),
         !CLASSIC && row.note ? h('p', { class: 'todo-note-text small', 'data-note': '' }, ...linkified(row.note)) : null,
         !CLASSIC && row.cal && !calStale(row) ? h('p', { class: 'todo-cal small', 'data-cal': 'in', text: '🔔 In Calendar' }) : null)),
     h('div', { class: 'todo-links' },
@@ -1924,18 +1957,21 @@ function boardTodos() {
 // tick box; nothing is added until "Add" is tapped, and names already on the board are
 // flagged and left alone. What is added is ordinary rows, to-dos and routines.
 let packView = null; // null = the list of packs; else {pack, level, ticked:Set, dates:{}}
+let packStack = [];   // m4.31: the packs a "Goes well with" link was followed from (memory only)
+let packListTop = 0;  // m4.31: where the list of packs was scrolled to, for Back
 // Which packs the list shows (m4.13, build D): all, one side ('habit' or 'task'), or one group ('home').
 let packFilter = {};
 const itemKey = it => `${it.kind}:${it.name}`;
 
 function openPacks(filter = {}) {
   packView = null;
+  packStack = []; packListTop = 0;
   packFilter = CLASSIC ? {} : filter;
   renderPacks();
   if (!$('packs').open) $('packs').showModal();
 }
 
-function choosePack(pack, only = null) {
+function choosePack(pack, only = null, from = null) {
   if (!pack) return;
   const have = onBoard(state.rows, state.events, state.kv.routines, CLASSIC ? [] : datesOf());
   // m4.27 (fresh-eyes 3, 9): the visits that matter most are ticked too (Dentist and Annual checkup, Vet checkup,
@@ -1945,12 +1981,25 @@ function choosePack(pack, only = null) {
   if (!CLASSIC) on = on.slice(0, MAX_TICKED);
   // m4.14 (G): from a nudge, only the item it named is ticked.
   if (only) on = pack.items.filter(it => it.name === only && !isOnBoard(it, have));
+  // m4.31 (Codex fresh eyes 3, PM): a medicine check-off already on the board ("Vitamins or medicine") is said
+  // in Medication, and Morning medicine is not ticked for you, so the same dose is never logged twice.
+  const med = !CLASSIC && pack.key === 'medication' ? state.rows.find(r => !r.archived && !r.todo && /medic/i.test(r.name) && !pack.items.some(it => nameKey(it.name) === nameKey(r.name))) : null;
+  if (med) on = on.filter(it => it.name !== 'Morning medicine');
   // m4.14 (J): a seasonal job (or the tax papers) starts with its suggested date in the box; change or clear it.
   const dates = {};
   if (!CLASSIC) for (const it of pack.items) { const d = suggestedDate(it, todayKey()); if (d && !isOnBoard(it, have)) dates[it.name] = d; }
-  packView = { pack, level: DEFAULT_LEVEL, dates, times: {}, builds: {}, ticked: new Set(on.map(itemKey)) };
+  // m4.31 (Codex fresh eyes 6, PM): "Goes well with" keeps the pack it came from (ticks, dates, typing) in
+  // memory only, so Back returns to it. Opening a pack from the list starts afresh. Nothing is saved.
+  if (from) packStack.push(from); else packStack = [];
+  // m4.31 (Codex fresh eyes 1, PM): the list's place is kept for Back; the pack itself opens at its top.
+  if (!packView) packListTop = sheetTop();
+  packView = { pack, level: DEFAULT_LEVEL, dates, times: {}, builds: {}, ticked: new Set(on.map(itemKey)), medHave: med ? med.name : null };
   renderPacks();
+  setSheetTop(0);
 }
+// The pack sheet scrolls inside the dialog (and, on some phones, its body); both are read and set.
+const sheetTop = () => Math.max($('packs').scrollTop || 0, $('packs-body').scrollTop || 0);
+const setSheetTop = y => { $('packs').scrollTop = y; $('packs-body').scrollTop = y; };
 
 /** m4.14 (G): the one follow-up after a pack is added, such as "Also keep track of refills?". */
 function renderPackNudge(showSetup) {
@@ -1997,6 +2046,9 @@ function packPlan() {
   const wait = [];
   if (!CLASSIC) for (const it of v.pack.items) {
     if (it.kind === 'todo' && it.dueDay && v.ticked.has(itemKey(it)) && !isOnBoard(it, have) && !v.dates[it.name] && !(v.unsure || {})[it.name]) wait.push(`Pick a ${it.dueDay.toLowerCase()} for “${it.name}”`);
+    // m4.31 (Codex fresh eyes 2): a renewal needs its expiry date or "Not sure yet"; a return needs its last day.
+    if (it.kind === 'todo' && it.expires && it.find && v.ticked.has(itemKey(it)) && !isOnBoard(namedItem(it, v.pack.askName ? v.who || '' : ''), have) && !v.dates[it.name] && !(v.unsure || {})[it.name]) wait.push(`Pick when “${it.name}” expires, or Not sure yet`);
+    if (it.kind === 'todo' && it.needBy && v.ticked.has(itemKey(it)) && !isOnBoard(it, have) && !v.dates[it.name]) wait.push(`Pick the last day for “${it.name}”`);
   }
   // m4.26 (pack sweep P2, Bills): "Add another" adds the same bill under its own name ("Credit card (Visa)").
   // m4.27 (fresh-eyes 1): it needs its due day too.
@@ -2052,6 +2104,7 @@ function renderPacks() {
       : 'Pick a pack to see what’s in it. Start with two or three things; you can add more later. Nothing is added until you tap Add.';
     $('packs-back').hidden = true;
     $('packs-add').hidden = true;
+    $('packs-adds').hidden = true;
     body.replaceChildren(...packList());
     return;
   }
@@ -2063,6 +2116,7 @@ function renderPacks() {
   $('packs-about').textContent = CLASSIC ? `${v.pack.about} Tick what you want. You can change or remove anything afterwards.` : v.pack.about;
   $('packs-back').hidden = false;
   const kids = [];
+  if (!CLASSIC && v.medHave) kids.push(h('p', { class: 'muted small', id: 'pack-med-note', text: `You already check off “${v.medHave}”. Morning medicine isn’t ticked, so the same dose isn’t logged twice. Tick it if it’s a different medicine.` }));
   if (v.pack.levels) {
     const level = h('select', { id: 'pack-level' }, LEVELS.map(([k, t]) => h('option', { value: k, text: t, selected: k === v.level })));
     level.addEventListener('change', () => { v.level = level.value; renderPacks(); });
@@ -2103,7 +2157,7 @@ function renderPacks() {
     // Build B (m4.13): a job kept on the other side says which, so nobody adds it twice.
     const line = where === 'habit' ? 'Already on your board as a habit' : where === 'task' ? 'Already on your board as a task' : where === 'date' ? 'Already in your Dates'
       : exists ? 'Already on your board' : blocked ? hw('Tick at least one of its rows first')
-      : (it.dueDay && !CLASSIC && (v.unsure || {})[it.name] ? unsureLine(it) : itemLine(it, v.level, nSteps, it.kind === 'routine' ? stepNames(it) : null))
+      : ((it.dueDay || it.expires) && !CLASSIC && (v.unsure || {})[it.name] ? unsureLine(shown) : itemLine(it, v.level, nSteps, it.kind === 'routine' ? stepNames(it) : null))
         + (hasSeparate(shown, have) ? hw(' · You already have these as separate rows.') : '');
     // m4.26 (P2, Bills): a bill already there can be added again under its own name.
     const another = !CLASSIC && it.another && where === 'same';
@@ -2133,10 +2187,11 @@ function renderPacks() {
       date.addEventListener('input', () => { set(); refreshPackAdd(); }); date.addEventListener('change', () => { set(); renderPacks(); });
       item.append(h('div', { class: 'pack-date', 'data-off': on ? null : 'true' }, h('label', { for: id, text: !CLASSIC && it.expires ? 'When does it expire?' : !CLASSIC && it.since ? 'When were they put in?' : !CLASSIC && it.mustDate ? 'Date (needed to add it)'
         : !CLASSIC && it.dueDay ? it.dueDay
+        : !CLASSIC && it.by ? it.by
         : !it.needDate ? (it.suggest && !CLASSIC ? 'Next date (suggested; change it)' : 'Next date (optional)') : CLASSIC ? (v.dates[it.name] ? 'Next date' : on ? 'Next date: pick one to add this' : 'Next date')
         : `Next date, or none for “${bookName(it.name)}”` }), date));   // the same words ticked or not, so nothing moves
       // m4.27 (fresh-eyes 1): a bill needs its due day; "Not sure yet" is a plain choice that says what it does.
-      if (it.dueDay && !CLASSIC) {
+      if ((it.dueDay || (it.expires && it.find)) && !CLASSIC) {
         const uid = 'pack-unsure-' + v.pack.items.indexOf(it);
         const unsure = h('input', { type: 'checkbox', id: uid, 'data-unsure': it.name, checked: !!(v.unsure || {})[it.name] && !v.dates[it.name], disabled: !!v.dates[it.name] });
         unsure.addEventListener('change', () => { const u = v.unsure || (v.unsure = {}); if (unsure.checked) { u[it.name] = true; v.ticked.add(k); } else delete u[it.name]; renderPacks(); });
@@ -2161,12 +2216,14 @@ function renderPacks() {
   // m4.14 (G): one quiet line naming the partner pack on the other side; tapping it opens that pack.
   const partners = goesWith(v.pack, have);
   if (partners.length) kids.push(h('p', { class: 'muted small pack-goes', id: 'pack-goes' }, 'Goes well with: ',
-    ...partners.flatMap((p, i) => [i ? ', ' : '', h('button', { class: 'link-btn', type: 'button', 'data-goes': p.key, text: p.name, onclick: () => choosePack(p) }), ` (${p.side === 'task' ? 'tasks' : 'habits'})`])));
+    ...partners.flatMap((p, i) => [i ? ', ' : '', h('button', { class: 'link-btn', type: 'button', 'data-goes': p.key, text: p.name, onclick: () => choosePack(p, null, CLASSIC ? null : v) }), ` (${p.side === 'task' ? 'tasks' : 'habits'})`])));
   body.replaceChildren(...kids);
   refreshPackAdd();
 }
 /** m4.27: "Not sure yet" says honestly what happens to a bill without its due day. */
 function unsureLine(it) {
+  // m4.31 (Codex fresh eyes 2): a renewal without its date adds a task to find it, dated a week from today.
+  if (it.expires && it.find) return `Not sure yet: adds “${it.find}” for next week instead. Add the renewal once you know the date.`;
   const { every, unit } = it.repeat;
   const gap = every === 1 ? `a ${unit.replace(/s$/, '')}` : `${every} ${unit}`;
   return `Not sure yet: it goes under Anytime and comes back ${gap} after you mark it done. Add its ${it.dueDay.toLowerCase()} later to keep it on that day.`;
@@ -2181,8 +2238,13 @@ function refreshPackAdd() {
   if (!v) return;
   btn.hidden = false;
   const say = (text, ok) => { btn.textContent = text; btn.disabled = !ok; };
+  const adds = $('packs-adds');
+  if (adds) { adds.hidden = true; adds.textContent = ''; }
   if (!CLASSIC && v.pack.oneDate) { const b = birthdayPlan(v); return say(b.text, b.ok); }
   const { sel, have, wait } = packPlan();
+  // m4.31 (Codex fresh eyes 7, PM): one Add button, with the name of everything it adds right above it.
+  const names = [...sel.rows, ...sel.todos, ...sel.routines].map(x => x.name);
+  if (adds && !CLASSIC && names.length > 1) { adds.textContent = `Adds: ${names.join(', ')}`; adds.hidden = false; }
   const words = planWords(sel, !CLASSIC && !!v.pack.oneDate);
   if (!CLASSIC && wait && wait.length) return say(wait[0], false);
   // One thing to add is named on the button (m4.27: in quotes, Add “In bed on time”).
@@ -2248,6 +2310,14 @@ const BDAY_CHIPS = [
   { key: 'anniversary', label: 'Our anniversary', title: () => 'Our anniversary', headsUp: 7, also: ['Anniversary'] },
   { key: 'other', label: 'Other', headsUp: 7 },
 ];
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** m4.31: the next date (today or later) with this month and day, as a date key; '' when not picked or not a real day. Feb 29 waits for a leap year. */
+function nextMonthDay(mm, dd) {
+  if (!/^\d{2}$/.test(mm || '') || !/^\d{2}$/.test(dd || '')) return '';
+  const today = todayKey(), y = Number(today.slice(0, 4));
+  for (let k = 0; k <= 8; k++) { const d = `${y + k}-${mm}-${dd}`; if (isDateKey(d) && d >= today) return d; }
+  return '';
+}
 const reminderWords = n => (n > 0 ? `Reminder ${n === 7 ? 'a week' : n === 14 ? '2 weeks' : `${n} days`} before, on Tasks.` : 'No reminder.');
 function whoseBirthday(v) {
   const titles = new Set(datesOf().map(d => nameKey(d.title)));
@@ -2270,8 +2340,19 @@ function whoseBirthday(v) {
   const keep = (el, k) => { el.addEventListener('input', () => { a[k] = el.value; refreshPackAdd(); }); el.addEventListener('change', () => { a[k] = el.value; refreshPackAdd(); }); return el; };
   if (pick.name) kids.push(h('label', { for: 'bday-name', text: 'Name (optional)' }),
     keep(h('input', { type: 'text', id: 'bday-name', maxlength: String(MAX_WHO), autocomplete: 'off', value: a.name, placeholder: 'Sam' }), 'name'));
-  kids.push(h('label', { for: 'bday-date', text: pick.key === 'anniversary' ? 'Date' : 'Birthday (the year is optional)' }),
-    keep(h('input', { type: 'date', id: 'bday-date', value: a.date }), 'date'),
+  // m4.31 (Codex fresh eyes 4, PM): month and day are enough; no year is asked. The Date keeps its next
+  // occurrence, exactly as before (a typed birth year was never stored), so nothing new is saved.
+  const month = h('select', { id: 'bday-month', 'aria-label': 'Month' }, h('option', { value: '', text: 'Month' }),
+    MONTH_NAMES.map((m, i) => { const mm = String(i + 1).padStart(2, '0'); return h('option', { value: mm, text: m, selected: a.month === mm }); }));
+  const most = a.month ? new Date(Date.UTC(2028, Number(a.month), 0)).getUTCDate() : 31;   // 2028: Feb has 29
+  if (a.day && Number(a.day) > most) a.day = '';
+  const day = h('select', { id: 'bday-day', 'aria-label': 'Day' }, h('option', { value: '', text: 'Day' }),
+    Array.from({ length: most }, (_, i) => { const dd = String(i + 1).padStart(2, '0'); return h('option', { value: dd, text: String(i + 1), selected: a.day === dd }); }));
+  const md = () => { a.month = month.value; a.day = day.value; a.date = nextMonthDay(a.month, a.day); };
+  month.addEventListener('change', () => { md(); renderPacks(); });
+  day.addEventListener('change', () => { md(); refreshPackAdd(); });
+  kids.push(h('p', { class: 'field-label', id: 'bday-date-label', text: pick.key === 'anniversary' ? 'Date (month and day)' : 'Birthday (month and day; no year needed)' }),
+    h('div', { class: 'field-row', id: 'bday-date' }, month, day),
     h('p', { class: 'muted small', id: 'bday-reminder', text: `Every year. ${reminderWords(pick.headsUp)}` }),
     h('p', { class: 'muted small', id: 'bday-msg', role: 'status' }));
   return h('section', { class: 'one-appt', id: 'whose-bday' }, ...kids);
@@ -2331,7 +2412,7 @@ function anotherBill(v, it, have) {
   const there = title && have.todos.has(nameKey(title));
   return h('div', { class: 'pack-another' },
     h('div', { class: 'pack-date' }, h('label', { for: 'pack-which-' + i, text: 'Which one?' }), which),
-    h('div', { class: 'pack-date' }, h('label', { for: 'pack-another-date-' + i, text: 'Due day' }), date),
+    h('div', { class: 'pack-date' }, h('label', { for: 'pack-another-date-' + i, text: it.by ? it.by.replace(' (optional)', '') : 'Due day' }), date),
     h('p', { class: 'muted small', 'data-another-line': it.name, text: there ? `“${title}” is already on your board.` : title ? `Adds “${title}”.` : 'Type which one, such as the card’s name.' }));
 }
 
@@ -2416,6 +2497,8 @@ async function addPackNow() {
   // Land at the top of the tab that holds what was added: habits and routines, or tasks.
   ui.view = 'focus';
   ui.pane = res.rows.length || res.routines.length || !res.todos.length ? 'habits' : 'tasks';
+  // m4.31 (Codex fresh eyes 8, PM): new tasks are shown on To do with their cards, never on a list page.
+  if (!CLASSIC && ui.pane === 'tasks') { ui.taskMode = 'todo'; ui.listOpen = null; }
   saveTab();
   await reload();
   window.scrollTo(0, 0);
@@ -2455,7 +2538,8 @@ function renderLists() {
         : h('p', { class: 'muted small', text: `You can keep up to ${MAX_LISTS} lists. Remove one to start another.` }));
     return;
   }
-  const input = h('input', { type: 'text', id: 'list-item', maxlength: String(MAX_LIST_ITEM), autocomplete: 'off', enterkeyhint: 'enter', placeholder: 'Add an item' });
+  const hintOf = (LIST_STARTERS.find(s => s.key === open.starter) || {}).hint;
+  const input = h('input', { type: 'text', id: 'list-item', maxlength: String(MAX_LIST_ITEM), autocomplete: 'off', enterkeyhint: 'enter', placeholder: hintOf && !open.items.length ? `Add an item, like: ${hintOf}` : 'Add an item' });
   const form = h('form', { class: 'todo-add', id: 'list-add', novalidate: true }, h('label', { for: 'list-item', class: 'visually-hidden', text: 'Add an item' }), input, h('button', { class: 'btn', type: 'submit', text: 'Add' }));
   form.addEventListener('submit', async e => {
     e.preventDefault();
@@ -2990,7 +3074,8 @@ function renderWeek() {
   $('wa-title').replaceChildren(artPic('spot-weekahead', 112, '', 'title-pic'), `Week ahead · ${dateLabel(days[0], state.zone)} – ${dateLabel(days[6], state.zone)}`);
   const habitName = id => { const r = rowById(id); return r && !r.archived && !r.todo ? r.name : null; };
   const tasks = openTasks();
-  const blocks = weekBlocks({ days, tasks, dates: datesOf(), marks: marksOf(), habitName });
+  const preps = CLASSIC ? [] : headsUpDue(datesOf(), today).map(x => ({ id: x.d.id, title: x.d.title }));
+  const blocks = weekBlocks({ days, tasks, dates: datesOf(), marks: marksOf(), habitName, ...(CLASSIC ? {} : { today, preps }) });
   const chips = fitChips(states);
   // m4.21: a step of a goal shows the goal's name as a small tag.
   const tags = CLASSIC ? new Map() : goalTags(goalsOf(), state.rows, state.events);
@@ -2998,7 +3083,11 @@ function renderWeek() {
   const undated = tasks.filter(t => !t.due);
   const picking = v.pick;
   const pickName = picking ? (picking.kind === 'mark' ? habitName(picking.habitId) : (rowById(picking.id) || {}).name) : '';
-  const itemEl = (it, day) => it.kind === 'date'
+  const itemEl = (it, day) => it.kind === 'prep'
+    ? h('p', { class: 'wa-item wa-prep', 'data-week-prep': it.id, text: `Prepare: ${it.title}` })
+    : it.overdue
+      ? h('button', { class: 'link-btn wa-item wa-task wa-overdue', type: 'button', 'data-week-task': it.id, 'data-overdue': 'true', onclick: () => weekOpenTask(it.id) }, `Overdue · ${it.title}`, tagOf(it.id))
+    : it.kind === 'date'
     ? h('p', { class: 'wa-item wa-date', 'data-week-date': it.id }, artPic(dateIcon(datesOf().find(d => d.id === it.id) || { kind: it.holiday ? 'holiday' : 'other', holiday: it.holiday }), 96, '★ ', 'wa-pic'), it.title)
     : it.kind === 'task'
       ? h('button', { class: 'link-btn wa-item wa-task', type: 'button', 'data-week-task': it.id, onclick: () => weekOpenTask(it.id) }, `${it.time ? clockLabel(it.time) + ' · ' : ''}${it.title}`, tagOf(it.id))
@@ -3116,8 +3205,9 @@ function datesOnHabits() {
 function holidayPicks(today) {
   const have = new Set(datesOf().map(d => d.holiday).filter(Boolean));
   const list = HOLIDAYS.map(hol => ({ hol, d: holidayDate(hol, today) })).sort((a, b) => (a.d.date < b.d.date ? -1 : a.d.date > b.d.date ? 1 : 0));
-  return h('details', { id: 'dates-holidays', open: ui.holidaysOpen || null, ontoggle: e => { ui.holidaysOpen = e.target.open; } },
-    h('summary', { text: 'Holidays' }),
+  // m4.31 (Recheck 5): the folded list shows how many it holds and an arrow, so it doesn't look empty.
+  return h('details', { id: 'dates-holidays', class: 'holidays-fold', open: ui.holidaysOpen || null, ontoggle: e => { ui.holidaysOpen = e.target.open; } },
+    h('summary', { 'aria-label': `Holidays, ${list.length}` }, h('span', { text: `Holidays (${list.length}) ` }), h('span', { class: 'fold-arrow', 'aria-hidden': 'true', text: '›' })),
     h('div', { class: 'date-list' }, list.map(x => h('div', { class: 'date-item has-pic hol-pick', 'data-hol': x.hol.key },
       artPic(dateIcon(x.d), 96, '', 'date-pic'),
       h('span', { class: 'date-text' }, h('strong', { text: x.hol.title }), h('small', { text: farLabel(x.d.date, today, state.zone) })),
@@ -3378,6 +3468,69 @@ function renderHello(show) {
   ].filter(Boolean));
 }
 
+// ---------- m4.30: keeping the board safe on iPhone (Audits data-safety D1 and D2) ----------
+/**
+ * D1: a board started in a Safari tab is not in the Home Screen app (iPhone keeps them apart), and
+ * Safari can delete a tab's data after 7 days without a visit. Display only: nothing is saved.
+ */
+function renderHomeBox(showSetup) {
+  const box = $('home-box');
+  const show = inSafariTab();
+  box.hidden = !show;
+  if (!show) { box.replaceChildren(); return; }
+  box.classList.toggle('home-strip', !showSetup);
+  if (showSetup) {
+    box.replaceChildren(
+      h('p', { class: 'hello-greet', id: 'home-first' }, h('strong', { text: 'Add Gemlet to your Home Screen first.' }), ' Your board is kept there, not in this Safari tab.'),
+      h('ol', { class: 'home-steps' },
+        h('li', { text: 'Tap the Share button (the square with an arrow) in Safari.' }),
+        h('li', { text: 'Tap Add to Home Screen (scroll down if you don’t see it), then Add.' }),
+        h('li', { text: 'Open Gemlet from the new icon on your Home Screen, and start there.' })));
+    return;
+  }
+  box.replaceChildren(
+    h('p', { class: 'hello-greet', id: 'home-strip' }, h('strong', { text: 'This board is in Safari.' }), ' Safari can delete it after a week without a visit. To keep it: back up, then restore the backup in the Home Screen app.'),
+    h('div', { class: 'row-actions' }, h('button', { class: 'btn btn-light', type: 'button', id: 'home-backup', text: 'Back up…', onclick: openSettings })));
+}
+
+/**
+ * D2: a gentle backup reminder once the board has been used on an earlier day and the last backup
+ * is missing or 7+ days old. "Later" is kept on this device only (localStorage, like the hello
+ * card), never in the board or its backups, and hides the card for 3 days.
+ */
+const BACKUP_LATER_KEY = DB_NAME + '-backup-later';
+const BACKUP_EVERY_DAYS = 7, BACKUP_LATER_DAYS = 3;
+function backupDue() {
+  if (CLASSIC || !state.kv.setupDone) return null;
+  const today = todayKey();
+  const dayStart = startOfDate(today, state.zone);
+  if (!state.events.some(e => e && e.at && Date.parse(e.at) < dayStart)) return null;
+  const last = state.kv.lastExport ? Date.parse(state.kv.lastExport) : NaN;
+  const ago = isFinite(last) ? Math.floor((now() - last) / 86400000) : null;
+  if (ago !== null && ago < BACKUP_EVERY_DAYS) return null;
+  let later = null;
+  try { later = localStorage.getItem(BACKUP_LATER_KEY); } catch { /* no storage: the card can show */ }
+  if (later && /^\d{4}-\d{2}-\d{2}$/.test(later) && addDays(later, BACKUP_LATER_DAYS) > today) return null;
+  return { ago };
+}
+function renderBackupNudge(showSetup) {
+  const box = $('backup-nudge');
+  const due = !showSetup && ui.view === 'focus' && !ui.hello && !inSafariTab() && backupDue();
+  box.hidden = !due;
+  if (!due) { box.replaceChildren(); return; }
+  const when = due.ago === null ? 'This board has no backup yet.' : `Your last backup was ${due.ago} days ago.`;
+  const share = shareFirst();
+  const save = async () => { if (share) await shareBackup(); else await exportBackup(); await reload(); };
+  box.replaceChildren(
+    h('p', { class: 'hello-title', text: 'Time for a backup' }),
+    h('p', { class: 'hello-greet', id: 'backup-when', text: `${when} A backup file is the only copy kept outside the app${onIos() ? '. Choose Save to Files.' : '.'}` }),
+    h('div', { class: 'row-actions' },
+      h('button', { class: 'btn', type: 'button', id: 'backup-now', text: share ? 'Share backup…' : 'Save a backup file', onclick: save }),
+      h('button', { class: 'btn btn-light', type: 'button', id: 'backup-later', text: 'Later', onclick: () => {
+        try { localStorage.setItem(BACKUP_LATER_KEY, todayKey()); } catch { /* private mode: shown again next open */ }
+        render(); } })));
+}
+
 function renderNav(showSetup) {
   if (CLASSIC) return;
   const tasks = ui.view === 'focus' && ui.pane === 'tasks';
@@ -3429,6 +3582,7 @@ function renderNav(showSetup) {
   // "Due" covers today and anything overdue.
   tp.textContent = due ? `${due} ${due === 1 ? 'task' : 'tasks'} due ›` : `${n} open ${n === 1 ? 'task' : 'tasks'} ›`;
   renderHello(!showSetup && today);
+  renderBackupNudge(showSetup);
 }
 
 /** A short card keeps its gems and buttons side by side only while both fit; otherwise the buttons go underneath (large text, narrow phones). */
@@ -3683,7 +3837,7 @@ function noticeToast() {
   clearTimeout(noticeToast.timer);
   if (!isCozy() || !ui.notice) { n.classList.remove('toast-gone'); ui.noticeShown = ui.notice || ''; sayInBar(false); return; }
   // A message knows which log it came with, so the Undo bar of a later log never repeats it.
-  if (ui.noticeShown !== ui.notice) { ui.noticeShown = ui.notice; ui.noticeFor = ui.ownLog || null; ui.noticeUntil = performance.now() + Math.min(6000, 2500 + ui.notice.length * 30); }
+  if (ui.noticeShown !== ui.notice) { ui.noticeShown = ui.notice; ui.noticeFor = ui.ownLog || null; ui.noticeUntil = performance.now() + Math.max(ui.noticeHold || 0, Math.min(6000, 2500 + ui.notice.length * 30)); ui.noticeHold = 0; }
   const left = ui.noticeUntil - performance.now();
   // One message at a time: while the big celebration is up, it says it all.
   n.classList.toggle('toast-gone', left <= 0 || !$('celebrate').hidden);
@@ -5040,6 +5194,26 @@ function feedback(kind = 'drop') {
 const canBuzz = () => typeof navigator.vibrate === 'function';
 
 // ---------- settings, export and restore ----------
+/**
+ * m4.30 (Audits iPhone data-safety D1-D3). Only iPhone and iPad Safari define navigator.standalone:
+ * true when opened from the Home Screen icon, false in a Safari tab. Other browsers leave it out,
+ * so nothing here changes for them. Read each time (not at load) so a check can set it.
+ */
+const onIos = () => 'standalone' in navigator;
+const inSafariTab = () => !CLASSIC && navigator.standalone === false;
+const canShareFiles = () => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File(['{}'], 'x.json', { type: 'application/json' })] })); } catch { return false; } };
+// D3: on iPhone the share sheet is the main way to back up (Save to Files), and the download is the fallback.
+const shareFirst = () => onIos() && canShareFiles();
+function setBackupButtons() {
+  const share = $('share-backup'), dl = $('export');
+  share.hidden = !canShareFiles();
+  const first = shareFirst();
+  share.className = first ? 'btn' : 'btn btn-light';
+  dl.className = first ? 'btn btn-light' : 'btn';
+  dl.textContent = first ? 'Download instead' : 'Save a backup file';
+  if (first) share.after(dl); else dl.after(share);
+}
+
 function openSettings() {
   const s = state.kv.settings || {};
   $('set-sound').checked = !!s.sound;
@@ -5055,13 +5229,11 @@ function openSettings() {
     box.addEventListener('change', () => saveFun(key, box.checked));
     return h('label', { class: 'check' }, box, ' ' + label);
   }));
-  $('export-msg').textContent = state.kv.lastExport
-    ? `Last backup: ${instantLabel(Date.parse(state.kv.lastExport), state.zone)}.`
-    : 'No backup saved from this board yet.';
+  $('export-msg').textContent = backupStatus();
   $('import-result').replaceChildren();
   $('import-file').value = '';
   ui.pendingImport = null;
-  $('share-backup').hidden = !(navigator.canShare && navigator.canShare({ files: [new File(['{}'], 'x.json', { type: 'application/json' })] }));
+  setBackupButtons();
   renderPutBack();
   renderZoneSetting();
   renderBreak();
@@ -5224,6 +5396,24 @@ function backupBlob() {
   return { name, logs, rows: data.rows.length, blob: new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }) };
 }
 
+/**
+ * m4.31 (Recheck 3): the Backup line in Settings. A save or share the app knows finished shows at once as
+ * "Last backup". An iPhone download the page can't confirm shows, for this visit only, as "Backup file made
+ * at …" (no saved data), never as "No backup saved".
+ */
+function backupStatus() {
+  const last = state.kv.lastExport ? Date.parse(state.kv.lastExport) : NaN;
+  const made = !CLASSIC && ui.backupMadeAt && !(last >= ui.backupMadeAt) ? `Backup file made at ${instantLabel(ui.backupMadeAt, state.zone)}. If you saved it, it’s in Files.` : '';
+  if (!Number.isNaN(last)) return `Last backup: ${instantLabel(last, state.zone)}.` + (made ? ' ' + made : '');
+  return made || 'No backup saved from this board yet.';
+}
+/** m4.31 (Recheck 3): notes a finished backup and keeps the copy in memory in step, so Settings shows it at once. */
+async function noteBackup() {
+  const at = new Date(now()).toISOString();
+  await store.setKv('lastExport', at);
+  state.kv.lastExport = at;
+}
+
 async function exportBackup() {
   await reload();
   const b = backupBlob();
@@ -5232,8 +5422,17 @@ async function exportBackup() {
   document.body.append(a);
   a.click();
   setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 4000);
+  // m4.30 (D3): an iPhone can't tell the page whether a download was saved or cancelled, so there
+  // "Last backup" is noted only after Share backup… finishes. Elsewhere the file goes straight to
+  // Downloads, so it is noted as before. Same lastExport key, same value. An iPhone that can't share files
+  // (older iOS) has only the download, so there it is noted as before too (Reviewer m4.30 note).
+  if (shareFirst()) {
+    ui.backupMadeAt = now();
+    $('export-msg').textContent = hw`Backup ready: ${b.name} (${b.rows} rows, ${b.logs} logs). If you saved it, it’s in Files. To have it noted here as your last backup, use Share backup… and choose Save to Files.`;
+    return b;
+  }
   $('export-msg').textContent = hw`Backup ready: ${b.name} (${b.rows} rows, ${b.logs} logs). On iPhone, choose where to save it, such as Files.`;
-  await store.setKv('lastExport', new Date(now()).toISOString());
+  await noteBackup();
   return b;
 }
 
@@ -5343,15 +5542,18 @@ async function doClear() {
   render();
 }
 
+/** Shares the backup file; true only when the share sheet finished (a cancel records nothing). */
 async function shareBackup() {
   await reload();
   const b = backupBlob();
   try {
     await navigator.share({ files: [new File([b.blob], b.name, { type: 'application/json' })], title: gw('Bead Board backup') });
     $('export-msg').textContent = `Backup shared: ${b.name}.`;
-    await store.setKv('lastExport', new Date(now()).toISOString());
+    await noteBackup();
+    return true;
   } catch (e) {
-    if (e && e.name !== 'AbortError') $('export-msg').textContent = 'Sharing didn’t work here. Use “Save a backup file” instead.';
+    if (e && e.name !== 'AbortError') $('export-msg').textContent = `Sharing didn’t work here. Use “${$('export').textContent}” instead.`;
+    return false;
   }
 }
 
@@ -6059,6 +6261,44 @@ function setupFocusControls() {
 }
 
 // ---------- offline + start ----------
+/**
+ * m4.32 (PM, update behaviour): a new version reloads the page only while nothing could be lost.
+ * Busy: a dialog or sheet open, a task's date panel, rename box or exact-amount box open, focus in a
+ * text field, text typed into a field still on screen, or a tap or key in the last few seconds.
+ */
+const UPDATE_QUIET_MS = 4000;
+let lastTouchAt = 0;
+const typedFields = new Set();
+function updateBusy() {
+  const a = document.activeElement;
+  const editing = !!a && a !== document.body && (a.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !['checkbox', 'radio', 'button', 'submit', 'reset'].includes(a.type)));
+  for (const el of [...typedFields]) if (!el.isConnected || !el.value) typedFields.delete(el);
+  const typed = [...typedFields].some(el => el.getClientRects().length > 0);
+  return !!(document.querySelector('dialog[open]') || ui.exactFor || ui.remindFor || ui.renameFor || editing || typed || performance.now() - lastTouchAt < UPDATE_QUIET_MS);
+}
+function applyUpdateWhenIdle() {
+  clearTimeout(applyUpdateWhenIdle.timer);
+  if (!ui.reloadWanted) return;
+  if (updateBusy()) { applyUpdateWhenIdle.timer = setTimeout(applyUpdateWhenIdle, 2000); return; }
+  location.reload();
+}
+function watchTouches() {
+  const touched = () => { lastTouchAt = performance.now(); };
+  for (const ev of ['pointerdown', 'keydown', 'touchstart', 'wheel']) document.addEventListener(ev, touched, { capture: true, passive: true });
+  document.addEventListener('input', e => { const t = e.target; touched(); if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') && t.value) typedFields.add(t); }, true);
+}
+/**
+ * m4.32: after a new version starts, one quiet line, "Gemlet updated", for about 3 seconds (no dialog).
+ * Device-only note of the last version this browser ran (channel-prefixed, like HELLO_KEY); nothing in the board.
+ */
+const VERSION_SEEN_KEY = DB_NAME + '-version-seen';
+function updatedNote() {
+  let was = null;
+  try { was = localStorage.getItem(VERSION_SEEN_KEY); localStorage.setItem(VERSION_SEEN_KEY, APP_VERSION); } catch { return; }
+  if (CLASSIC || !was || was === APP_VERSION || ui.notice) return;
+  ui.notice = gw('Bead Board updated');
+  render();
+}
 async function registerWorker() {
   if (!('serviceWorker' in navigator)) { $('offline').textContent = '· Offline not supported here'; return; }
   try {
@@ -6073,10 +6313,10 @@ async function registerWorker() {
       $('offline').dataset.ready = String(!!(navigator.serviceWorker.controller && cached));
     };
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      // A newer version took over: reload once so the new files run (nothing open is lost;
-      // every log is already saved).
-      if (hadController && !document.querySelector('dialog[open]') && !ui.exactFor) location.reload();
-      else { if (hadController) ui.reloadWanted = true; ok(); } // retried when the dialog closes (review F1)
+      // A newer version took over: reload once so the new files run. m4.32 (PM): never under her
+      // fingers. With a sheet, panel or typed text open, or a tap in the last few seconds, it waits
+      // until the app is idle (or the next open, which runs the new version anyway).
+      if (hadController) { ui.reloadWanted = true; applyUpdateWhenIdle(); } else ok();
     });
     await ok();
   } catch (e) {
@@ -6114,7 +6354,12 @@ async function main() {
   if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change', () => render());
   $('todo-moved-undo').addEventListener('click', undoTomorrow);
   $('packs-add').addEventListener('click', addPackNow);
-  $('packs-back').addEventListener('click', () => { packView = null; renderPacks(); });
+  // m4.31 (Codex fresh eyes 1, 6): Back returns to the pack a "Goes well with" link came from, as it was,
+  // or to the list at the place it was left.
+  $('packs-back').addEventListener('click', () => {
+    if (!CLASSIC && packStack.length) { packView = packStack.pop(); renderPacks(); setSheetTop(0); return; }
+    packView = null; renderPacks(); if (!CLASSIC) setSheetTop(packListTop);
+  });
   $('packs-cancel').addEventListener('click', () => { packView = null; $('packs').close(); });
   $('dates-close').addEventListener('click', () => { dateView = null; ui.dateUndo = null; $('dates').close(); });
   $('dates-back').addEventListener('click', () => openDates({ mode: 'list' }));
@@ -6167,8 +6412,7 @@ async function main() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { putUndoAway(); reload(); } });
   // A day or period ended while the board was open: refresh by itself.
   setInterval(() => {
-    const busy = document.querySelector('dialog[open]') || ui.exactFor;
-    if (ui.reloadWanted && !busy) { location.reload(); return; }
+    if (ui.reloadWanted && !updateBusy()) { location.reload(); return; }
     if (now() >= ui.nextChange && !document.querySelector('dialog[open]')) reload();
   }, 10000);
   // Another tab opened a newer version of the board: reload so this one runs it too.
@@ -6204,6 +6448,8 @@ async function main() {
   wordPage();
   await reload();
   await switchLookOnce();
+  watchTouches();
+  updatedNote();
   // A task someone sent: ask before adding (never automatic).
   checkIncoming(location.hash, true);
   window.__bb = { store, reload, openPicture, state: () => state, states: () => states, rewards: () => rewards, ui, version: APP_VERSION, channel: CHANNEL, db: DB_NAME };

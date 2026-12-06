@@ -8,7 +8,7 @@ import { hw, CLASSIC } from './words.js';
 export const bookName = name => `Book ${name.charAt(0).toLowerCase()}${name.slice(1)}`;
 import { validateRepeat, repeatText } from './todos.js';
 import { HEADS_UP } from './boardkeys.js';
-import { seasonDate } from './calendar.js';
+import { seasonDate, addDays as addDaysKey } from './calendar.js';
 
 const rule = (beads, perBead, unit, period = 'day', counting = 'any') => ({ beads, perBead, unit, period, counting });
 const days = (n, period = 'week') => rule(n, 1, 'days', period, 'distinct-day');
@@ -129,7 +129,8 @@ const NEW_PACKS = [
   // Habits
   { key: 'health', side: 'habit', name: 'Daily basics', good: 'A steadier day. The best first habit pack.', about: 'Small daily basics. Change any number to suit you.', items: [
     { ...row('Water (glasses)', 'Habits', rule(6, 1, 'times'), { line: '6 glasses a day, to start' }), aka: ['Water'], build: [{ target: 8, label: '8 glasses a day' }] },
-    row('Vitamins or medicine', 'Habits', rule(1, 1, 'times'), { when: 'morning', aka: ['Vitamins or medication'], line: 'Once a day, morning. A check-off, not an alarm.', nudge: { pack: 'appointments', item: 'Refill prescription', ask: 'Also keep track of refills?' } }),
+    // m4.31 (Codex fresh eyes 3, PM): unticked, so it never doubles a Medication check-off by default.
+    row('Vitamins or medicine', 'Habits', rule(1, 1, 'times'), { when: 'morning', on: false, aka: ['Vitamins or medication'], line: 'Once a day, morning. A check-off, not an alarm.', nudge: { pack: 'appointments', item: 'Refill prescription', ask: 'Also keep track of refills?' } }),
     checklist('Brush and floss', 'Habits', ['Brush', 'Floss'], 'day', { when: 'evening', on: false, line: 'Evening checklist: brush, floss. Add a morning one if you like.', nudge: { pack: 'appointments', item: 'Dentist', ask: 'Also keep track of the dentist?' } }),
     row('Make the bed', 'Habits', rule(1, 1, 'times'), { when: 'morning', on: false }),
   ] },
@@ -147,9 +148,9 @@ const NEW_PACKS = [
     row('Walk the dog', 'Habits', rule(1, 1, 'times'), { on: false, aka: ['Dog walk'], line: 'Once a day, if you have a dog' }),
   ], goes: ['pets'] },
   { key: 'stronger', side: 'habit', name: 'Get stronger', good: 'Strength with no gym.', about: 'Five basic moves, a little each day. Pick a level; change any number later.', levels: true,
-    // Three moves ticked to start (build E); pull-ups, lunges and the routine are a tick away.
-    // m4.25 (F29): pull-ups need a bar; the tip follows the level's numbers.
-    items: OLD_PACKS[0].items.map(it => ({ ...it, on: ['Push-ups', 'Squats', 'Plank (30-second hold)'].includes(it.name), ...(it.name === 'Pull-ups' ? { tip: 'Needs a pull-up bar' } : {}) })) },
+    // m4.31 (Codex fresh eyes 9, PM): one small habit ticked to start, 5 push-ups a day at Just starting;
+    // the other moves and the routine are a tick away. m4.25 (F29): pull-ups need a bar.
+    items: OLD_PACKS[0].items.map(it => ({ ...it, on: it.name === 'Push-ups', ...(it.name === 'Push-ups' ? { levels: { ...it.levels, starting: rule(1, 5, 'reps') } } : {}), ...(it.name === 'Pull-ups' ? { tip: 'Needs a pull-up bar' } : {}) })) },
   { key: 'skincare', side: 'habit', name: 'Skincare', good: 'A simple morning and evening routine.', about: 'A morning and an evening checklist, plus one weekly extra.', items: [
     // m4.25 (F30): "Treat" reads "Serum or treatment" in new rows; rows already made keep their own steps.
     OLD_PACKS[1].items[0], { ...OLD_PACKS[1].items[1], rule: checklistRule(['Cleanse', 'Serum or treatment', 'Moisturize'].map(n => ({ id: slug(n), name: n })), 'day') },
@@ -194,7 +195,7 @@ const NEW_PACKS = [
   // m4.28 (fresh-eyes 8): four new habit packs. New adds only; every name is checked board-wide like the rest.
   // Medication: check-offs, not alarms or advice. A pack is one side only (m4.13), so the refill task is
   // linked the way Daily basics does it: adding a dose offers "Refill prescription" from Appointments.
-  { key: 'medication', side: 'habit', name: 'Medication', good: 'Anyone taking a medicine every day.', about: 'Check-offs to help you remember, not alarms. Reminders only, not medical advice: follow your prescription or the label.', items: [
+  { key: 'medication', side: 'habit', name: 'Medication', good: 'Anyone taking a medicine every day.', about: 'Check-offs to help you remember, not alarms. More than one dose a day? Use this instead of Daily basics’ simple check-off. Reminders only, not medical advice: follow your prescription or the label.', items: [
     row('Morning medicine', 'Habits', rule(1, 1, 'times'), { when: 'morning', line: 'Once a day, morning', nudge: { pack: 'appointments', item: 'Refill prescription', ask: 'Also keep track of refills?' } }),
     row('Evening medicine', 'Habits', rule(1, 1, 'times'), { when: 'evening', line: 'Once a day, evening', nudge: { pack: 'appointments', item: 'Refill prescription', ask: 'Also keep track of refills?' } }),
   ], goes: ['appointments'] },
@@ -210,6 +211,8 @@ const NEW_PACKS = [
     row('No-spend day', 'Habits', days(2), { on: false }),
     row('Low-sugar day', 'Habits', days(3), { on: false }),
     row('Smoke-free day', 'Habits', days(3), { on: false }),
+    // m4.31 (Codex fresh eyes, PM): one small positive step that counts on any day.
+    row('Pause before buying', 'Habits', rule(1, 1, 'times'), { on: false, line: 'Once a day: wait a moment before you buy something' }),
   ] },
   { key: 'money', side: 'habit', name: 'Money habits', good: 'Anyone who wants a little more say over spending.', about: 'Small money habits. No amounts are stored. Nothing here is money advice.', items: [
     row('No-spend day', 'Habits', days(2)),
@@ -265,13 +268,21 @@ const NEW_PACKS = [
     todo('Replace air filter', 3, 'months', { askDate: true, show: 3, on: false }),
     todo('Clean dryer vent', 1, 'years', { askDate: true, show: 3, on: false }),
     todo('Renter’s insurance renewal', 1, 'years', { askDate: true, show: 14, cal: 'allday', on: false, aka: ['Check renter’s insurance', 'Home or renter’s insurance'] }),
-    todo('Lease: renew or give notice', 1, 'years', { askDate: true, expires: 2, once: true, show: 14, cal: 'allday', on: false, line: 'Once. Tell it when your lease ends; the task comes 2 months before.' }),
+    todo('Lease: renew or give notice', 1, 'years', { askDate: true, expires: 2, find: 'Find my lease end date', once: true, show: 14, cal: 'allday', on: false, line: 'Once. Tell it when your lease ends; the task comes 2 months before.' }),
   ] },
   { key: 'weekly', side: 'task', name: 'Weekly must-dos', good: 'Anyone with a pickup day or a weekly deadline.', about: 'The weekly jobs with a fixed day. Each keeps its day even when done late.', items: [
     // m4.27 (fresh-eyes 1): a pickup day is fixed by the town, like a bill's due day.
     todo('Trash night', 1, 'weeks', { askDate: true, dueDay: 'Pickup day', askTime: true, show: 0, cal: 'booked', aka: ['Trash and recycling'], line: 'Every week, on pickup day. Add a time (say 7 PM) to get a Calendar alert.' }),
     todo('Recycling', 2, 'weeks', { askDate: true, dueDay: 'Pickup day', askTime: true, show: 0, cal: 'booked', on: false, line: 'Every 2 weeks, on pickup day' }),
     todo('Grocery order or shop', 1, 'weeks', { askDate: true, show: 0, after: true, on: false }),
+  ] },
+  // m4.31 (Codex fresh eyes, PM): one-off errands, each with its last useful day. Nothing ticked for you.
+  // `by` names the date box; a return needs its day (that is the point of it), the others may stay undated.
+  { key: 'errands', side: 'task', name: 'Errands and returns', good: 'Returns, pickups and drop-offs with a last day.', about: 'One-off errands. Each goes on its day, or under Anytime without one.', items: [
+    todo('Return a purchase', 1, 'years', { askDate: true, once: true, by: 'Return by', needBy: true, show: 3, cal: 'allday', on: false, another: true, line: 'Once, by the last day to return it' }),
+    todo('Pick up an order', 1, 'years', { askDate: true, once: true, by: 'Ready by (optional)', show: 1, on: false, another: true, line: 'Once. Add the day it’s ready, if you know it.' }),
+    todo('Drop something off', 1, 'years', { askDate: true, once: true, by: 'By (optional)', show: 1, on: false, line: 'Once. Add a day if there’s a deadline.' }),
+    todo('Mail a package', 1, 'years', { askDate: true, once: true, by: 'By (optional)', show: 1, on: false, line: 'Once. Add a day if it must arrive in time.' }),
   ] },
   { key: 'seasonal', side: 'task', name: 'Seasonal', good: 'The once-a-year jobs that sneak up on you.', about: 'Each comes with a suggested date you can change. The steps are in each task’s note.', items: [
     // m4.25 (F18–F20): nothing here is ticked for you: not everyone gets freezing winters or celebrates.
@@ -282,18 +293,21 @@ const NEW_PACKS = [
   ] },
   // m4.28 (fresh-eyes 8): the yard. Gutters stay in the house pack. Season jobs carry a suggested date.
   { key: 'yard', side: 'task', name: 'Yard and garden', good: 'Anyone with a yard or garden to look after.', about: 'Common yard jobs. Untick anything you don’t need.', items: [
-    todo('Mow the lawn', 1, 'weeks', { askDate: true, show: 0, after: true, line: 'Every week in mowing season, from when you mow' }),
+    // m4.29 (Reviewer m4.28 note, PM): unticked all year, so nothing in Yard is ticked for you.
+    todo('Mow the lawn', 1, 'weeks', { askDate: true, show: 0, after: true, on: false, line: 'Every week in mowing season, from when you mow' }),
     todo('Weed the garden', 2, 'weeks', { askDate: true, show: 0, after: true, on: false }),
     todo('Rake leaves', 1, 'years', { askDate: true, show: 7, suggest: '10-15', until: '11-30', on: false, line: 'Every year, in the fall' }),
     todo('Turn on sprinklers', 1, 'years', { askDate: true, show: 7, suggest: '04-15', until: '05-31', on: false, line: 'Every year, in spring' }),
     todo('Turn off sprinklers', 1, 'years', { askDate: true, show: 7, suggest: '10-01', until: '10-31', on: false, line: 'Every year, before the first freeze' }),
     todo('Snow gear ready', 1, 'years', { askDate: true, show: 7, suggest: '11-01', until: '11-30', on: false, note: 'Shovel, salt, snow blower check', line: 'Every year, if you get snow' }),
     todo('Pest control', 3, 'months', { askDate: true, show: 3, cal: 'booked', on: false }),
+    // m4.31 (Codex fresh eyes, PM): for a patio or balcony instead of a yard.
+    todo('Water patio or balcony plants', 1, 'weeks', { askDate: true, show: 0, after: true, on: false, line: 'Every week, from when you water. Change it to suit your plants.' }),
   ], goes: ['home-house', 'seasonal'] },
   { key: 'car', side: 'task', name: 'Car', good: 'Anyone who drives.', askName: 'car', about: 'Gemlet can’t count miles, so these go by date. Common timings, not advice: check your car manual.', items: [
     todo('Oil change', 6, 'months', { askDate: true, show: 7, cal: 'booked', line: 'Every 6 months, or when the oil-life light says. Skip it for an electric car.' }),
     todo('Check tire pressure', 1, 'months', { askDate: true, show: 0 }),
-    todo('Registration renewal', 1, 'years', { askDate: true, expires: 1, show: 14, cal: 'allday', aka: ['Vehicle registration or inspection'], line: 'Every year. Tell it when it expires; the task comes a month before.' }),
+    todo('Registration renewal', 1, 'years', { askDate: true, expires: 1, find: 'Find my car registration expiry date', show: 14, cal: 'allday', aka: ['Vehicle registration or inspection'], line: 'Every year. Tell it when it expires; the task comes a month before.' }),
     todo('Rotate tires', 6, 'months', { askDate: true, show: 7, cal: 'booked', on: false, line: 'Every 6 months' }),
     todo('Inspection or emissions test', 1, 'years', { askDate: true, show: 14, cal: 'booked', on: false, line: 'Every year, if your state needs one' }),
     todo('Car insurance renewal', 1, 'years', { askDate: true, show: 14, cal: 'allday', on: false }),
@@ -317,9 +331,9 @@ const NEW_PACKS = [
     todo('Plan summer camp or care', 1, 'years', { askDate: true, show: 7, suggest: '02-01', until: '04-30', on: false, line: 'Every year. Sign-ups fill early.' }),
   ] },
   { key: 'paperwork', side: 'task', name: 'Paperwork and renewals', good: 'The rare things with real deadlines.', askName: 'who', about: 'Tell each one when it expires; the task comes early enough to renew.', items: [
-    todo('Driver’s license', 1, 'years', { askDate: true, expires: 1, once: true, show: 14, cal: 'allday', aka: ['Driver’s licence'], line: 'Once. The task comes a month before it expires.' }),
+    todo('Driver’s license', 1, 'years', { askDate: true, expires: 1, find: 'Find my driver’s license expiry date', once: true, show: 14, cal: 'allday', aka: ['Driver’s licence'], line: 'Once. The task comes a month before it expires.' }),
     todo('Home or renter’s insurance', 1, 'years', { askDate: true, show: 14, cal: 'allday', aka: ['Renter’s insurance renewal', 'Check renter’s insurance'] }),
-    todo('Passport', 1, 'years', { askDate: true, expires: 9, once: true, show: 14, cal: 'allday', on: false, line: 'Once. The task comes 9 months before it expires: many countries want 6 months left.' }),
+    todo('Passport', 1, 'years', { askDate: true, expires: 9, find: 'Find my passport expiry date', once: true, show: 14, cal: 'allday', on: false, line: 'Once. The task comes 9 months before it expires: many countries want 6 months left.' }),
     todo('Health plan sign-up', 1, 'years', { askDate: true, show: 14, cal: 'allday', suggest: '11-01', until: '12-15', on: false, line: 'Every year. In the US often November; check your dates.' }),
     todo('Back up phone photos', 3, 'months', { askDate: true, show: 0, on: false }),
     todo('Make or review a will', 3, 'years', { askDate: true, show: 7, on: false, aka: ['Review will and beneficiaries'] }),
@@ -368,7 +382,8 @@ export function itemRule(item, level = DEFAULT_LEVEL) {
 /** "50 reps each day", "3 separate days each week", "Once each month", "To-do · again 6 weeks after it’s done". */
 export function itemLine(item, level = DEFAULT_LEVEL, rowCount = 0, stepNames = null) {
   // m4.27 (fresh-eyes note): the routine names its steps ("Squats, Push-ups, Plank").
-  if (item.kind === 'routine') return `Routine · ${rowCount || item.rowNames.length} steps in order` + (!CLASSIC && Array.isArray(stepNames) && stepNames.length ? `: ${stepNames.join(', ')}` : '');
+  // m4.31: one ticked step reads "1 step", not "1 steps".
+  if (item.kind === 'routine') { const n = rowCount || item.rowNames.length; return `Routine · ${n} ${n === 1 ? 'step' : 'steps'} in order` + (!CLASSIC && Array.isArray(stepNames) && stepNames.length ? `: ${stepNames.join(', ')}` : ''); }
   if (item.kind === 'todo') {
     // m4.25 (pack sweep P3): the words say what really happens. A Date comes back on its day; a dated
     // task keeps its day (as Calendar does); only one that counts from when it's done says "after".
@@ -440,6 +455,10 @@ export function checkPacks(packs = PACKS) {
         if (it.note !== undefined && !(typeof it.note === 'string' && it.note.trim() && it.note.length <= 300)) problems.push(`${where}: note`);
         // m4.27: a season's last day comes after its usual day, in the same year; a due day is a fixed day (never "after").
         if (it.until !== undefined && !(it.suggest && /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(it.until) && it.until > it.suggest)) problems.push(`${where}: until`);
+        // m4.31: a renewal's "find it" task title; a date-box name (`by`), and a needed one only with a box.
+        if (it.find !== undefined && !(it.expires && typeof it.find === 'string' && it.find.trim() && it.find.length <= MAX_TODO_TITLE - 12)) problems.push(`${where}: find`);
+        if (it.by !== undefined && !(typeof it.by === 'string' && it.by.trim() && it.askDate && !it.after)) problems.push(`${where}: by`);
+        if (it.needBy && !it.by) problems.push(`${where}: needBy`);
         if (it.dueDay !== undefined && !(typeof it.dueDay === 'string' && it.dueDay.trim() && it.askDate && !it.after && !it.mustDate && !it.needDate && !it.expires && !it.since)) problems.push(`${where}: due day`);
         // m4.25: a pack Date is a yearly day with a date box and a whole-day reminder (0 = none).
         // m4.26 (Reviewer m4.25 finding 4): the reminder must be one a Date can save (HEADS_UP: 0, 7 or 14).
@@ -468,6 +487,24 @@ export function checkPacks(packs = PACKS) {
  */
 export const nameKey = name => String(name).trim().toLowerCase().replace(/[‘’ʼ]/g, "'");
 const key = nameKey;
+
+/**
+ * m4.31 (Recheck 3, 4): the pack item with a due day (a bill, Trash night) that a task on the board came
+ * from, found by its name, an old name (`aka`), or a name with which one in brackets ("Credit card (Chase)").
+ * Names only: nothing is stored on the task.
+ */
+export function dueDayItemFor(name) {
+  if (CLASSIC || !name) return null;
+  const k = key(name), base = key(String(name).replace(/\s*\([^()]*\)\s*$/, ''));
+  for (const p of PACKS) for (const it of p.items) {
+    if (it.kind !== 'todo' || !it.dueDay) continue;
+    const names = [it.name, ...(it.aka || [])].map(key);
+    if (names.includes(k) || names.includes(base)) return { pack: p.key, item: it };
+  }
+  return null;
+}
+/** m4.31 (Recheck 4): true for a task that is one of the Bills and money pack's bills. */
+export const isBillTask = name => { const f = dueDayItemFor(name); return !!(f && f.pack === 'bills'); };
 
 /**
  * What is already on a board, by lower-cased name: active rows, open to-dos, and routines.
@@ -578,7 +615,7 @@ export const MAX_WHO = 30;
  * (m4.25: "Pet licence for Biscuit"), so a rename never doubles a task. Without a name, the item itself.
  */
 export const namedItem = (it, who) => (who && who.trim()
-  ? { ...it, name: namedTitle(it, who), aka: Array.isArray(it.aka) ? it.aka.map(a => namedTitle({ name: a }, who)) : undefined, base: it.name } : it);
+  ? { ...it, name: namedTitle(it, who), aka: Array.isArray(it.aka) ? it.aka.map(a => namedTitle({ name: a }, who)) : undefined, base: it.name, ...(it.find ? { find: namedTitle({ name: it.find }, who) } : {}) } : it);
 /**
  * m4.26 (pack sweep P2, Bills): "Add another" for a bill already on the board: the same task with
  * which one in brackets ("Credit card (Chase)"), or null when there is nothing to add yet.
@@ -611,14 +648,22 @@ export function packSelection(pack, level, ticked, dates, have, builds = {}, tim
     const key2 = it => `${it.kind}:${it.base}`;
     const sel = packSelection({ ...named, askName: null }, level, new Set(named.items.filter(it => ticked.has(key2(it))).map(it => `${it.kind}:${it.name}`)),
       Object.fromEntries(named.items.filter(it => dates && dates[it.base]).map(it => [it.name, dates[it.base]])), have, builds,
-      Object.fromEntries(named.items.filter(it => times && times[it.base]).map(it => [it.name, times[it.base]])), { ...opts, who: '' });
+      Object.fromEntries(named.items.filter(it => times && times[it.base]).map(it => [it.name, times[it.base]])),
+      // m4.31: "Not sure yet" follows the name too ("Driver’s license for Sam").
+      { ...opts, who: '', unsure: Object.fromEntries(named.items.filter(it => opts.unsure && opts.unsure[it.base]).map(it => [it.name, true])) });
     return sel;
   }
   const want = it => ticked.has(`${it.kind}:${it.name}`) && !isOnBoard(it, have)
     // m4.15: a birthday needs its date; without one nothing is added.
     && (!it.mustDate || CLASSIC || !!(dates && dates[it.name]))
     // m4.27 (fresh-eyes 1): a bill needs its due day, unless "Not sure yet" was chosen for it (`opts.unsure`).
-    && (!it.dueDay || CLASSIC || !!(dates && dates[it.name]) || !!(opts.unsure && opts.unsure[it.name]));
+    && (!it.dueDay || CLASSIC || !!(dates && dates[it.name]) || !!(opts.unsure && opts.unsure[it.name]))
+    // m4.31 (Codex fresh eyes 2, PM): a renewal needs its expiry, or "Not sure yet" (which adds a task to find it).
+    && (!it.expires || CLASSIC || !!(dates && dates[it.name]) || !!(opts.unsure && opts.unsure[it.name]))
+    // m4.31: a return needs its last day.
+    && (!it.needBy || CLASSIC || !!(dates && dates[it.name]));
+  // m4.31: "Not sure yet" on a renewal adds "Find my … expiry date", dated a week from today, never an undated renewal.
+  const findIt = it => !CLASSIC && it.expires && it.find && !(dates && dates[it.name]) && opts.unsure && opts.unsure[it.name];
   // A build-up target is added only when it is one the item offers at this level.
   const plan = it => (buildChoices(it, level).some(b => b.target === builds[it.name]) ? { plan: builds[it.name] } : {});
   return {
@@ -628,7 +673,9 @@ export function packSelection(pack, level, ticked, dates, have, builds = {}, tim
     // today's list and look due now. Home jobs may stay undated.
     // Codex demo 3 (m4.11): a visit ticked without a date is added as a one-off "Book …" task with no date
     // (under Anytime); once it is booked, its date goes on that task.
-    todos: pack.items.filter(it => it.kind === 'todo' && want(it) && (!it.needDate || (dates && dates[it.name]) || !CLASSIC)).map(it => (it.needDate && !(dates && dates[it.name])
+    todos: pack.items.filter(it => it.kind === 'todo' && want(it) && (!it.needDate || (dates && dates[it.name]) || !CLASSIC)).map(it => findIt(it)
+      ? { name: it.find, repeat: null, due: opts.today ? { date: addDaysKey(opts.today, 7), time: null } : null, showDays: 7 }
+      : (it.needDate && !(dates && dates[it.name])
       ? { name: bookName(it.name), due: null }
       : { name: it.name,
         // m4.15 (H): a once-only renewal (a licence, a passport) has no repeat.
