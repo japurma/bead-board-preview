@@ -44,7 +44,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.32-2026-12-05.1';
+export const APP_VERSION = 'm4.33-2026-12-05.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -448,7 +448,8 @@ function renderHabitSections() {
     const list = groups[key];
     if (!list.length && key !== 'today') continue;
     const open = sectionOpen(key, def);
-    const left = list.filter(s => !s.reached).length;
+    // m4.33 (first-week demo 4): a habit that hasn't started yet ("Starts Mon") isn't counted as left.
+    const left = list.filter(s => !s.reached && !(!CLASSIC && s.status === 'not-started')).length;
     const count = key === 'done' || key === 'paused' ? String(list.length) : left ? `${left} left` : list.length ? 'all done' : '';
     const id = 'sec-' + key;
     const head = h('button', { class: 'sec-toggle group-toggle', type: 'button', 'data-section': key, 'aria-expanded': String(open), 'aria-controls': id, onclick: () => toggleSection(key, def) },
@@ -707,7 +708,9 @@ const taskSectionName = k => (TASK_SECTIONS.find(s => s[0] === k) || [k, k])[1];
 const preparing = (row, today) => !!(row.due && !validateDue(row.due).length && row.due.date > today && Number.isInteger(row.showDays) && row.showDays >= 2 && todoReady(row, today));
 /** The Tasks section a task is in now (the name the receipts use). */
 function taskSectionOf(row, today) {
-  if (preparing(row, today)) return 'today';
+  // m4.33 (first-week demo 2): a task on its advance-notice days keeps its "Prepare today" label but sits
+  // with its own date (Next 7 days or Later), so Today holds only what is due today or overdue.
+  if (preparing(row, today)) return CLASSIC ? 'today' : todoSection(row, today);
   if (!todoReady(row, today) && !(row.due && !validateDue(row.due).length)) { const d = showDate(row); return d && daysBetween(today, d) < 7 ? 'week' : 'later'; }
   return todoSection(row, today);
 }
@@ -767,13 +770,21 @@ function renderTodos() {
     for (const [k, title, def] of order) {
       const these = items.filter(x => keyOf(x) === k);
       if (!these.length) continue;
-      // A task being dated (its panel open), just added or just saved is never folded away or behind "Show more".
+      // m4.33 (first-week demo 2): Next 7 days and Later go by date (then time), so a "Prepare today" card
+      // and a plain one due the same day sit together, the earlier one first.
+      if (!CLASSIC && (k === 'week' || k === 'later')) {
+        const at = ([s]) => (s.row.due && !validateDue(s.row.due).length ? s.row.due.date + 'T' + (s.row.due.time || '') : (showDate(s.row) || '9999-12-31') + 'T~');
+        these.sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0));
+      }
+      // A task being dated (its panel open), just added or just saved is never folded away or behind "Show more";
+      // m4.33: nor is one on its "Prepare today" days.
+      const keep = id => isWorking(id) || (!CLASSIC && preparing(rowById(id) || {}, today));
       const working = these.some(([s]) => isWorking(s.row.id));
       const secKey = folded && k === 'overdue' ? 'task-overdue-folded' : 'task-' + k;
       const open = q || working ? true : sectionOpen(secKey, def);
       const all = ui.secAll && ui.secAll[k];
       let shown = (k === 'week' || k === 'later') && !all && !q ? these.slice(0, COMING_SHOWN) : these;
-      if (working && shown !== these) { const w = these.filter(x => isWorking(x[0].row.id) && !shown.includes(x)); shown = [...shown, ...w]; }
+      if (shown !== these) { const w = these.filter(x => keep(x[0].row.id) && !shown.includes(x)); if (w.length) shown = these.filter(x => shown.includes(x) || w.includes(x)); }
       const id = 'tsec-' + k;
       parts.push(h('section', { class: 'task-sec', 'data-sec': k, 'data-count': String(these.length) },
         h('button', { class: 'sec-toggle group-toggle', type: 'button', 'data-section': k, 'aria-expanded': String(open), 'aria-controls': id, onclick: () => toggleSection(secKey, def) },
@@ -965,12 +976,12 @@ function catchUpCard(st, run, left) {
 }
 
 /**
- * m4.31 (Recheck 4, H): skipping an overdue bill asks first, so one mis-tap can't hide this month's unpaid
- * bill. Other tasks keep one-tap Skip.
+ * m4.31 (Recheck 4, H), m4.33 (first-week demo 1): skipping a bill always asks first, from every Skip path
+ * (More, Catch up) and whether or not it is overdue, so one mis-tap can't hide this month's bill.
+ * Other tasks keep one-tap Skip.
  */
 function skipOk(row) {
-  const due = row.due && !validateDue(row.due).length ? row.due : null;
-  if (CLASSIC || !due || due.date >= todayKey() || !isBillTask(row.name)) return true;
+  if (CLASSIC || !isBillTask(row.name)) return true;
   return confirm('Skip this payment? It moves to next time.');
 }
 /** Tasks deep dive B1 (m4.12): "Skip this time": the next scheduled date, nothing marked done, with the bottom Undo. */
@@ -1348,7 +1359,7 @@ function whenPanelNow(row, due) {
   const more = h('details', { class: 'when-more', id: 'when-more', open: !!ui.whenMoreOpen },
     h('summary', { text: 'More options' }),
     h('label', { for: 'todo-show', text: 'Put it on my To-do list' }), show,
-    h('p', { class: 'muted small', text: 'With 2 days or more, from that day it shows under Today as “Prepare today”, still with its own date.' }),
+    h('p', { class: 'muted small', text: CLASSIC ? 'With 2 days or more, from that day it shows under Today as “Prepare today”, still with its own date.' : 'With 2 days or more, from that day it’s marked “Prepare today”, still under its own date.' }),
     h('div', { class: 'row-actions' }, share,
       due ? h('button', { class: 'btn btn-light', type: 'button', 'data-action': 'remind-clear', text: 'Remove date', onclick: () => clearReminder(row) }) : null));
   more.addEventListener('toggle', () => { ui.whenMoreOpen = more.open; });
@@ -1453,7 +1464,8 @@ const whereNow = row => {
     // Codex demo 3 (m4.11): the receipt names the section it is really in, as the list shows it.
     const k = taskSectionOf(row, today);
     const lead = row.due && !validateDue(row.due).length && Number.isInteger(row.showDays) && row.showDays >= 2 && !preparing(row, today) && row.due.date > today ? showDate(row) : null;
-    return ` It’s under ${preparing(row, today) ? 'Today, as “Prepare today”' : taskSectionName(k)} in Tasks.` + (lead ? ` From ${dateLabel(lead, state.zone)} it shows under Today as “Prepare today”.` : '');
+    // m4.33: a task on its advance-notice days stays under its own date, marked "Prepare today".
+    return ` It’s under ${taskSectionName(k)} in Tasks${preparing(row, today) ? ', marked “Prepare today”' : ''}.` + (lead ? ` From ${dateLabel(lead, state.zone)} it’s marked “Prepare today”.` : '');
   }
   if (todoReady(row, today)) return '';
   const d = showDate(row);
@@ -3227,11 +3239,15 @@ async function addHolidayPick(key) {
   if ($('dates').open && dateView && dateView.mode === 'list') renderDates();
 }
 
+/** The board's first day: the earliest row made or log written (a date key), or undefined on an empty board. */
+function firstUseDay() {
+  return [...state.rows.map(r => r.createdAt && localDate(Date.parse(r.createdAt), state.zone)), ...state.events.map(e => e.boardDate)].filter(isDateKey).sort()[0];
+}
+
 /** The holiday card due today (m4.18). Showing it counts as one of its 3 showings, once a day. */
 function holidayToday(today) {
   const s = settingsOf();
-  const firsts = [...state.rows.map(r => r.createdAt && localDate(Date.parse(r.createdAt), state.zone)), ...state.events.map(e => e.boardDate)].filter(isDateKey).sort();
-  const card = holidayCard({ dates: datesOf(), holidayNo: state.kv.holidayNo, shows: s.holidayShows, answeredOn: s.holidayAnswered, today, since: firsts[0], on: holidaysOn(s, state.zone) });
+  const card = holidayCard({ dates: datesOf(), holidayNo: state.kv.holidayNo, shows: s.holidayShows, answeredOn: s.holidayAnswered, today, since: firstUseDay(), on: holidaysOn(s, state.zone) });
   if (!card) return null;
   const k = `${card.hol.key}:${card.year}`;
   const seen = (s.holidayShows || {})[k];
@@ -3411,7 +3427,10 @@ function prepareHello() {
       + (fun('welcome') ? gw('; your first log today adds a bonus bead to your jar.') : '.');
   }
   const thisWeek = weekStartOf(today), last = addDays(thisWeek, -7);
-  if (fun('recap') && state.kv.recapSeen !== thisWeek) {
+  // m4.33 (first-week demo 5): no "Last week" card until the board has been in use for at least 7 days.
+  const first = firstUseDay();
+  const weekOld = !!first && daysBetween(first, today) >= 7;
+  if (fun('recap') && weekOld && state.kv.recapSeen !== thisWeek) {
     const recap = lastWeekRecap(last);
     // Marked seen only when it is actually shown on Habits › Today (renderHello), review m4.6 L1.
     if (recap) { hello.recap = recap; hello.seenKey = thisWeek; }
@@ -3870,6 +3889,8 @@ function sayInBar(on) {
 }
 
 const THREE_ON_TOP_FROM = 6;
+/** m4.33: a pick's target for today is met: its goal is reached, or a one-day-a-time habit is counted today. */
+const metToday = st => !!(st && (st.reached || st.dayUsed));
 /** Codex demo 3 (m4.11): the picks are named by their real number: "Today’s three", "Today’s two", "Today’s pick". */
 const picksWord = n => (n >= 3 ? 'Today’s three' : n === 2 ? 'Today’s two' : 'Today’s pick');
 function renderThree() {
@@ -3888,9 +3909,14 @@ function renderThree() {
     box.dataset.place = 'top';
     const list = $('focus-list');
     if (box.nextElementSibling !== list) list.before(box);
+    // m4.33: the bonus rule is unchanged (a log on each pick earns it); the words say "logged" so they don't promise goals met.
+    const allMet = names.every(r => metToday(stateOf(r.id)));
     box.replaceChildren(h('p', { class: 'three-quiet', id: 'three-status' },
-      h('span', { class: 'three-label', text: th.complete ? `${picksWord(names.length)} done · bonus gem earned ✓` : `${picksWord(names.length)} for a bonus gem (${th.done.length} of ${names.length}): ` }),
-      ...(th.complete ? [] : names.flatMap((r, i) => [i ? ' · ' : '', h('span', { class: 'pick-name' + (th.done.includes(r.id) ? ' done' : ''), 'data-pick': r.id, 'data-done': String(th.done.includes(r.id)), text: (th.done.includes(r.id) ? '✓ ' : '') + r.name })]))));
+      h('span', { class: 'three-label', text: th.complete ? `${picksWord(names.length)} ${allMet ? 'done' : 'logged'} · bonus gem earned ✓` : `${picksWord(names.length)} for a bonus gem (${th.done.length} of ${names.length} logged): ` }),
+      // m4.33 (first-week demo 3): a tick means the day's goal is met; a pick logged short of it shows its progress ("Water (3/6)").
+      ...(th.complete ? [] : names.flatMap((r, i) => { const st = stateOf(r.id), done = th.done.includes(r.id), met = metToday(st);
+        return [i ? ' · ' : '', h('span', { class: 'pick-name' + (done ? ' done' : ''), 'data-pick': r.id, 'data-done': String(done), 'data-reached': String(met),
+          text: met ? '✓ ' + r.name : done && st && Number.isFinite(st.total) && Number.isFinite(st.goal) ? `${r.name} (${st.total}/${st.goal})` : r.name })]; }))));
     return;
   }
   // Pre-wife audit: on a long board (more than 6 habits) the picks sit above the list until they
