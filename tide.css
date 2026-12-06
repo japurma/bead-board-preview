@@ -99,6 +99,12 @@
   :root[data-look][data-skin="tide"] #gem-chip { grid-row: 3; grid-column: 1; justify-self: start; margin-top: 6px; }
   :root[data-look][data-skin="tide"] #add-row { grid-row: 3; grid-column: 2; margin-top: 6px; }
 }
+/* m4.34 (accessibility A2): with large text the heading wraps: the title on its own line, then the moon,
+   chip, Edit habits and + Add on the next, then the date line. Nothing overlaps at any text size. */
+:root[data-look][data-skin="tide"][data-text="large"] .top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+:root[data-look][data-skin="tide"][data-text="large"] #app-title { flex: 1 0 100%; min-width: 0; overflow-wrap: anywhere; }
+:root[data-look][data-skin="tide"][data-text="large"] #head-sub { order: 9; flex: 1 0 100%; }
+:root[data-look][data-skin="tide"][data-text="large"] .top > * { margin-top: 0; }
 @media (prefers-reduced-motion: no-preference) {
   :root[data-look][data-skin="tide"] .gem-chip.jar-bump .gem-chip-icon { animation: jar-bump .4s ease; }
 }
@@ -109,7 +115,8 @@
 :root[data-look][data-skin="tide"] .tab[aria-pressed="true"] i { background: var(--warm-3); }
 :root[data-look][data-skin="tide"][data-mode="dark"] .tab[aria-pressed="true"] i { background: var(--warm); }
 :root[data-look][data-skin="tide"] .tab[aria-pressed="true"]::after { content: ""; position: absolute; top: 0; left: 30%; right: 30%; height: 3px; border-radius: 0 0 3px 3px; background: var(--warm); }
-:root[data-look][data-skin="tide"] .tab-badge { background: var(--warm-3); color: #fff; border-color: transparent; }
+/* m4.34 (accessibility A3): dark ink on the coral badge (about 6:1; white was 2.7:1). */
+:root[data-look][data-skin="tide"] .tab-badge { background: var(--warm-3); color: #3a1608; border-color: transparent; }
 :root[data-look][data-skin="tide"] #tab-focus i, :root[data-look][data-skin="tide"] #tab-board i {
   --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 9 6 3l10-1 6 6-1 7-8 6-9-3z'/%3E%3C/svg%3E"); }
 

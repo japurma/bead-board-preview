@@ -44,7 +44,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.33-2026-12-05.1';
+export const APP_VERSION = 'm4.34-2026-12-05.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -1122,7 +1122,7 @@ function todoCard(st, coming) {
           onclick: () => { if (confirm(`${row.name} is due ${farLabel(due.date, todayKey(), state.zone)}. Mark it done now?` + (row.repeat ? ` The next one is counted from ${farLabel(todayKey() <= (row.repeatBase || due.date) ? (row.repeatBase || due.date) : todayKey(), todayKey(), state.zone)}.` : ''))) logAmount(st, 1); } })
         : h('button', { class: 'btn todo-done', type: 'button', 'data-action': 'done', 'aria-label': `Done: ${row.name}`, text: 'Done', onclick: () => logAmount(st, 1) }),
       h('div', { class: 'todo-text' },
-        h('p', { class: 'row-name', text: row.name }),
+        h('p', { class: 'row-name', role: CLASSIC ? null : 'heading', 'aria-level': CLASSIC ? null : '3', text: row.name }),   // m4.34 (A7)
         // The date and time change in one tap: the line opens the date panel.
         when && due && !CLASSIC ? h('button', { class: 'todo-due link-btn', type: 'button', 'data-due': `${due.date}T${due.time || ''}`, 'aria-label': `${when}. Change the date or time`, text: when, onclick: toggle('remindFor', row.id) })
           : when ? h('p', { class: 'todo-due', 'data-due': due ? `${due.date}T${due.time || ''}` : '', text: when }) : null,
@@ -4041,6 +4041,29 @@ function roomFrame(full) {
     } }, c);
 }
 
+/** m4.34 (accessibility A8): one Progress day cell in words, e.g. "Monday: goal reached", "Tuesday: 30 reps", "Sunday: still to come". */
+const WEEKDAY_LONG = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'UTC' });
+function dayWords(c, it) {
+  const day = WEEKDAY_LONG.format(new Date(c.date + 'T12:00:00Z'));
+  const unit = it.rule && it.rule.unit;
+  const what = c.future ? 'still to come' : c.before ? 'before it started' : c.paused ? 'paused'
+    : c.reached ? 'goal reached' : c.amount > 0 ? (unit ? `${c.amount} ${unitWord(unit, c.amount)}` : `${c.amount} logged`) : 'nothing logged';
+  return `${day}: ${what}`;
+}
+
+/**
+ * m4.34 (accessibility): html[data-text="large"] when the text is large for the screen: a root size of
+ * 19.5 px or more (iPhone Text Size two steps up, or browser text at about 120%), or a page under 21 rem wide.
+ * Nothing is stored; it is worked out again on resize and when the app comes back to the front.
+ */
+const LARGE_TEXT_PX = 19.5, LARGE_TEXT_REM_WIDE = 21;
+function markTextSize() {
+  const root = document.documentElement;
+  const px = parseFloat(getComputedStyle(root).fontSize) || 16;
+  const large = px >= LARGE_TEXT_PX || window.innerWidth / px < LARGE_TEXT_REM_WIDE;
+  if (large) root.dataset.text = 'large'; else delete root.dataset.text;
+}
+
 /** One lantern per week: lit when the week was on track, a moon for a rest week, plain otherwise. Never a sad one. */
 function lanternRow(weeks) {
   const tw = weeks.thisWeek;
@@ -4585,12 +4608,15 @@ function renderReview() {
   const taskItems = CLASSIC ? [] : items.filter(it => it.row.todo);
   const shown = CLASSIC ? items : items.filter(it => !rested.includes(it) && !taskItems.includes(it));
   const reviewCard = it => h('article', { class: 'review-card', 'data-row': it.row.id, 'data-name': it.row.name, 'data-state': it.state },
-      h('p', { class: 'row-name' }, h('span', { text: it.row.name }), it.archived ? h('span', { class: 'row-sched', text: 'Archived' }) : it.row.todo ? h('span', { class: 'row-sched', text: 'To-do' }) : it.paused ? h('span', { class: 'row-sched', text: 'Paused' }) : null),
+      h('p', { class: 'row-name', role: CLASSIC ? null : 'heading', 'aria-level': CLASSIC ? null : '3' }, h('span', { text: it.row.name }), it.archived ? h('span', { class: 'row-sched', text: 'Archived' }) : it.row.todo ? h('span', { class: 'row-sched', text: 'To-do' }) : it.paused ? h('span', { class: 'row-sched', text: 'Paused' }) : null),
       h('p', { class: 'review-head', 'data-headline': it.headline, text: effortFirst(it.headline) }),
-      h('div', { class: 'strip' }, it.strip.map((c, i) => h('span', {
+      // m4.34 (accessibility A8): VoiceOver reads each day in words ("Monday: goal reached"), not "M ✓ T 30".
+      h('div', { class: 'strip', role: CLASSIC ? null : 'list', 'aria-label': CLASSIC ? null : `${it.row.name}, day by day` }, it.strip.map((c, i) => h('span', {
         class: 'day' + (c.reached || (c.reached === null && c.amount > 0) ? ' hit' : '') + (c.future || c.before || c.paused ? ' off' : ''), 'data-paused': c.paused ? 'true' : null,
         'data-date': c.date, 'data-amount': String(c.amount), title: dateLabel(c.date, state.zone) + (c.paused ? ' (paused)' : ''),
-      }, h('b', { text: letters[i] }), c.future || c.before || c.paused ? '–' : c.reached ? '✓' : String(c.amount)))));
+        role: CLASSIC ? null : 'listitem', 'aria-label': CLASSIC ? null : dayWords(c, it),
+      }, h('b', { 'aria-hidden': CLASSIC ? null : 'true', text: letters[i] }), CLASSIC ? (c.future || c.before || c.paused ? '–' : c.reached ? '✓' : String(c.amount))
+        : h('span', { 'aria-hidden': 'true', text: c.future || c.before || c.paused ? '–' : c.reached ? '✓' : String(c.amount) })))));
   for (const it of shown) list.append(reviewCard(it));
   const tasksDone = taskItems.filter(it => it.strip.some(c => c.amount > 0));
   if (tasksDone.length) {
@@ -4779,7 +4805,8 @@ function rowCard(st, peers) {
   const plainReset = st.status === 'ready' && /^Resets /.test(st.note || '');
   const card = h('article', { class: 'row-card', 'data-row': row.id, 'data-category': row.category, 'data-checklist': st.items ? 'true' : null, 'data-name': row.name, 'data-status': st.status,
     'data-few': !st.items && (simple || distinct) && st.fills.length <= 5 ? 'true' : null, 'data-just-done': ui.justDone && ui.justDone.rowId === row.id ? 'true' : null },
-    h('div', { class: 'row-head' }, h('p', { class: 'row-name', text: row.name }),
+    // m4.34 (accessibility A7): the name is a heading, so VoiceOver's Headings rotor moves habit to habit.
+    h('div', { class: 'row-head' }, h('p', { class: 'row-name', role: CLASSIC ? null : 'heading', 'aria-level': CLASSIC ? null : '3', text: row.name }),
       // A new best shows for a few seconds where the schedule is.
       ui.bestChip && ui.bestChip.rowId === row.id && performance.now() < ui.bestChip.until
         ? h('span', { class: 'best-chip', 'data-best': 'true', text: ui.bestChip.text })
@@ -6471,6 +6498,10 @@ async function main() {
   const params = new URLSearchParams(location.search);
   if (!CLASSIC) loadTab();
   if (params.get('view') === 'review') ui.view = 'review';
+  // m4.34 (accessibility A2, A5): large text marks the page so the header and the lanterns rearrange.
+  markTextSize();
+  window.addEventListener('resize', markTextSize);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) markTextSize(); });
   wordPage();
   await reload();
   await switchLookOnce();

@@ -27,8 +27,15 @@
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; background: var(--bg); color: var(--ink);
-  font: 17px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* m4.34 (accessibility A1 and "text that doesn't grow"): body text follows the root size (17 px at the usual 16 px root). */
+  font: 1.0625rem/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   padding: env(safe-area-inset-top) 16px calc(96px + env(safe-area-inset-bottom));
+}
+/* m4.34 (A1): on iPhone the page follows Settings › Display › Text Size (Dynamic Type). iOS's body size is
+   17 px at the default setting, so body text stays 17 px there and every rem size grows with the setting. */
+@supports (font: -apple-system-body) {
+  html { font: -apple-system-body; }
+  body { font-size: 1rem; }
 }
 h1 { font-size: 1.4rem; margin: 0; }
 h2 { font-size: 1.15rem; margin: 0 0 8px; }
@@ -100,15 +107,29 @@ h3 { font-size: 1rem; margin: 14px 0 6px; color: var(--muted); font-weight: 600;
 .week-nav h2 { margin: 0; text-align: center; font-size: 1.05rem; }
 .todo-sub { margin: 14px 2px 4px; font-size: 0.95rem; }
 .week-summary { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 10px 0; }
-.ws-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 8px; text-align: center; }
+/* m4.34 (accessibility A6): the tiles are sized in rem, so with large text they fall to two a row instead of running together. */
+.ws-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(4.5rem, 1fr)); gap: 8px; text-align: center; }
+.ws-tile { min-width: 0; }
 .ws-tile strong { display: block; font-size: 1.7rem; line-height: 1.15; color: var(--ink); }
-.ws-tile span { display: block; font-size: 0.8rem; opacity: 0.8; }
+.ws-tile span { display: block; font-size: 0.8rem; opacity: 0.8; overflow-wrap: anywhere; }
+/* Large text: two tiles a row, and room around the big number so it never touches its label (r434 found them touching). */
+:root[data-text="large"] .ws-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:root[data-text="large"] .ws-tile strong { line-height: 1.4; }
+/* m4.34 (found at the iPhone 34 px size in r434): with large text a card's name keeps whole words; its schedule
+   moves under it instead of squeezing the name to one letter a line ("W / al / ki / n / g"). */
+:root[data-text="large"] .row-head { flex-wrap: wrap; }
+:root[data-text="large"] .row-name { overflow-wrap: break-word; }
+:root[data-text="large"] .row-sched { white-space: normal; }
+/* The same for a task card: when the name can't fit beside Done it moves to its own line under Done
+   (the page order stays Done, then the name), and the More links take a full line. */
+:root[data-text="large"] .todo-main { flex-wrap: wrap; }
+:root[data-text="large"] .todo-text { flex: 1 1 9rem; }
 .ws-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 12px; text-align: center; }
 .ws-day b { display: block; font-size: 0.75rem; font-weight: 600; opacity: 0.75; }
 .ws-day i { display: block; width: 18px; height: 18px; margin: 4px auto 0; border-radius: 50%; border: 2px solid var(--line); box-sizing: border-box; }
 .ws-day.on i { background: var(--ok); border-color: var(--ok); }
 .ws-day.today i { outline: 2px solid var(--accent); outline-offset: 2px; }
-.ws-day.later i { border-style: dashed; opacity: 0.6; }
+.ws-day.later i { border-style: dashed; border-color: var(--muted); }   /* m4.34 (A4): a dashed muted ring, not a faded one */
 .ws-by { margin: 14px 0 0; font-size: 0.95rem; }
 #ws-quiet { margin: 10px 0 0; text-align: center; }
 .review-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 10px 0; }
@@ -120,7 +141,10 @@ h3 { font-size: 1rem; margin: 14px 0 6px; color: var(--muted); font-weight: 600;
 .day b { display: block; font-size: .8rem; color: var(--muted); }
 .day.hit { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .day.hit b { color: var(--accent-ink); }
-.day.off { opacity: .45; }
+/* m4.34 (accessibility A4): days still to come, before the start or paused are a muted colour with a dashed
+   border, not faded with opacity, so the text keeps at least 4.5:1 and the cell's edge at least 3:1. */
+.day.off, .day.off b, :root[data-look] .day.off, :root[data-look] .day.off b { color: var(--muted); }
+.day.off, :root[data-look] .day.off { border-style: dashed; border-color: var(--muted); }
 .history-period { font-weight: 600; margin: 10px 0 2px; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .row-more { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
@@ -247,7 +271,8 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .style-btn { min-height: 48px; min-width: 48px; padding: 6px 12px; border-radius: 12px; border: 2px solid var(--line); background: var(--bg);
   color: var(--ink); font: inherit; display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .style-btn[aria-pressed="true"] { border-color: var(--ink); font-weight: 700; }
-.style-btn:disabled { opacity: .55; cursor: default; }
+/* m4.34 (accessibility A10a): a locked gem style is muted text with a dashed border, not faded (≥4.5:1 text, ≥3:1 edge). */
+:root[data-look] .style-btn:disabled, .style-btn:disabled { cursor: default; color: var(--muted); border-style: dashed; border-color: var(--muted); }
 .style-dot { width: 20px; height: 20px; border-radius: 50%; display: inline-block; }
 
 @media (prefers-reduced-motion: reduce) {

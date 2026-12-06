@@ -484,8 +484,12 @@
 /* A card whose buttons do not fit beside its gems (large text) stacks the same way. */
 :root[data-look="cozy"] .row-card[data-few][data-stack] > .beads, :root[data-look="cozy"] .row-card[data-few][data-stack] > .row-actions { grid-column: 1 / -1; }
 :root[data-look="cozy"] .row-card[data-few][data-stack] > .row-actions { justify-content: flex-start; }
-.lantern figcaption { overflow: hidden; text-overflow: ellipsis; font-size: .72rem; }
+/* m4.34 (accessibility A5): a lantern's date is never cut: it may take two lines ("Oct / 19"), and with large
+   text the lanterns wrap into rows of three or four instead of shrinking. */
+.lantern figcaption { overflow: visible; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; font-size: .72rem; line-height: 1.15; }
 .lanterns { gap: 2px; }
+:root[data-text="large"] .lanterns { flex-wrap: wrap; justify-content: flex-start; gap: 8px 4px; }
+:root[data-text="large"] .lantern { flex: 1 0 3.6rem; max-width: 33%; }
 /* Tick boxes in a pack are all one size. */
 .pack-item .check input[type="checkbox"], .check input[type="checkbox"] { width: 26px; height: 26px; min-width: 26px; flex: none; margin: 0; box-sizing: border-box; }
 
@@ -526,6 +530,10 @@
 :root[data-look="cozy"][data-nav="tabs"] .todo-card > .todo-main { grid-column: 1; }
 :root[data-look="cozy"][data-nav="tabs"] .todo-card > .todo-links { grid-column: 2; margin: 0; }
 :root[data-look="cozy"][data-nav="tabs"] .todo-card .row-name { font-size: 1rem; }
+/* m4.34: with large text the More links move under the row, so the name has the card's width. */
+:root[data-look="cozy"][data-nav="tabs"][data-text="large"] .todo-card > .todo-main,
+:root[data-look="cozy"][data-nav="tabs"][data-text="large"] .todo-card > .todo-links { grid-column: 1 / -1; }
+:root[data-look="cozy"][data-nav="tabs"][data-text="large"] .todo-card > .todo-links { margin: 4px 0 0; }
 /* The picture choices inside an Add sheet are smaller than on the first screen. */
 .choice-small { grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 4px; }
 .choice-small .choice { min-height: 96px; padding: 6px 4px 8px; border-radius: 16px; }
