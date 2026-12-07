@@ -44,7 +44,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.34-2026-12-05.1';
+export const APP_VERSION = 'm4.36-2026-12-06.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -3926,7 +3926,9 @@ function renderThree() {
   box.classList.toggle('three-slim', top && isTide());
   const list = $('focus-list');
   if (top && box.nextElementSibling !== list) list.before(box);
-  else if (!top && box.previousElementSibling !== $('done-today')) $('done-today').after(box);
+  // m4.36 (Reviewer, m4.35 gate): at the end it goes after the Routines button, which shows above it (CSS order
+  // 10 vs 11), so the page order matches the screen. Only the earlier screens (old-wording test mode) reach here.
+  else if (!top && box.previousElementSibling !== $('routines-bar')) $('routines-bar').after(box);
   box.dataset.place = top ? 'top' : 'end';
   box.replaceChildren(
     h('h2', { text: 'Today’s three' }),
@@ -4282,7 +4284,7 @@ function renderRewards() {
       h('div', { class: 'badges' }, full.badges.map(b => h('div', { class: 'badge ' + (b.earned ? 'earned' : 'locked'), 'data-badge': b.key, 'data-earned': String(b.earned) },
         isTide() ? tideArt(`badge-${b.earned ? b.key : 'locked'}.webp`, `art/badge-${b.earned ? b.key : 'locked'}.webp`, { class: 'badge-art', alt: '', width: '128', height: '128' })
           : isCozy() ? (b.earned && DRAWN_BADGES[b.key] ? drawnBadge(b.key) : h('img', { class: 'badge-art', src: `art/badge-${b.earned ? b.key : 'locked'}.webp`, alt: '', width: '128', height: '128' })) : null,
-        h('strong', { text: (b.earned ? '★ ' : '☆ ') + b.name }), h('small', { text: b.desc }))),
+        ...badgeTitle(b.earned, b.name), h('small', { text: b.desc }))),
         // m4.21: one "Goal reached" entry once any goal is reached (it gives no gems).
         ...(goalBadge() ? [goalBadge()] : []))));
   }
@@ -4295,7 +4297,14 @@ function goalBadge() {
   const n = goalsOf().filter(g => g.finishedAt || (settingsOf().goalsCheered || {})[g.id] || goalProgress(g, ctx).reached).length;
   return h('div', { class: 'badge ' + (n ? 'earned' : 'locked'), 'data-badge': 'goal-reached', 'data-earned': String(!!n) },
     n ? drawnBadge('goal-reached') : null,
-    h('strong', { text: (n ? '★ ' : '☆ ') + 'Goal reached' }), h('small', { text: n > 1 ? `${n} goals reached` : 'Reach a goal you set' }));
+    ...badgeTitle(!!n, 'Goal reached'), h('small', { text: n > 1 ? `${n} goals reached` : 'Reach a goal you set' }));
+}
+/** A badge's name line. m4.35 (A10c): the ★ / ☆ alone may be read as the same "star" or not at all, so a
+ *  screen reader hears "Earned" or "Not yet" first and skips the star. The visible text is unchanged. */
+function badgeTitle(earned, name) {
+  if (CLASSIC) return [h('strong', { text: (earned ? '★ ' : '☆ ') + name })];
+  return [h('span', { class: 'visually-hidden', 'data-badge-state': '', text: earned ? 'Earned: ' : 'Not yet: ' }),
+    h('strong', {}, h('span', { 'aria-hidden': 'true', text: earned ? '★ ' : '☆ ' }), name)];
 }
 
 // Badges without painted art yet are drawn in code, in the same round medallion style.
@@ -4704,15 +4713,20 @@ function rowLine(st, peers) {
   const goal = st.goal, total = st.total;
   const done = st.reached;
   const sign = done ? '✓' : st.items ? '✓' : '+';
-  const label = done ? `${row.name}: goal reached` : st.ready ? `${row.name}: ${st.items ? `tick ${st.nextItem.name}` : presetLabel(st.preset, st.rule.unit)}` : `${row.name}: not ready now`;
+  const label0 = done ? `${row.name}: goal reached` : st.ready ? `${row.name}: ${st.items ? `tick ${st.nextItem.name}` : presetLabel(st.preset, st.rule.unit)}` : `${row.name}: not ready now`;
+  // m4.35 (audit low item): Voice Control users say what they see, so each label starts with the visible text.
+  const countText = st.status === 'paused' ? 'Paused' : `${total}/${goal}`;
+  const planned = !CLASSIC && plannedToday(marksOf(), todayKey()).has(row.id);
+  const label = CLASSIC ? label0 : `${sign} ${label0}`;
+  const openLabel = CLASSIC ? `Open ${row.name}` : `${row.name}${planned ? ' planned' : ''} ${countText}: open the full card`;
   return h('div', { class: 'row-line', 'data-row': row.id, 'data-name': row.name, 'data-status': st.status, 'data-line': 'true' },
-    h('button', { class: 'line-name', type: 'button', 'data-action': 'line-open', 'aria-expanded': 'false', 'aria-label': `Open ${row.name}`,
+    h('button', { class: 'line-name', type: 'button', 'data-action': 'line-open', 'aria-expanded': 'false', 'aria-label': openLabel,
       onclick: () => { ui.openLine = row.id; render(); } },
       h('span', { class: 'line-title', text: row.name }),
-      !CLASSIC && plannedToday(marksOf(), todayKey()).has(row.id) ? h('span', { class: 'line-planned', 'data-planned': 'true', text: 'planned' }) : null,
+      planned ? h('span', { class: 'line-planned', 'data-planned': 'true', text: 'planned' }) : null,
       // Small gems only for short goals (up to 5): a long row of them would crowd out the name; the count says the rest.
       st.fills.length <= 5 ? h('span', { class: 'beads beads-small', 'aria-hidden': 'true' }, st.fills.map(f => h('span', { class: 'bead', style: `--fill:${f.toFixed(4)}`, 'data-fill': f.toFixed(4) }))) : null,
-      h('span', { class: 'line-count' + (done ? ' done' : ''), text: st.status === 'paused' ? 'Paused' : `${total}/${goal}` })),
+      h('span', { class: 'line-count' + (done ? ' done' : ''), text: countText })),
     h('button', { class: 'btn line-log' + (done ? ' done' : ''), type: 'button', 'data-action': 'preset', disabled: !st.ready, 'aria-label': label, text: sign,
       onclick: () => (st.items ? logAmount(st, 1, st.nextItem.id) : logAmount(st, st.preset)) }));
 }
@@ -6380,6 +6394,9 @@ async function registerWorker() {
 async function main() {
   $('version').textContent = 'Version ' + APP_VERSION;
   document.title = APP_TITLE + (IS_PREVIEW ? ' (preview)' : '');
+  // m4.36 (health wording review): one plain "not medical advice" line, in Settings → About.
+  $('about-health').textContent = `${APP_TITLE} helps you keep track. It isn’t medical advice: for anything about your health, check with a doctor.`;
+  $('about-box').hidden = CLASSIC;
   $('channel-mark').hidden = !IS_PREVIEW;
   $('sample-box').hidden = !IS_PREVIEW;
   document.documentElement.dataset.channel = CHANNEL;

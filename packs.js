@@ -3,7 +3,7 @@
 // what the user ticks is saved as the same rows, routines and to-dos they could make by hand,
 // and everything stays editable afterwards. Targets are modest starting points, not advice.
 import { normalizeRule, goalOf, unitWord, PERIODS, validateRule, validateRowMeta, MAX_TODO_TITLE, undoneIds, checklistRule, isChecklist } from './model.js';
-import { hw, CLASSIC } from './words.js';
+import { hw, CLASSIC, APP_TITLE } from './words.js';
 /** "Oil change" → "Book oil change": the to-do for a visit whose date isn't known yet. */
 export const bookName = name => `Book ${name.charAt(0).toLowerCase()}${name.slice(1)}`;
 import { validateRepeat, repeatText } from './todos.js';
@@ -128,13 +128,15 @@ const OLD_PACKS = [
 const NEW_PACKS = [
   // Habits
   { key: 'health', side: 'habit', name: 'Daily basics', good: 'A steadier day. The best first habit pack.', about: 'Small daily basics. Change any number to suit you.', items: [
-    { ...row('Water (glasses)', 'Habits', rule(6, 1, 'times'), { line: '6 glasses a day, to start' }), aka: ['Water'], build: [{ target: 8, label: '8 glasses a day' }] },
+    // m4.36 (Audits health wording W5): not a hydration recommendation.
+    { ...row('Water (glasses)', 'Habits', rule(6, 1, 'times'), { line: '6 glasses a day. Change it to suit you.' }), aka: ['Water'], build: [{ target: 8, label: '8 glasses a day' }] },
     // m4.31 (Codex fresh eyes 3, PM): unticked, so it never doubles a Medication check-off by default.
     row('Vitamins or medicine', 'Habits', rule(1, 1, 'times'), { when: 'morning', on: false, aka: ['Vitamins or medication'], line: 'Once a day, morning. A check-off, not an alarm.', nudge: { pack: 'appointments', item: 'Refill prescription', ask: 'Also keep track of refills?' } }),
     checklist('Brush and floss', 'Habits', ['Brush', 'Floss'], 'day', { when: 'evening', on: false, line: 'Evening checklist: brush, floss. Add a morning one if you like.', nudge: { pack: 'appointments', item: 'Dentist', ask: 'Also keep track of the dentist?' } }),
     row('Make the bed', 'Habits', rule(1, 1, 'times'), { when: 'morning', on: false }),
   ] },
-  { key: 'sleep', side: 'habit', name: 'Sleep', good: 'Anyone running on too little sleep.', about: 'A steady bedtime and a calm wind-down.', items: [
+  // m4.36 (W8): a bedtime habit, not a sleep-problem fix.
+  { key: 'sleep', side: 'habit', name: 'Sleep', good: 'Anyone who wants a steadier bedtime.', about: 'A steady bedtime and a calm wind-down.', items: [
     row('In bed on time', 'Habits', rule(1, 1, 'times'), { when: 'evening' }),
     checklist('Wind-down', 'Habits', ['Phone on charge', 'Lights down', 'Ready for tomorrow'], 'day', { when: 'evening', on: false }),
     row('Up at the same time', 'Habits', rule(1, 1, 'times'), { when: 'morning', on: false }),
@@ -147,7 +149,8 @@ const NEW_PACKS = [
     // m4.25 (pack sweep F28): renamed; the old name stays in `aka`, so a board with "Dog walk" isn't offered it twice.
     row('Walk the dog', 'Habits', rule(1, 1, 'times'), { on: false, aka: ['Dog walk'], line: 'Once a day, if you have a dog' }),
   ], goes: ['pets'] },
-  { key: 'stronger', side: 'habit', name: 'Get stronger', good: 'Strength with no gym.', about: 'Five basic moves, a little each day. Pick a level; change any number later.', levels: true,
+  // m4.36 (W7): the same doctor line as the 5K goal.
+  { key: 'stronger', side: 'habit', name: 'Get stronger', good: 'Strength with no gym.', about: 'Five basic moves, a little each day. Pick a level; change any number later. New to exercise? Check with your doctor first.', levels: true,
     // m4.31 (Codex fresh eyes 9, PM): one small habit ticked to start, 5 push-ups a day at Just starting;
     // the other moves and the routine are a tick away. m4.25 (F29): pull-ups need a bar.
     items: OLD_PACKS[0].items.map(it => ({ ...it, on: it.name === 'Push-ups', ...(it.name === 'Push-ups' ? { levels: { ...it.levels, starting: rule(1, 5, 'reps') } } : {}), ...(it.name === 'Pull-ups' ? { tip: 'Needs a pull-up bar' } : {}) })) },
@@ -182,7 +185,7 @@ const NEW_PACKS = [
     row('Change bed sheets', 'Household', rule(1, 1, 'times', 'week'), { on: false }),
     row('Water houseplants', 'Household', rule(1, 1, 'times', 'week'), { on: false }),
   ], goes: ['home-house', 'home-apartment'] },
-  { key: 'phone', side: 'habit', name: 'Less phone', good: 'Anyone who wants some screen time back.', about: 'You tick these yourself; Gemlet doesn’t see your screen time.', items: [
+  { key: 'phone', side: 'habit', name: 'Less phone', good: 'Anyone who wants some screen time back.', about: `You tick these yourself; ${APP_TITLE} doesn’t see your screen time.`, items: [
     row('Phone-free first 30 minutes', 'Habits', rule(1, 1, 'times'), { when: 'morning' }),
     row('Phones away at meals', 'Habits', rule(1, 1, 'times'), { on: false }),
     row('Screens off 30 minutes before bed', 'Habits', rule(1, 1, 'times'), { when: 'evening', on: false }),
@@ -195,7 +198,7 @@ const NEW_PACKS = [
   // m4.28 (fresh-eyes 8): four new habit packs. New adds only; every name is checked board-wide like the rest.
   // Medication: check-offs, not alarms or advice. A pack is one side only (m4.13), so the refill task is
   // linked the way Daily basics does it: adding a dose offers "Refill prescription" from Appointments.
-  { key: 'medication', side: 'habit', name: 'Medication', good: 'Anyone taking a medicine every day.', about: 'Check-offs to help you remember, not alarms. More than one dose a day? Use this instead of Daily basics’ simple check-off. Reminders only, not medical advice: follow your prescription or the label.', items: [
+  { key: 'medication', side: 'habit', name: 'Medication', good: 'Anyone taking a medicine every day.', about: `Check-offs to help you keep track, not alarms: ${APP_TITLE} won’t alert you at dose time. More than one dose a day? Use this instead of Daily basics’ simple check-off. Not medical advice: follow your prescription or the label.`, items: [
     row('Morning medicine', 'Habits', rule(1, 1, 'times'), { when: 'morning', line: 'Once a day, morning', nudge: { pack: 'appointments', item: 'Refill prescription', ask: 'Also keep track of refills?' } }),
     row('Evening medicine', 'Habits', rule(1, 1, 'times'), { when: 'evening', line: 'Once a day, evening', nudge: { pack: 'appointments', item: 'Refill prescription', ask: 'Also keep track of refills?' } }),
   ], goes: ['appointments'] },
@@ -242,11 +245,12 @@ const NEW_PACKS = [
     todo('Eye exam', 1, 'years', { askDate: true, needDate: true, show: 7, cal: 'booked', on: false }),
     todo('Skin check', 1, 'years', { askDate: true, needDate: true, show: 7, cal: 'booked', on: false }),
     // m4.28 (fresh-eyes 8): two more visits, unticked. The pack's one note covers the timing.
-    todo('Mammogram', 1, 'years', { askDate: true, needDate: true, show: 7, cal: 'booked', on: false }),
+    // m4.36 (W4): screening intervals vary, so the line says who decides.
+    todo('Mammogram', 1, 'years', { askDate: true, needDate: true, show: 7, cal: 'booked', on: false, line: 'Every year by default. How often is for you and your doctor to decide.' }),
     todo('Women’s health visit', 1, 'years', { askDate: true, needDate: true, show: 7, cal: 'booked', on: false, aka: ['Well-woman visit'] }),
     todo('Refill prescription', 30, 'days', { askDate: true, show: 7, after: true, on: false }),
     todo('Haircut', 6, 'weeks', { askDate: true, needDate: true, show: 2, after: true, cal: 'booked', on: false }),
-    todo('Flu shot', 1, 'years', { askDate: true, show: 7, suggest: '09-15', until: '12-31', on: false }),
+    todo('Flu shot', 1, 'years', { askDate: true, show: 7, suggest: '09-15', until: '12-31', on: false, line: 'Every year, on a suggested date you can change.' }),
     // Oil change and the vet moved to the Car and Pets packs (m4.15); their names stay recognised there.
   ] },
   { key: 'home-house', side: 'task', group: 'home', name: 'Home upkeep: house', good: 'Living in a house. Untick anything you don’t need.', about: 'The jobs a house needs that are easy to forget. Each comes back after you do it.', items: [
@@ -304,7 +308,7 @@ const NEW_PACKS = [
     // m4.31 (Codex fresh eyes, PM): for a patio or balcony instead of a yard.
     todo('Water patio or balcony plants', 1, 'weeks', { askDate: true, show: 0, after: true, on: false, line: 'Every week, from when you water. Change it to suit your plants.' }),
   ], goes: ['home-house', 'seasonal'] },
-  { key: 'car', side: 'task', name: 'Car', good: 'Anyone who drives.', askName: 'car', about: 'Gemlet can’t count miles, so these go by date. Common timings, not advice: check your car manual.', items: [
+  { key: 'car', side: 'task', name: 'Car', good: 'Anyone who drives.', askName: 'car', about: `${APP_TITLE} can’t count miles, so these go by date. Common timings, not advice: check your car manual.`, items: [
     todo('Oil change', 6, 'months', { askDate: true, show: 7, cal: 'booked', line: 'Every 6 months, or when the oil-life light says. Skip it for an electric car.' }),
     todo('Check tire pressure', 1, 'months', { askDate: true, show: 0 }),
     todo('Registration renewal', 1, 'years', { askDate: true, expires: 1, find: 'Find my car registration expiry date', show: 14, cal: 'allday', aka: ['Vehicle registration or inspection'], line: 'Every year. Tell it when it expires; the task comes a month before.' }),

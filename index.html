@@ -85,7 +85,6 @@
       <div id="todo-removed"></div>
     </section>
     <div id="routine-panel" hidden></div>
-    <div class="row-actions" id="routines-bar" hidden><button id="open-routines" class="btn btn-light" type="button">Routines</button></div>
     <div id="f-bar" class="f-bar" hidden><button id="f-toggle" class="chip" type="button" aria-expanded="false" aria-controls="f-controls">Filter</button><span id="f-active" class="f-active"></span></div>
     <div class="focus-controls" id="f-controls" hidden>
       <div><label for="f-filter">Show</label>
@@ -108,6 +107,8 @@
     <p id="reset-caption" class="muted small reset-caption" hidden></p>
     <div id="focus-list"></div>
     <div id="done-today"></div>
+    <!-- m4.35: the Routines button sits under the habits on screen, so it comes after them in page order too. -->
+    <div class="row-actions" id="routines-bar" hidden><button id="open-routines" class="btn btn-light" type="button">Routines</button></div>
     <div id="three" class="three" hidden></div>
   </section>
 
@@ -342,6 +343,10 @@
   <select id="set-zone" class="full"></select>
   <p id="zone-msg" class="note small" role="status"></p>
   <p class="muted small" id="settings-zone"></p>
+  <div id="about-box" hidden>
+    <h3>About</h3>
+    <p class="muted small" id="about-health"></p>
+  </div>
   <div class="dialog-actions">
     <button type="button" class="btn btn-light" id="settings-close">Close</button>
   </div>
