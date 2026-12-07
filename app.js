@@ -14,7 +14,7 @@ import { buildIcs, buildAllDayIcs, icsFileName } from './ics.js';
 import { IS_PREVIEW, CACHE_PREFIX, CHANNEL, DB_NAME } from './channel.js';
 import { APP_TITLE, W, gw, hw, CLASSIC } from './words.js';
 import { buildSample } from './sample.js';
-import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, whereOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices, bookName, packByKey, MAX_TICKED, suggestedDate, goesWith, packNudge, namedTitle, MAX_WHO, namedItem, anotherTitle, MAX_WHICH, nameKey, dueDayItemFor, isBillTask, ownRow, ownName, plainAmount, MAX_OWN } from './packs.js';
+import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, whereOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices, bookName, packByKey, MAX_TICKED, suggestedDate, goesWith, packNudge, namedTitle, MAX_WHO, namedItem, anotherTitle, MAX_WHICH, nameKey, dueDayItemFor, isBillTask, ownRow, ownName, ownHint, plainAmount, MAX_OWN } from './packs.js';
 import {
   readyTodos, comingUp, todoReady, showDate, whenText, repeatText, repeatLine, validateRepeat, taskMessage, readTaskLink, tonightTime,
   DEFAULT_SHOW_DAYS, SHOW_CHOICES, REPEAT_UNITS, REPEAT_MAX, MAX_REPEAT, everyText, repeatFrom, cleanTitle,
@@ -44,7 +44,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.37-2026-12-07.1';
+export const APP_VERSION = 'm4.38-2026-12-07.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -2299,7 +2299,8 @@ function oneAppointment(v) {
 function ownHabit(v) {
   const own = v.pack.own;
   const line = h('small', { id: 'pack-own-line', 'data-line': '' });
-  const say = () => { const n = ownName(v.own || ''); line.textContent = n ? `Adds “${n}” · ${plainAmount(own.rule)}` : `${plainAmount(own.rule)} · change it any time`; };
+  // Reviewer g437 L-1: "less" alone names nothing, so the line gives the hint instead of 'Adds “Less”'.
+  const say = () => { const n = ownName(v.own || ''); line.textContent = ownHint(v.own || '') || (n ? `Adds “${n}” · ${plainAmount(own.rule)}` : `${plainAmount(own.rule)} · change it any time`); };
   const box = h('input', { type: 'text', id: 'pack-own', maxlength: String(MAX_OWN - 5), autocomplete: 'off', value: v.own || '', placeholder: own.placeholder });
   const keep = () => { v.own = box.value; say(); refreshPackAdd(); };
   box.addEventListener('input', keep); box.addEventListener('change', keep);

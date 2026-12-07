@@ -556,6 +556,17 @@ export function ownName(typed) {
   return (said ? t.charAt(0).toUpperCase() + t.slice(1) : `Less ${t}`).slice(0, MAX_OWN);
 }
 /**
+ * Reviewer g437 L-1 (PM 12-07): typed text that is only the "cutting back" words ("less", "cut back on", "no")
+ * names nothing to cut back, so it is not added as a habit called "Less".
+ */
+const LEAD_ONLY = /^(less|low|no|fewer|cut|cutting|limit|skip|stop|quit|reduce)( back)?( on| down( on)?)?$/i;
+export const OWN_HINT = 'Type what you’re cutting back, such as soda';
+/** The gentle hint for lead-words-only text, or '' (text that names something, or nothing typed). */
+export function ownHint(typed) {
+  const t = String(typed || '').replace(/[.,!?:;…]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return t && LEAD_ONLY.test(t) ? OWN_HINT : '';
+}
+/**
  * R3-G2 W1 (John, 2026-12-07): a pack's typed habit (Cutting back's "Your own"): the row it adds ({row}), what
  * stops it ({wait}), or null when nothing is typed. A name already on the board (as a habit or a task) or
  * ticked above is never added twice, whatever the pack once called it.
@@ -564,6 +575,7 @@ export function ownRow(pack, typed, have, sel = { rows: [] }) {
   if (CLASSIC || !pack || !pack.own) return null;
   const name = ownName(typed);
   if (!name) return null;
+  if (ownHint(typed)) return { wait: OWN_HINT };
   const where = whereOnBoard({ kind: 'row', name }, have);
   if (where === 'task') return { wait: `“${name}” is already on your board as a task` };
   if (where) return { wait: `“${name}” is already on your board` };
