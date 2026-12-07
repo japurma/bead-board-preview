@@ -209,14 +209,14 @@ const NEW_PACKS = [
     row('Homework time', 'Habits', days(5), { when: 'evening', on: false }),
   ] },
   // Cutting back: nothing ticked for you (it's personal); each one counts the days that went your way.
+  // R3-G2 W1 (John, 2026-12-07): the pack names no particular habit to give up. "Your own" (`own`) is typed by
+  // the person ("soda" adds "Less soda"); rows already on a board keep their names.
   { key: 'cutback', side: 'habit', name: 'Cutting back', good: 'Doing a little less of something, at your own pace.', about: 'Tick each day that went the way you wanted. Start small; change any number later.', items: [
-    row('Alcohol-free day', 'Habits', days(3), { on: false }),
     row('No-spend day', 'Habits', days(2), { on: false }),
     row('Low-sugar day', 'Habits', days(3), { on: false }),
-    row('Smoke-free day', 'Habits', days(3), { on: false }),
     // m4.31 (Codex fresh eyes, PM): one small positive step that counts on any day.
     row('Pause before buying', 'Habits', rule(1, 1, 'times'), { on: false, line: 'Once a day: wait a moment before you buy something' }),
-  ] },
+  ], own: { label: 'Your own: what are you cutting back on?', placeholder: 'soda, sweets, late snacks…', rule: days(3) } },
   { key: 'money', side: 'habit', name: 'Money habits', good: 'Anyone who wants a little more say over spending.', about: 'Small money habits. No amounts are stored. Nothing here is money advice.', items: [
     row('No-spend day', 'Habits', days(2)),
     row('Move money to savings', 'Habits', rule(1, 1, 'times', 'week')),
@@ -479,6 +479,8 @@ export function checkPacks(packs = PACKS) {
       if (it.another && (it.kind !== 'todo' || p.askName || it.name.length > MAX_TODO_TITLE - 4)) problems.push(`${where}: another`);
     }
     if (p.askName !== undefined && !['pet', 'child', 'who', 'car'].includes(p.askName)) problems.push(`${p.name}: askName`);
+    // R3-G2 W1: a typed habit has its words and a sound rule, and only on the habit side.
+    if (p.own !== undefined && !(p.side === 'habit' && p.own && typeof p.own.label === 'string' && p.own.label.trim() && typeof p.own.placeholder === 'string' && !validateRule(p.own.rule).length)) problems.push(`${p.name}: own`);
     if (p.goes !== undefined && !(Array.isArray(p.goes) && p.goes.every(k => packs.some(x => x.key === k) && k !== p.key))) problems.push(`${p.name}: goes`);
   }
   return problems;
@@ -543,6 +545,31 @@ export function whereOnBoard(item, have) {
   return null;
 }
 export const isOnBoard = (item, have) => whereOnBoard(item, have) !== null;
+
+/** R3-G2 W1: how long a typed habit's whole name may be ("Less " included). */
+export const MAX_OWN = 40;
+/** "soda" → "Less soda"; words that already say it ("No soda", "Fewer sweets", "Cut back on…") are kept as typed. */
+export function ownName(typed) {
+  const t = String(typed || '').replace(/\s+/g, ' ').trim();
+  if (!t) return '';
+  const said = /^(less|low|no|fewer|cut|cutting|limit|skip|stop|quit|reduce)\b/i.test(t) || /-free\b/i.test(t);
+  return (said ? t.charAt(0).toUpperCase() + t.slice(1) : `Less ${t}`).slice(0, MAX_OWN);
+}
+/**
+ * R3-G2 W1 (John, 2026-12-07): a pack's typed habit (Cutting back's "Your own"): the row it adds ({row}), what
+ * stops it ({wait}), or null when nothing is typed. A name already on the board (as a habit or a task) or
+ * ticked above is never added twice, whatever the pack once called it.
+ */
+export function ownRow(pack, typed, have, sel = { rows: [] }) {
+  if (CLASSIC || !pack || !pack.own) return null;
+  const name = ownName(typed);
+  if (!name) return null;
+  const where = whereOnBoard({ kind: 'row', name }, have);
+  if (where === 'task') return { wait: `“${name}” is already on your board as a task` };
+  if (where) return { wait: `“${name}” is already on your board` };
+  if (sel.rows.some(r => allNames(r).map(key).includes(key(name)))) return { wait: `“${name}” is ticked above already` };
+  return { row: { name, category: 'Habits', subgroup: null, rule: { ...pack.own.rule } } };
+}
 /**
  * True when the board already has this item in an earlier form: the separate rows a previous
  * version of the pack added (`instead`). The item is then offered unticked, with a note, so

@@ -868,3 +868,26 @@ label.check-row[for="goal-abroad"], .pack-unsure label.check-row { display: flex
 .holidays-fold .fold-arrow { display: inline-block; transition: transform .15s ease; }
 .holidays-fold[open] .fold-arrow { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .holidays-fold .fold-arrow { transition: none; } }
+
+/* m4.37 large text and zoom (Audits a11y retest 2026-12-07, N1–N3). Layout only; nothing stored. */
+/* N1: at large text the "To do · Lists" row wraps instead of squeezing: the chips keep their whole words,
+   Week ahead and Search go under them, and the add row puts Add under the box. */
+:root[data-look][data-text="large"] .seg-switch { flex-wrap: wrap; }
+:root[data-look][data-text="large"] .seg-switch .chip { flex: 1 1 auto; min-width: auto; }
+:root[data-look][data-text="large"] .seg-switch .wa-link, :root[data-look][data-text="large"] .seg-switch .search-link { white-space: normal; text-align: left; }
+:root[data-look][data-text="large"] .todo-add { flex-wrap: wrap; }
+:root[data-look][data-text="large"] .todo-add input { flex: 1 1 100%; }
+:root[data-look][data-text="large"] .todo-add .btn { flex: 0 0 auto; }
+/* N2: badges two to a row at large text, so a name like "Hundred" or "Welcome" stays inside its tile. */
+:root[data-look][data-text="large"] .badges { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:root[data-look][data-text="large"] .badge { overflow-wrap: break-word; hyphens: auto; }
+/* N3: on a very narrow layout (high browser zoom) the picture choices drop to two a row, and the tab labels shrink,
+   then (narrower still) show the icon only, keeping the name for VoiceOver. */
+@media (max-width: 21rem) {
+  .choice-small { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :root[data-look="cozy"] .tab { min-width: 0; padding: 0 2px; font-size: .66rem; }
+  :root[data-look="cozy"] .tab > span { max-width: 100%; }
+}
+@media (max-width: 15rem) {
+  :root[data-look="cozy"] .tab > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}

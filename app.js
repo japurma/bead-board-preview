@@ -14,7 +14,7 @@ import { buildIcs, buildAllDayIcs, icsFileName } from './ics.js';
 import { IS_PREVIEW, CACHE_PREFIX, CHANNEL, DB_NAME } from './channel.js';
 import { APP_TITLE, W, gw, hw, CLASSIC } from './words.js';
 import { buildSample } from './sample.js';
-import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, whereOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices, bookName, packByKey, MAX_TICKED, suggestedDate, goesWith, packNudge, namedTitle, MAX_WHO, namedItem, anotherTitle, MAX_WHICH, nameKey, dueDayItemFor, isBillTask } from './packs.js';
+import { PACKS, LEVELS, DEFAULT_LEVEL, itemLine, onBoard, isOnBoard, whereOnBoard, hasSeparate, packSelection, routinesOffNote, buildChoices, bookName, packByKey, MAX_TICKED, suggestedDate, goesWith, packNudge, namedTitle, MAX_WHO, namedItem, anotherTitle, MAX_WHICH, nameKey, dueDayItemFor, isBillTask, ownRow, ownName, plainAmount, MAX_OWN } from './packs.js';
 import {
   readyTodos, comingUp, todoReady, showDate, whenText, repeatText, repeatLine, validateRepeat, taskMessage, readTaskLink, tonightTime,
   DEFAULT_SHOW_DAYS, SHOW_CHOICES, REPEAT_UNITS, REPEAT_MAX, MAX_REPEAT, everyText, repeatFrom, cleanTitle,
@@ -44,7 +44,7 @@ import { FIRST_PICTURE, SMALL_PICTURES } from './first-picture.js';
 import { PACES, planTakes, planDecision, planStatus, newPlan, defaultStep, validatePlan, PLAN_NEED, PLAN_OF } from './plan.js';
 import { coveSvg, jarBack, jarFront, smallJar, celebrationArt } from './tide.js';
 
-export const APP_VERSION = 'm4.36-2026-12-06.1';
+export const APP_VERSION = 'm4.37-2026-12-07.1';
 
 const $ = id => document.getElementById(id);
 let store;
@@ -2076,6 +2076,10 @@ function packPlan() {
   const typed = !CLASSIC && v.pack.key === 'appointments' ? typedAppointment(v, have, sel) : null;
   if (typed && typed.wait) wait.push(typed.wait);
   else if (typed && typed.todo) sel.todos.push(typed.todo);
+  // R3-G2 W1: Cutting back's "Your own" habit is added by the same button too.
+  const own = CLASSIC ? null : ownRow(v.pack, v.own || '', have, sel);
+  if (own && own.wait) wait.push(own.wait);
+  else if (own && own.row) sel.rows.push(own.row);
   // A routine needs at least one of its rows on the board (already there, or ticked now).
   const coming = new Set([...have.rows.keys(), ...sel.rows.map(r => nameKey(r.name))]);
   const stepNames = it => it.rowNames.filter(n => coming.has(nameKey(n)));
@@ -2222,6 +2226,7 @@ function renderPacks() {
   }
   // m4.27 (fresh-eyes 3): Appointments' own "Something else" comes after the usual ones, added by the same button.
   if (!CLASSIC && v.pack.key === 'appointments') kids.push(oneAppointment(v));
+  if (!CLASSIC && v.pack.own) kids.push(ownHabit(v));
   // m4.27 (fresh-eyes 5): the "Book …" note only where there are visits; each task's own line says the rest.
   if (kinds.has('todo') && (CLASSIC || v.pack.items.some(it => it.needDate))) kids.push(h('p', { class: 'muted small', id: 'pack-visit-note', text: CLASSIC ? 'With a date, a to-do waits in Coming up. Without one, it goes straight into To-dos.'
     : 'Without a date, a visit is added as “Book …” under Anytime: give it its date once it’s booked.' }));
@@ -2263,6 +2268,7 @@ function refreshPackAdd() {
   const only = !CLASSIC && sel.rows.length + sel.todos.length + sel.routines.length === 1 ? (sel.rows[0] || sel.todos[0] || sel.routines[0]).name : null;
   // m4.25: a pack with nothing ticked for you (Seasonal, Birthdays) says what to do, not "Nothing to add".
   say(only ? `Add “${only}”` : words ? `Add ${words}` : CLASSIC ? 'Nothing to add'
+    : v.pack.own ? 'Tick one, or type your own'
     : !v.pack.items.some(it => !isOnBoard(it, have)) ? 'Nothing to add' : 'Tick one to add it', !!words);
 }
 
@@ -2284,6 +2290,22 @@ function oneAppointment(v) {
       h('div', {}, h('label', { for: 'appt-time', text: 'Time (optional)' }), time)),
     h('label', { for: 'appt-repeat', text: 'Repeat' }), repeat,
     h('p', { class: 'muted small', text: 'Added with the ticked ones when you tap Add below.' }));
+}
+
+/**
+ * R3-G2 W1 (John, 2026-12-07): Cutting back's "Your own": the person types what they are cutting back ("soda"),
+ * and it is added as a habit ("Less soda") with the ticked ones. Typing updates the line and the Add button only.
+ */
+function ownHabit(v) {
+  const own = v.pack.own;
+  const line = h('small', { id: 'pack-own-line', 'data-line': '' });
+  const say = () => { const n = ownName(v.own || ''); line.textContent = n ? `Adds “${n}” · ${plainAmount(own.rule)}` : `${plainAmount(own.rule)} · change it any time`; };
+  const box = h('input', { type: 'text', id: 'pack-own', maxlength: String(MAX_OWN - 5), autocomplete: 'off', value: v.own || '', placeholder: own.placeholder });
+  const keep = () => { v.own = box.value; say(); refreshPackAdd(); };
+  box.addEventListener('input', keep); box.addEventListener('change', keep);
+  say();
+  return h('div', { class: 'pack-item pack-own', id: 'pack-own-item', 'data-item': 'own' },
+    h('label', { for: 'pack-own', class: 'pack-text' }, h('strong', { text: own.label })), box, line);
 }
 
 /** m4.15 (K): "Add one date": a name and a date; it comes back every year, shows a week early, and is offered to Calendar all day. */
